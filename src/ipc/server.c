@@ -82,6 +82,7 @@ void nx_ipc_server_close(nx_ipc_server *server)
     }
 }
 
+/* 只有收到完整帧（含换行）才算成功；中途 EOF 一律视为不完整请求。 */
 static bool nx_read_request(int fd, char *buffer, size_t cap, size_t *length)
 {
     const int64_t deadline = nx_now_ms() + NX_IPC_READ_DEADLINE_MS;
@@ -97,7 +98,7 @@ static bool nx_read_request(int fd, char *buffer, size_t cap, size_t *length)
             continue;
         }
         if (got == 0) {
-            return *length > 0;
+            return false;
         }
         if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
             return false;
@@ -132,7 +133,8 @@ static void nx_write_response(int fd, const nx_ipc_response *resp)
     const int64_t deadline = nx_now_ms() + NX_IPC_WRITE_DEADLINE_MS;
     size_t sent = 0;
     while (sent < (size_t)length) {
-        const ssize_t written = send(fd, line + sent, (size_t)length - sent, 0);
+        /* MSG_NOSIGNAL：客户端断连不得以 SIGPIPE 打断核心循环 */
+        const ssize_t written = send(fd, line + sent, (size_t)length - sent, MSG_NOSIGNAL);
         if (written > 0) {
             sent += (size_t)written;
             continue;
@@ -176,7 +178,7 @@ static void nx_serve_connection(int fd, nx_ipc_handler handler, void *context)
     char line[NX_IPC_MAX_LINE];
     size_t length = 0;
     if (!nx_read_request(fd, line, sizeof line, &length)) {
-        nx_reject(fd, NX_IPC_ERR_BAD_REQUEST, "malformed request");
+        nx_reject(fd, NX_IPC_ERR_BAD_REQUEST, "malformed or incomplete request");
         return;
     }
 
