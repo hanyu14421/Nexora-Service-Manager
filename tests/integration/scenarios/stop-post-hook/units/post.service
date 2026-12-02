@@ -3,4 +3,4 @@ Description=ExecStopPost behavior
 [Service]
 Type=simple
 ExecStart=/bin/sleep 30
-ExecStopPost=/usr/bin/touch @NX_TEST_ROOT@/stop-post-ran
+ExecStopPost=/bin/touch @NX_TEST_ROOT@/stop-post-ran
