@@ -22,7 +22,20 @@ static const char *const nx_event_names[NX_EVENT_COUNT] = {
 };
 
 static const char *const nx_status_names[] = {
-    "OK", "INVALID_ARGUMENT", "ILLEGAL_TRANSITION", "CLEANUP_PENDING",
+    "OK",
+    "INVALID_ARGUMENT",
+    "ILLEGAL_TRANSITION",
+    "CLEANUP_PENDING",
+    "ILLEGAL_PHASE",
+    "STALE_GENERATION",
+    "STALE_INSTANCE",
+    "NO_SUCH_PROCESS",
+    "SPAWN_FAILED",
+    "EXEC_FAILED",
+    "SIGNAL_FAILED",
+    "REAP_FAILED",
+    "TIMEOUT",
+    "UNSUPPORTED",
 };
 
 const char *nx_service_state_name(nx_service_state state)
