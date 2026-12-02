@@ -102,7 +102,6 @@ check "${CTL}" --socket "${NX_SOCKET_PATH}" stop base
 expect_state base STOPPED
 
 "${CTL}" --socket "${NX_SOCKET_PATH}" start fail || true
-sleep 2
 "${CTL}" --socket "${NX_SOCKET_PATH}" inspect fail || true
 expect_state fail FAILED
 if ! "${CTL}" --socket "${NX_SOCKET_PATH}" failures | grep "failed=fail" >/dev/null; then
