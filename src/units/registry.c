@@ -88,6 +88,13 @@ static nx_status nx_commit_unit(nx_unit_registry *registry, const nx_unit_defini
     nx_unit *unit = &registry->units[registry->count];
     memset(unit, 0, sizeof *unit);
     memcpy(&unit->definition, definition, sizeof unit->definition);
+    /* argv 是指向 args 内部的指针数组：复制后必须重新绑定到本单元自己的 args，
+     * 否则会持有调用方栈上临时定义的悬垂指针（曾被实测捕获：exec 返回 ENOENT）。 */
+    for (int i = 0; i < NX_UNIT_ARGV_MAX; ++i) {
+        unit->definition.argv[i] =
+            i < unit->definition.argc ? unit->definition.args[i] : NULL;
+    }
+    unit->definition.argv[NX_UNIT_ARGV_MAX] = NULL;
     nx_service_init(&unit->service);
     nx_service_instance_init(&unit->instance, &unit->service);
     unit->definition.ready_timeout_ms = 0;
