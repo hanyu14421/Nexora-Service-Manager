@@ -10,7 +10,7 @@ test_ipc_protocol = executable(
   dependencies: [nx_ipc_dep],
 )
 
-test_unit_parser = executable(
+test_operation = executable(\n  'test-operation',\n  'test_operation.c',\n  dependencies: [nx_service_dep],\n)\n\ntest_unit_parser = executable(
   'test-unit-parser',
   'test_unit_parser.c',
   link_language: 'cpp',
@@ -19,7 +19,7 @@ test_unit_parser = executable(
 
 test('state-machine', test_state_machine)
 test('ipc-protocol', test_ipc_protocol)
-test('unit-parser', test_unit_parser)
+test('unit-parser', test_unit_parser)\ntest('operation', test_operation)
 test(
   'integration',
   find_program('sh'),
