@@ -1,7 +1,7 @@
 executable(
   'nx-ctl',
   'main.c',
-  dependencies: nx_common_dep,
+  dependencies: [nx_common_dep, nx_ipc_dep],
   install: true,
   install_dir: get_option('bindir'),
 )

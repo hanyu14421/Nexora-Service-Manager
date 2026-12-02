@@ -41,12 +41,12 @@ foreach arg : ['-Wpedantic', '-Wshadow']
   endif
 endforeach
 
-# Release 必须启用 LTO；Full LTO 由 -Db_lto_mode=full 显式指定（见 docs/build.md）。
 if nx_build_type == 'release' and get_option('b_lto') == false
   error('Release 构建必须启用 -Db_lto=true，并使用 -Db_lto_mode=full')
 endif
 
 subdir('src/common')
+subdir('src/ipc')
 subdir('src/runtime')
 subdir('src/service')
 subdir('src/manager')
