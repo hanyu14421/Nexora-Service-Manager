@@ -116,12 +116,12 @@ jobs:
                   export CC=gcc
                   export CXX=g++
                 else
-                  apk add clang lld meson ninja bash coreutils linux-headers
+                  apk add clang lld binutils meson ninja bash coreutils linux-headers
                   export CC=clang
                   export CXX=clang++
                 fi
               else
-                apk add base-devel llvm-clang llvm-clang-devel llvm-lld llvm-runtimes-devel meson ninja bash coreutils pkgconf
+                apk add base-devel llvm-clang llvm-clang-devel llvm-lld llvm-runtimes-devel meson ninja bash pkgconf
                 export CC=clang
                 export CXX=clang++
               fi
