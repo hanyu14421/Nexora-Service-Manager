@@ -1,0 +1,85 @@
+name: musl-distro
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: musl-distro-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.distro }} / ${{ matrix.arch }} / ${{ matrix.buildtype }}
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ${{ matrix.image }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [alpine, chimera]
+        include:
+          - distro: alpine
+            image: alpine:edge
+          - distro: chimera
+            image: chimeralinux/chimera:latest
+        arch: [x86_64, aarch64]
+        buildtype: [debug, release]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        exclude:
+          - arch: x86_64
+            runner: ubuntu-24.04-arm
+          - arch: aarch64
+            runner: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Alpine toolchain
+        if: matrix.distro == 'alpine'
+        run: |
+          apk update
+          apk add build-base clang meson ninja bash coreutils linux-headers
+
+      - name: Install Chimera toolchain
+        if: matrix.distro == 'chimera'
+        run: |
+          apk update
+          apk add clang-devel meson ninja bash coreutils
+
+      - name: Verify target architecture
+        run: |
+          uname -m
+          case "${{ matrix.arch }}" in
+            x86_64) test "$(uname -m)" = x86_64 ;;
+            aarch64) test "$(uname -m)" = aarch64 ;;
+          esac
+
+      - name: Configure
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          if [ "${{ matrix.buildtype }}" = release ]; then
+            meson setup bdir/build --buildtype=release -Dc_std=c2x -Db_lto=true -Db_lto_mode=full
+          else
+            meson setup bdir/build --buildtype=debug -Dc_std=c2x
+          fi
+
+      - name: Build
+        run: ninja -C bdir/build
+
+      - name: Test
+        run: meson test -C bdir/build --print-errorlogs
+
+      - name: Upload Meson test logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: musl-logs-${{ matrix.distro }}-${{ matrix.arch }}-${{ matrix.buildtype }}
+          path: bdir/build/meson-logs/
+          if-no-files-found: ignore
