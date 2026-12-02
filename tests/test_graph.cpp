@@ -1,8 +1,11 @@
 #include <cstdio>
 #include <cstring>
 
-#include <nx/graph.h>
+extern "C" {
 #include <nx/unit.h>
+}
+
+#include <nx/graph.h>
 
 #include "test_util.h"
 
