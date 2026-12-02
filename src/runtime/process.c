@@ -14,6 +14,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <nx/capability.h>
 #include <nx/runtime.h>
 
 extern char **environ;
@@ -165,7 +166,8 @@ nx_status nx_runtime_spawn(const nx_spawn_config *cfg, uint64_t generation,
     }
 
     uint64_t start_ticks = 0;
-    if (!nx_read_start_ticks((int)pid, &start_ticks)) {
+    if (!nx_read_start_ticks((int)pid, &start_ticks) &&
+        nx_capabilities_get()->proc_starttime) {
         (void)kill(pid, SIGKILL);
         int status = 0;
         (void)waitpid(pid, &status, 0);
@@ -178,9 +180,23 @@ nx_status nx_runtime_spawn(const nx_spawn_config *cfg, uint64_t generation,
     return NX_STATUS_OK;
 }
 
+static bool nx_pid_alive(int pid)
+{
+    if (kill(pid, 0) == 0) {
+        return true;
+    }
+    return errno == EPERM;
+}
+
 bool nx_runtime_is_alive(const nx_process_handle *handle)
 {
-    if (handle == NULL || handle->pid <= 0 || handle->start_ticks == 0) {
+    if (handle == NULL || handle->pid <= 0) {
+        return false;
+    }
+    if (!nx_capabilities_get()->proc_starttime) {
+        return nx_pid_alive(handle->pid);
+    }
+    if (handle->start_ticks == 0) {
         return false;
     }
     uint64_t current = 0;
@@ -192,16 +208,20 @@ bool nx_runtime_is_alive(const nx_process_handle *handle)
 
 nx_status nx_runtime_signal(const nx_process_handle *handle, int sig)
 {
-    if (handle == NULL || handle->pid <= 0 || handle->start_ticks == 0) {
+    if (handle == NULL || handle->pid <= 0) {
         return NX_ERR_INVALID_ARGUMENT;
     }
-
-    uint64_t current = 0;
-    if (!nx_read_start_ticks(handle->pid, &current)) {
-        return NX_ERR_NO_SUCH_PROCESS;
-    }
-    if (current != handle->start_ticks) {
-        return NX_ERR_STALE_INSTANCE;
+    if (nx_capabilities_get()->proc_starttime) {
+        if (handle->start_ticks == 0) {
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+        uint64_t current = 0;
+        if (!nx_read_start_ticks(handle->pid, &current)) {
+            return NX_ERR_NO_SUCH_PROCESS;
+        }
+        if (current != handle->start_ticks) {
+            return NX_ERR_STALE_INSTANCE;
+        }
     }
 
     if (kill(handle->pid, sig) != 0) {
@@ -238,7 +258,11 @@ nx_status nx_runtime_adopt(int pid, uint64_t generation, nx_process_handle *out)
         return NX_ERR_INVALID_ARGUMENT;
     }
     uint64_t start_ticks = 0;
-    if (!nx_read_start_ticks(pid, &start_ticks)) {
+    if (!nx_read_start_ticks(pid, &start_ticks) &&
+        nx_capabilities_get()->proc_starttime) {
+        return NX_ERR_NO_SUCH_PROCESS;
+    }
+    if (!nx_capabilities_get()->proc_starttime && !nx_pid_alive(pid)) {
         return NX_ERR_NO_SUCH_PROCESS;
     }
     out->pid = pid;

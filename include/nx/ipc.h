@@ -30,7 +30,8 @@ typedef enum {
     NX_IPC_OP_DEPENDENCIES,
     NX_IPC_OP_ENABLE,
     NX_IPC_OP_DISABLE,
-    NX_IPC_OP_IS_ENABLED
+    NX_IPC_OP_IS_ENABLED,
+    NX_IPC_OP_CAPABILITIES
 } nx_ipc_op;
 
 typedef enum {

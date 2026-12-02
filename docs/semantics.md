@@ -97,14 +97,33 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 
 ## 7. 进程、资源与清理
 
-- 进程身份 = `pid + /proc/<pid>/stat starttime`，防 PID 复用。
+- 进程身份 = `pid + /proc/<pid>/stat starttime`，防 PID 复用。procfs 不可读时降级为
+  仅 PID 校验（`capabilities` 显示 `proc=pid-only`），PID 复用窗口重新出现，只作为受限环境兜底。
 - 非 forking 服务独立进程组，停止按组 TERM（`KillSignal`，默认 TERM）→ KILL；
   forking 收养进程只对单 PID 发信号，按 starttime 存活状态等待。
 - 可选 cgroup v2 归属（`NX_CGROUP_ROOT` 可覆盖），不能创建/attach 时回退进程组语义。
 - 清理屏障：`has_process=false`、进程组消失、cgroup 为空，三者同时成立才允许
   `CLEANUP_COMPLETED`；否则 `cleanup_pending` 阻止重新 START。
 - 停止成功后关闭 notify fd 并 unlink socket 路径；Manager 退出时销毁自建 cgroup。
-- 运行期退出由每轮 `waitpid(-1)` 回收；本 Unit 主进程退出暂存后按代次消费，其它孤儿直接回收。
+- 运行期退出由事件循环对具体 pid 做 `waitpid`（主进程、钩子、forking 收养者分别回收），
+  不使用全局 `waitpid(-1)`，避免抢走异步钩子的退出状态。
+
+## 7.1 内核能力与降级
+
+`nx-ctl capabilities` 输出当前探测结果，启动后不再改变：
+
+| 能力 | 不可用时的行为 |
+| --- | --- |
+| cgroup v2（`cgroup.controllers` 可读） | `cgroup=none`，完全不建 cgroup，按进程组清理；`cgroup=partial` 表示可归属但没有 `cgroup.kill`，逐 PID `SIGKILL` |
+| cgroup 根可写 | `cgroup_attach=no`，只保留进程组语义；attach 失败时销毁该 cgroup 并回退，不影响服务状态 |
+| `cgroup.kill` | 读 `cgroup.procs` 后逐个 `SIGKILL`，并接受“读与杀之间新增进程”的竞态 |
+| notify 目录 `/run/nx-notify`、`/tmp/nexora-notify` 都不可写 | 用 Linux 抽象 `AF_UNIX` 名字 `@nx-notify-<pid>-<unit>`，`NOTIFY_SOCKET` 仍可用，status 显示 `notify=@...` |
+| `SO_PASSCRED`/`SCM_CREDENTIALS`（notify 发送者校验） | `peercred=no` 时接受不带凭据的 `READY=1`；socket 权限 0600、每个 Unit 独立路径作为补偿 |
+| procfs `starttime` | 降级为仅 PID 存活/信号校验，`proc=pid-only`，不提供 PID 复用防护 |
+| IPC `SO_PEERCRED` | **不降级**：拿不到对端 uid 就拒绝连接，socket 0600 不足以区分 root 与同 uid 进程 |
+
+cgroup 只做归属与整组终止，不做 `MemoryMax`/CPU 权重；没有 cgroup 时全部回退到
+`setpgid` 进程组，`KillMode` 仍按配置生效。降级只影响资源与收尾强度，不改变五态状态机。
 
 ## 8. 失败、重试与限流
 
@@ -146,6 +165,7 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 - `nx-ctl status/show`：一行事实（含派生视图）。
 - `nx-ctl inspect UNIT`：状态、期望态、代次、操作/相位、类型、策略、重启预算、
   pid/pgid、清理标志、失败阶段/码、cgroup/notify 路径、派生视图。
+- `nx-ctl capabilities`：cgroup 级别、attach/kill、notify 传输、proc 身份、peercred 探测。
 - `nx-ctl failures`：列出全部 `FAILED` Unit 及阶段/码/代次。
 - `nx-ctl try-restart UNIT`：仅 RUNNING 时重启，否则幂等空操作。
 - `nx-ctl list-dependencies UNIT`：requires/wants/after/before。

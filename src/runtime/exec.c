@@ -15,10 +15,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <nx/capability.h>
 #include <nx/runtime.h>
 
 #define NX_EXEC_DEFAULT_TIMEOUT_MS 60000
-#define NX_NOTIFY_DRAIN_INTERVAL_MS 10
 
 static int64_t nx_now_ms(void)
 {
@@ -139,12 +139,18 @@ int nx_notify_open(const char *path)
     if (path == NULL || path[0] == '\0') {
         return -1;
     }
+    if (strlen(path) >= sizeof(((struct sockaddr_un *)0)->sun_path)) {
+        return -1;
+    }
 
     int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd < 0) {
         return -1;
     }
-    (void)unlink(path);
+    const bool abstract = path[0] == '@';
+    if (!abstract) {
+        (void)unlink(path);
+    }
 
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof addr);
@@ -154,11 +160,16 @@ int nx_notify_open(const char *path)
         return -1;
     }
     memcpy(addr.sun_path, path, strlen(path) + 1);
+    if (abstract) {
+        addr.sun_path[0] = '\0';
+    }
     if (bind(fd, (const struct sockaddr *)&addr, sizeof addr) != 0) {
         (void)close(fd);
         return -1;
     }
-    (void)chmod(path, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
+    if (!abstract) {
+        (void)chmod(path, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
+    }
     return fd;
 }
 
@@ -167,7 +178,7 @@ void nx_notify_close(int fd, const char *path)
     if (fd >= 0) {
         (void)close(fd);
     }
-    if (path != NULL && path[0] != '\0') {
+    if (path != NULL && path[0] != '\0' && path[0] != '@') {
         (void)unlink(path);
     }
 }
@@ -218,41 +229,11 @@ bool nx_notify_poll_ready(int fd, int pid)
     char text[256];
     int sender = 0;
     while (nx_notify_recv(fd, &sender, text, sizeof text)) {
-        if (sender == pid && strstr(text, "READY=1") != NULL) {
+        const bool trusted = sender == pid ||
+                             (sender == 0 && !nx_capabilities_get()->peer_credentials);
+        if (trusted && strstr(text, "READY=1") != NULL) {
             return true;
         }
     }
     return false;
-}
-
-bool nx_notify_wait_ready(int fd, int pid, int timeout_ms)
-{
-    if (fd < 0 || pid <= 0) {
-        return false;
-    }
-    (void)setsockopt(fd, SOL_SOCKET, SO_PASSCRED, &(int){1}, sizeof(int));
-
-    const int64_t deadline = nx_now_ms() + (timeout_ms > 0 ? timeout_ms : NX_EXEC_DEFAULT_TIMEOUT_MS);
-    char text[256];
-
-    for (;;) {
-        int sender = 0;
-        while (nx_notify_recv(fd, &sender, text, sizeof text)) {
-            if (sender == pid && strstr(text, "READY=1") != NULL) {
-                return true;
-            }
-        }
-        const int64_t remaining = deadline - nx_now_ms();
-        if (remaining <= 0) {
-            return false;
-        }
-        struct pollfd pfd;
-        pfd.fd = fd;
-        pfd.events = POLLIN;
-        pfd.revents = 0;
-        const int wait_ms = remaining < NX_NOTIFY_DRAIN_INTERVAL_MS
-                                ? (int)remaining
-                                : NX_NOTIFY_DRAIN_INTERVAL_MS;
-        (void)poll(&pfd, 1, wait_ms);
-    }
 }

@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <nx/capability.h>
 #include <nx/cgroup.h>
 
 #define NX_CGROUP_BASE_NAME "nexora"
@@ -44,6 +45,9 @@ static bool nx_write_file(const char *path, const char *text)
 
 bool nx_cgroup_available(void)
 {
+    if (strcmp(nx_capabilities_cgroup_level(), "none") == 0) {
+        return false;
+    }
     char base[192];
     if (nx_cgroup_base(base, sizeof base) != 0) {
         return false;

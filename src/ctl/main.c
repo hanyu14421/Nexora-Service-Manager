@@ -24,6 +24,7 @@ static void print_usage(FILE *out)
     fputs("Commands:\n", out);
     fputs("  ping                check manager reachability\n", out);
     fputs("  version             query manager build info\n", out);
+    fputs("  capabilities        print kernel feature levels and degradations\n", out);
     fputs("  status [UNIT]       query manager/unit status summary\n", out);
     fputs("  show UNIT           print one unit's full status line\n", out);
     fputs("  list-units          list all units with their state\n", out);
@@ -74,6 +75,8 @@ static bool nx_parse_op(const char *command, nx_ipc_op *op)
         *op = NX_IPC_OP_PING;
     } else if (strcmp(command, "version") == 0) {
         *op = NX_IPC_OP_VERSION;
+    } else if (strcmp(command, "capabilities") == 0) {
+        *op = NX_IPC_OP_CAPABILITIES;
     } else if (strcmp(command, "status") == 0) {
         *op = NX_IPC_OP_STATUS;
     } else if (strcmp(command, "show") == 0) {
@@ -361,6 +364,10 @@ int main(int argc, char **argv)
             return code;
         }
         if (waits) {
+            return NX_CTL_EXIT_OK;
+        }
+        if (strcmp(command, "capabilities") == 0) {
+            printf("%s\n", response.payload);
             return NX_CTL_EXIT_OK;
         }
         if (strcmp(command, "is-enabled") == 0) {

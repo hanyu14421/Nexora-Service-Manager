@@ -13,7 +13,7 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 
 ## 已实现
 
-- **五态生命周期**：`STOPPED / STARTING / RUNNING / STOPPING / FAILED`，17 条显式转换规则，
+- **五态生命周期**：`STOPPED / STARTING / RUNNING / STOPPING / FAILED`，18 条显式转换规则，
   非法转换一律拒绝并保留现场（不做"看起来成功"的兜底）。
 - **Service 类型**：`Type=simple / exec / oneshot / forking / notify`。
 - **Exec 钩子**：`ExecStartPre`、`ExecStartPost`、`ExecStop`、`ExecStopPost`、`ExecReload`
@@ -23,17 +23,17 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 - **依赖**：`Requires` / `Wants` / `After`。依赖闭包用 C++17 图模块做拓扑排序（After 边），
   启动按该顺序递归；停止按反向 Requires 传播（先停依赖方）。`Requires` 成环在加载期整批拒绝，
   `After` 环在启动期拒绝，不会靠递归深度"兜底"。
-- **运行期退出检测**：管理循环每轮先做一次 `waitpid(-1, WNOHANG)` 全量回收（主进程退出暂存后
-  按代次消费，非本管理器子进程的孤儿直接回收并记录），再用 starttime 存活校验补收养进程
-  （forking 的 PIDFile 目标不是本管理器的子进程）。干净退出回 `STOPPED`，非零退出/信号进 `FAILED`。
+- **运行期退出检测**：事件循环按具体 pid 回收主进程、钩子与 forking 收养者，不用全局
+  `waitpid(-1)`，避免抢走异步钩子的退出状态；forking 的 PIDFile 目标用 starttime 存活校验。
+  干净退出回 `STOPPED`，非零退出/信号进 `FAILED`。
 - **进程树清理**：`Type` 非 forking 的服务以 `setpgid` 建立独立进程组，停止时对整组
   按 `KillSignal`（默认 TERM）→KILL，并等组内全部进程消失才算 `STOP_COMPLETE`；forking 收养进程只对单 PID 发信号
   （不会误杀同组无关进程），按实际存活状态等待退出。运行期主进程退出后，残留组员先被清理，
   再进入重启/失败判定。
-- **cgroup 归属（可选）**：cgroup v2 根（默认 `/sys/fs/cgroup`，可用 `NX_CGROUP_ROOT` 覆盖）
-  可写时为每个服务建 `nexora/<unit>` 并写入 `cgroup.procs`，停止/清理时用 `cgroup.kill` 收尾；
-  cgroup 不可用或 attach 失败则回收该 cgroup 并退回进程组语义，不影响服务本身。
-  Manager 退出时销毁自己创建的 cgroup。
+- **cgroup 归属（可选，带降级）**：cgroup v2 根（默认 `/sys/fs/cgroup`，可用 `NX_CGROUP_ROOT`
+  覆盖）可写时为每个服务建 `nexora/<unit>` 并写入 `cgroup.procs`；停止/清理优先 `cgroup.kill`，
+  没有该文件则读 `cgroup.procs` 后逐 PID `SIGKILL`。cgroup 不可用或 attach 失败就销毁该 cgroup、
+  退回进程组语义。Manager 退出时销毁自己创建的 cgroup。
 - **重启限流**：`StartLimitIntervalSec`（默认 10s）× `StartLimitBurst`（默认 5 次）。窗口内
   达到 burst 即放弃重启、置 `FAILED` 且 `desired=STOPPED`；窗口滑过后计数归零。
   `StartLimitIntervalSec=0` 表示不做限流（会无限重启，慎用）。
@@ -41,7 +41,20 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 - **原子加载**：目录内任一 `*.service` 非法则整批拒绝，不留下半加载注册表。
 - **IPC 控制面**：Unix domain `SOCK_STREAM`，单连接单请求，`SO_PEERCRED` 校验 uid，
   请求受理即返回；START/STOP 由 Manager 事件循环推进，`nx-ctl` 轮询 `pending` 到稳定态，
-  socket 权限 `0600`，未知操作/半帧/断连都不会改变 Manager 状态。
+  socket 权限 `0600`，未知操作/半帧/断连都不会改变 Manager 状态；`capabilities` 查询内核能力与降级状态。
+
+## 内核能力与降级
+
+`nx-ctl capabilities` 给出启动时探测到的能力级别：`cgroup=full|partial|none`、
+`cgroup_attach`、`cgroup_kill`、`notify` 路径或 `abstract`、`proc=starttime|pid-only`、
+`peercred=yes|no`。
+
+- **cgroup v2 不存在或不可写**：`cgroup=none`，所有服务走 `setpgid` 进程组；`KillMode` 照常生效。
+- **没有 `cgroup.kill`**：按 `cgroup.procs` 逐 PID `SIGKILL`，接受读/杀之间的竞态。
+- **notify 目录不可写**：改用抽象 Unix socket `@nx-notify-<pid>-<unit>`，`NOTIFY_SOCKET` 仍可用。
+- **没有 `SCM_CREDENTIALS`**：notify 接受无凭据的 `READY=1`，用 0600 与每 Unit 独立 socket 补偿。
+- **没有 procfs `starttime`**：降级为仅 PID 校验，`proc=pid-only`，失去 PID 复用防护。
+- **没有 `SO_PEERCRED`**：IPC 不降级，直接拒绝连接；无法确认对端身份时不允许提交管理请求。
 
 ## 未实现（不要当成可用）
 

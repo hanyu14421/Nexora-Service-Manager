@@ -79,6 +79,8 @@ static bool nx_parse_op(const char *token, nx_ipc_op *op)
         *op = NX_IPC_OP_DISABLE;
     } else if (strcmp(token, "is-enabled") == 0) {
         *op = NX_IPC_OP_IS_ENABLED;
+    } else if (strcmp(token, "capabilities") == 0) {
+        *op = NX_IPC_OP_CAPABILITIES;
     } else {
         return false;
     }
@@ -259,7 +261,7 @@ nx_ipc_code nx_ipc_parse_response(const char *line, size_t length, nx_ipc_respon
     return NX_IPC_OK;
 }
 
-static const char *const nx_op_names[] = {"ping", "version", "status", "start", "stop", "restart", "reload", "list", "reset", "daemon-reload", "inspect", "failures", "try-restart", "dependencies", "enable", "disable", "is-enabled"};
+static const char *const nx_op_names[] = {"ping", "version", "status", "start", "stop", "restart", "reload", "list", "reset", "daemon-reload", "inspect", "failures", "try-restart", "dependencies", "enable", "disable", "is-enabled", "capabilities"};
 
 static const char *const nx_code_names[] = {
     "OK", "BAD_REQUEST", "UNSUPPORTED", "TIMEOUT", "PERMISSION",

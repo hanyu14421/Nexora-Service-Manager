@@ -3,6 +3,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include <nx/capability.h>
 #include <nx/control.h>
 #include <nx/ipc.h>
 #include <nx/service.h>
@@ -292,6 +293,20 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
         char payload[NX_IPC_PAYLOAD_MAX];
         (void)snprintf(payload, sizeof payload, "%s %s", nx_version_string(),
                        nx_build_type_string());
+        return nx_ok(payload);
+    }
+
+    case NX_IPC_OP_CAPABILITIES: {
+        const nx_capabilities *caps = nx_capabilities_get();
+        char payload[NX_IPC_PAYLOAD_MAX];
+        (void)snprintf(payload, sizeof payload,
+                       "cgroup=%s cgroup_attach=%s cgroup_kill=%s notify=%s proc=%s peercred=%s",
+                       nx_capabilities_cgroup_level(),
+                       caps->cgroup_v2 && caps->cgroup_writable ? "yes" : "no",
+                       caps->cgroup_kill ? "yes" : "no",
+                       caps->notify_dir != NULL ? caps->notify_dir : "abstract",
+                       caps->proc_starttime ? "starttime" : "pid-only",
+                       caps->peer_credentials ? "yes" : "no");
         return nx_ok(payload);
     }
 

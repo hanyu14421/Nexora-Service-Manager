@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 #include <time.h>
 
+#include <nx/capability.h>
 #include <nx/cgroup.h>
 #include <nx/control.h>
 #include <nx/graph.h>
@@ -18,7 +19,6 @@
 #include <nx/unit.h>
 
 #define NX_DEPS_DEPTH_MAX 8
-#define NX_NOTIFY_DIR "/run/nx-notify"
 #define NX_RELOAD_TIMEOUT_MS 30000
 
 static uint64_t nx_now_ms(void)
@@ -68,20 +68,15 @@ static nx_status nx_notify_ensure(nx_unit *unit)
         return NX_STATUS_OK;
     }
     if (unit->notify_path[0] == '\0') {
-
-        const char *dirs[] = {NX_NOTIFY_DIR, "/tmp/nexora-notify"};
-        const char *chosen = NULL;
-        for (size_t i = 0; i < sizeof dirs / sizeof dirs[0]; ++i) {
-            if (mkdir(dirs[i], 0700) == 0 || errno == EEXIST) {
-                chosen = dirs[i];
-                break;
-            }
+        const nx_capabilities *caps = nx_capabilities_get();
+        int written = -1;
+        if (caps->notify_dir != NULL) {
+            written = snprintf(unit->notify_path, sizeof unit->notify_path,
+                               "%s/%s.sock", caps->notify_dir, unit->definition.name);
+        } else {
+            written = snprintf(unit->notify_path, sizeof unit->notify_path,
+                               "@nx-notify-%d-%s", (int)getpid(), unit->definition.name);
         }
-        if (chosen == NULL) {
-            return NX_ERR_SIGNAL_FAILED;
-        }
-        const int written = snprintf(unit->notify_path, sizeof unit->notify_path,
-                                     "%s/%s.sock", chosen, unit->definition.name);
         if (written < 0 || (size_t)written >= sizeof unit->notify_path) {
             unit->notify_path[0] = '\0';
             return NX_ERR_INVALID_ARGUMENT;
