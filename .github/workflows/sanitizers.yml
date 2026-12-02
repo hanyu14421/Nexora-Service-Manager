@@ -1,0 +1,96 @@
+name: sanitizers
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sanitizers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sanitizer:
+    name: ${{ matrix.sanitizer }} / ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sanitizer: address
+            arch: x86_64
+            runner: ubuntu-24.04
+          - sanitizer: undefined
+            arch: x86_64
+            runner: ubuntu-24.04
+          - sanitizer: leak
+            arch: x86_64
+            runner: ubuntu-24.04
+          - sanitizer: thread
+            arch: x86_64
+            runner: ubuntu-24.04
+          - sanitizer: address
+            arch: aarch64
+            runner: ubuntu-24.04-arm
+          - sanitizer: undefined
+            arch: aarch64
+            runner: ubuntu-24.04-arm
+          - sanitizer: leak
+            arch: aarch64
+            runner: ubuntu-24.04-arm
+          - sanitizer: thread
+            arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang meson ninja-build
+
+      - name: Configure
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          meson setup bdir/build --buildtype=debug -Dc_std=c2x -Db_sanitize=${{ matrix.sanitizer }}
+
+      - name: Build
+        run: ninja -C bdir/build
+
+      - name: Test with sanitizer diagnostics enabled
+        env:
+          SANITIZER: ${{ matrix.sanitizer }}
+        run: |
+          case "$SANITIZER" in
+            address)
+              export ASAN_OPTIONS="detect_leaks=1:strict_string_checks=1:check_initialization_order=1"
+              ;;
+            undefined)
+              export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
+              ;;
+            leak)
+              export LSAN_OPTIONS="exitcode=23"
+              ;;
+            thread)
+              export TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1"
+              ;;
+            *)
+              echo "Unsupported sanitizer: $SANITIZER" >&2
+              exit 2
+              ;;
+          esac
+          meson test -C bdir/build --print-errorlogs
+
+      - name: Upload Meson test logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sanitizer-logs-${{ matrix.sanitizer }}-${{ matrix.arch }}
+          path: bdir/build/meson-logs/
+          if-no-files-found: ignore
