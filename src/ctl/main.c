@@ -182,6 +182,12 @@ static int nx_await_operation(const char *socket_path, nx_ipc_request *request,
             if (strcmp(state, "FAILED") == 0) {
                 return NX_CTL_EXIT_FAILURE;
             }
+            char reload[16];
+            if (request->op == NX_IPC_OP_RELOAD &&
+                nx_extract_field(detail.payload, "reload", reload, sizeof reload) &&
+                strcmp(reload, "failed") == 0) {
+                return NX_CTL_EXIT_FAILURE;
+            }
             if (stopping) {
                 return strcmp(state, "STOPPED") == 0 ? NX_CTL_EXIT_OK : NX_CTL_EXIT_FAILURE;
             }
@@ -357,7 +363,8 @@ int main(int argc, char **argv)
 
     if (op != NX_IPC_OP_LIST) {
         const bool waits = op == NX_IPC_OP_START || op == NX_IPC_OP_STOP ||
-                          op == NX_IPC_OP_RESTART || op == NX_IPC_OP_TRY_RESTART;
+                          op == NX_IPC_OP_RESTART || op == NX_IPC_OP_TRY_RESTART ||
+                          op == NX_IPC_OP_RELOAD;
         const int code = waits ? nx_await_operation(socket_path, &request, timeout_ms, &response)
                                : nx_call(socket_path, &request, timeout_ms, &response);
         if (code != NX_CTL_EXIT_OK) {

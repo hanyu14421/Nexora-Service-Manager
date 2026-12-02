@@ -39,9 +39,6 @@ nx_status nx_runtime_reap(const nx_process_handle *handle, nx_reap_result *resul
 
 nx_status nx_runtime_adopt(int pid, uint64_t generation, nx_process_handle *out);
 
-nx_status nx_runtime_run_sync(const nx_spawn_config *cfg, uint64_t generation,
-                              int timeout_ms, int32_t *exit_code);
-
 nx_status nx_runtime_kill_group(int pgid, int sig);
 bool nx_runtime_group_alive(int pgid);
 

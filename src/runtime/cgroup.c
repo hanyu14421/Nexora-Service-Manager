@@ -9,12 +9,22 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <nx/capability.h>
 #include <nx/cgroup.h>
 
 #define NX_CGROUP_BASE_NAME "nexora"
+
+static int64_t nx_now_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return 0;
+    }
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
 
 static const char *nx_cgroup_root(void)
 {
@@ -104,11 +114,11 @@ static int nx_read_pids(const char *path, int *pids, int max)
     char file[224];
     const int written = snprintf(file, sizeof file, "%s/cgroup.procs", path);
     if (written < 0 || (size_t)written >= sizeof file) {
-        return 0;
+        return -1;
     }
     FILE *stream = fopen(file, "r");
     if (stream == NULL) {
-        return 0;
+        return -1;
     }
     int count = 0;
     char line[64];
@@ -133,12 +143,25 @@ nx_status nx_cgroup_kill(const char *path)
     if (written > 0 && (size_t)written < sizeof kill_file && nx_write_file(kill_file, "1")) {
         return NX_STATUS_OK;
     }
+    const int64_t deadline_ms = nx_now_ms() + 2000;
     int pids[64];
-    const int count = nx_read_pids(path, pids, 64);
-    for (int i = 0; i < count; ++i) {
-        (void)kill(pids[i], SIGKILL);
+    for (;;) {
+        const int count = nx_read_pids(path, pids, 64);
+        if (count < 0) {
+            return NX_ERR_SIGNAL_FAILED;
+        }
+        if (count == 0) {
+            return NX_STATUS_OK;
+        }
+        for (int i = 0; i < count; ++i) {
+            (void)kill(pids[i], SIGKILL);
+        }
+        if (nx_now_ms() >= deadline_ms) {
+            return NX_ERR_SIGNAL_FAILED;
+        }
+        const struct timespec pause = {0, 5 * 1000000L};
+        (void)nanosleep(&pause, NULL);
     }
-    return NX_STATUS_OK;
 }
 
 bool nx_cgroup_empty(const char *path)

@@ -47,6 +47,7 @@ nx_status nx_manager_reset_failed(nx_manager_control *control, nx_unit *unit)
     if (unit->cgroup_path[0] != '\0') {
         nx_cgroup_destroy(unit->cgroup_path);
         unit->cgroup_path[0] = '\0';
+        unit->cgroup_attached = false;
     }
     return nx_service_apply(&unit->service, NX_EVENT_RESET_REQUESTED, 0);
 }

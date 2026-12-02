@@ -29,7 +29,8 @@ enum {
     NX_JS_STOP_SIGNAL,
     NX_JS_STOP_WAIT,
     NX_JS_STOP_KILL,
-    NX_JS_STOP_REAP
+    NX_JS_STOP_REAP,
+    NX_JS_RELOAD
 };
 
 static int64_t nx_now_ms(void)
@@ -80,6 +81,7 @@ void nx_service_instance_init(nx_service_instance *instance, nx_service *service
     instance->job_deadline_ms = 0;
     instance->job_status = NX_STATUS_OK;
     instance->job_code = 0;
+    instance->reload_result = 0;
 }
 
 static bool nx_group_gone(const nx_service_instance *instance)
@@ -735,6 +737,60 @@ bool nx_service_instance_stop_step(nx_service_instance *instance)
         return nx_stop_fail(instance, NX_ERR_TIMEOUT);
     }
     return false;
+}
+
+nx_status nx_service_instance_reload_begin(nx_service_instance *instance,
+                                           const nx_reload_params *params)
+{
+    if (instance == NULL || params == NULL || params->exec_reload == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (instance->service->current != NX_SERVICE_RUNNING) {
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
+    if (nx_service_instance_job_pending(instance) ||
+        !nx_operation_is_terminal(&instance->operation)) {
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
+    const nx_status begin = nx_operation_begin(&instance->operation, NX_OP_KIND_RELOAD,
+                                              &instance->generation_counter);
+    if (begin != NX_STATUS_OK) {
+        return begin;
+    }
+    instance->reload_params = *params;
+    instance->reload_result = 1;
+    if (nx_step(instance, NX_PHASE_EXEC_START) != NX_STATUS_OK) {
+        instance->reload_result = 3;
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
+    const nx_status spawned = nx_hook_begin(instance, params->exec_reload,
+                                            params->timeout_ms, NX_JS_RELOAD);
+    if (spawned != NX_STATUS_OK) {
+        (void)nx_operation_fail(&instance->operation);
+        instance->job_stage = NX_JOB_IDLE;
+        instance->reload_result = 3;
+    }
+    return spawned;
+}
+
+bool nx_service_instance_reload_step(nx_service_instance *instance)
+{
+    if (instance == NULL || instance->job_stage != NX_JS_RELOAD) {
+        return true;
+    }
+    nx_status result = NX_STATUS_OK;
+    if (!nx_hook_poll(instance, &result)) {
+        return false;
+    }
+    instance->job_stage = NX_JOB_IDLE;
+    if (result != NX_STATUS_OK) {
+        (void)nx_operation_fail(&instance->operation);
+        instance->reload_result = 3;
+        return true;
+    }
+    const nx_status advanced = nx_step(instance, NX_PHASE_START_COMPLETE);
+    instance->reload_result = advanced == NX_STATUS_OK ? 2 : 3;
+    return true;
 }
 
 bool nx_service_instance_poll_exit(nx_service_instance *instance,

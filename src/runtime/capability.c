@@ -39,9 +39,28 @@ static bool nx_probe_peer_credentials(void)
     return ok;
 }
 
+static bool nx_try_notify_dir(const char *path)
+{
+    if (path == NULL || path[0] == '\0') {
+        return false;
+    }
+    if (mkdir(path, 0700) != 0 && errno != EEXIST) {
+        return false;
+    }
+    return nx_dir_writable(path);
+}
+
 static const char *nx_probe_notify_dir(void)
 {
     static const char *candidates[] = {"/run/nx-notify", "/tmp/nexora-notify"};
+    const char *transport = getenv("NX_NOTIFY_TRANSPORT");
+    if (transport != NULL && strcmp(transport, "abstract") == 0) {
+        return NULL;
+    }
+    const char *override = getenv("NX_NOTIFY_DIR");
+    if (override != NULL && override[0] != '\0') {
+        return nx_try_notify_dir(override) ? override : NULL;
+    }
     for (size_t i = 0; i < sizeof candidates / sizeof candidates[0]; ++i) {
         if (mkdir(candidates[i], 0700) == 0 || errno == EEXIST) {
             if (nx_dir_writable(candidates[i])) {
@@ -79,7 +98,9 @@ const nx_capabilities *nx_capabilities_get(void)
     }
     memset(&nx_caps, 0, sizeof nx_caps);
     nx_probe_cgroup(&nx_caps);
-    nx_caps.proc_starttime = nx_path_readable("/proc/self/stat");
+    const char *identity = getenv("NX_PROC_IDENTITY");
+    nx_caps.proc_starttime = nx_path_readable("/proc/self/stat") &&
+                             !(identity != NULL && strcmp(identity, "pid") == 0);
     nx_caps.peer_credentials = nx_probe_peer_credentials();
     nx_caps.notify_dir = nx_probe_notify_dir();
     nx_caps.notify_abstract = !nx_caps.notify_dir;

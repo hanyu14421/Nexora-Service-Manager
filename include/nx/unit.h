@@ -92,6 +92,8 @@ typedef struct {
     uint64_t run_since_ms;
     uint64_t limit_window_start_ms;
     char cgroup_path[NX_UNIT_ARG_MAX];
+    char degrade[64];
+    bool cgroup_attached;
     char notify_path[NX_UNIT_ARG_MAX];
     int notify_fd;
 } nx_unit;

@@ -28,6 +28,49 @@ static uint64_t nx_now_ms(void)
     return (uint64_t)now.tv_sec * 1000u + (uint64_t)(now.tv_nsec / 1000000);
 }
 
+static void nx_cgroup_release(nx_unit *unit, const char *reason)
+{
+    if (unit->cgroup_path[0] != '\0') {
+        (void)nx_cgroup_kill(unit->cgroup_path);
+        nx_cgroup_destroy(unit->cgroup_path);
+        unit->cgroup_path[0] = '\0';
+    }
+    unit->cgroup_attached = false;
+    if (reason != NULL && unit->degrade[0] == '\0') {
+        (void)snprintf(unit->degrade, sizeof unit->degrade, "%s", reason);
+    }
+}
+
+static void nx_cgroup_track(nx_unit *unit)
+{
+    if (unit->cgroup_path[0] == '\0') {
+        if (!nx_cgroup_available()) {
+            if (unit->degrade[0] == '\0') {
+                (void)snprintf(unit->degrade, sizeof unit->degrade, "cgroup-off");
+            }
+            return;
+        }
+        if (nx_cgroup_create(unit->definition.name, unit->cgroup_path,
+                             sizeof unit->cgroup_path) != NX_STATUS_OK) {
+            unit->cgroup_path[0] = '\0';
+            if (unit->degrade[0] == '\0') {
+                (void)snprintf(unit->degrade, sizeof unit->degrade, "cgroup-create");
+            }
+            return;
+        }
+        unit->degrade[0] = '\0';
+        unit->cgroup_attached = false;
+    }
+    if (!unit->instance.has_process || unit->cgroup_attached) {
+        return;
+    }
+    if (nx_cgroup_attach(unit->cgroup_path, unit->instance.process.pid) != NX_STATUS_OK) {
+        nx_cgroup_release(unit, "cgroup-attach");
+        return;
+    }
+    unit->cgroup_attached = true;
+}
+
 static void nx_fill_config(const nx_unit_command *command, const nx_unit_definition *definition,
                            nx_spawn_config *cfg)
 {
@@ -142,28 +185,12 @@ static nx_status nx_begin_start(nx_unit *unit)
     params.notify_fd = unit->notify_fd;
     params.ready_timeout_ms = unit->definition.ready_timeout_ms;
 
-    if (unit->cgroup_path[0] == '\0' && nx_cgroup_available()) {
-        (void)nx_cgroup_create(unit->definition.name, unit->cgroup_path,
-                               sizeof unit->cgroup_path);
-    }
-
     const nx_status status = nx_service_instance_start_begin(&unit->instance, &params);
     if (status != NX_STATUS_OK) {
-        if (unit->cgroup_path[0] != '\0') {
-            nx_cgroup_kill(unit->cgroup_path);
-            nx_cgroup_destroy(unit->cgroup_path);
-            unit->cgroup_path[0] = '\0';
-        }
         return status;
     }
     unit->run_since_ms = nx_now_ms();
-    if (unit->cgroup_path[0] != '\0' && unit->instance.has_process) {
-        if (nx_cgroup_attach(unit->cgroup_path, unit->instance.process.pid) != NX_STATUS_OK) {
-            nx_cgroup_kill(unit->cgroup_path);
-            nx_cgroup_destroy(unit->cgroup_path);
-            unit->cgroup_path[0] = '\0';
-        }
-    }
+    nx_cgroup_track(unit);
     return NX_STATUS_OK;
 }
 
@@ -383,7 +410,10 @@ static void nx_step_jobs(nx_manager_control *control)
             (void)nx_service_instance_start_step(instance);
         } else if (instance->operation.kind == NX_OP_KIND_STOP) {
             (void)nx_service_instance_stop_step(instance);
+        } else if (instance->operation.kind == NX_OP_KIND_RELOAD) {
+            (void)nx_service_instance_reload_step(instance);
         }
+        nx_cgroup_track(unit);
         if (nx_operation_is_terminal(&instance->operation) &&
             !nx_service_instance_job_pending(instance)) {
             if (unit->service.current == NX_SERVICE_FAILED) {
@@ -408,10 +438,19 @@ static void nx_run_jobs(nx_manager_control *control)
     nx_step_jobs(control);
 }
 
+static bool nx_unit_reloading(const nx_unit *unit)
+{
+    return unit->instance.operation.kind == NX_OP_KIND_RELOAD &&
+           !nx_operation_is_terminal(&unit->instance.operation);
+}
+
 nx_status nx_manager_start_unit(nx_manager_control *control, nx_unit *unit)
 {
     if (control == NULL || unit == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (nx_unit_reloading(unit)) {
+        return NX_ERR_ILLEGAL_TRANSITION;
     }
     if (unit->service.current == NX_SERVICE_FAILED) {
         return NX_ERR_ILLEGAL_TRANSITION;
@@ -428,6 +467,9 @@ nx_status nx_manager_stop_unit(nx_manager_control *control, nx_unit *unit)
 {
     if (control == NULL || unit == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (nx_unit_reloading(unit)) {
+        return NX_ERR_ILLEGAL_TRANSITION;
     }
     const nx_status status = nx_mark_stop_closure(control, unit, 0);
     if (status != NX_STATUS_OK) {
@@ -475,17 +517,14 @@ nx_status nx_manager_reload_unit(nx_manager_control *control, nx_unit *unit)
     if (unit->service.current != NX_SERVICE_RUNNING) {
         return NX_ERR_ILLEGAL_TRANSITION;
     }
-
     nx_spawn_config cfg;
     nx_fill_config(&unit->definition.exec_reload, &unit->definition, &cfg);
-    int32_t code = 0;
-    const nx_status status = nx_runtime_run_sync(&cfg,
-                                                 unit->instance.operation.generation,
-                                                 NX_RELOAD_TIMEOUT_MS, &code);
-    if (status != NX_STATUS_OK) {
-        return status;
+    nx_reload_params params = {&cfg, NX_RELOAD_TIMEOUT_MS};
+    const nx_status status = nx_service_instance_reload_begin(&unit->instance, &params);
+    if (status == NX_STATUS_OK) {
+        nx_run_jobs(control);
     }
-    return code == 0 ? NX_STATUS_OK : NX_ERR_EXEC_FAILED;
+    return status;
 }
 
 void nx_unit_supervise(nx_unit *unit, uint64_t now_ms)
@@ -647,10 +686,7 @@ void nx_manager_shutdown(nx_manager_control *control)
             unit->notify_fd = -1;
             unit->notify_path[0] = '\0';
         }
-        if (unit->cgroup_path[0] != '\0') {
-            nx_cgroup_destroy(unit->cgroup_path);
-            unit->cgroup_path[0] = '\0';
-        }
+        nx_cgroup_release(unit, NULL);
     }
 }
 

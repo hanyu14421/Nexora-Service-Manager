@@ -13,6 +13,12 @@ static const nx_operation_phase start_sequence[] = {
     NX_PHASE_START_COMPLETE,
 };
 
+static const nx_operation_phase reload_sequence[] = {
+    NX_PHASE_VALIDATE,
+    NX_PHASE_EXEC_START,
+    NX_PHASE_START_COMPLETE,
+};
+
 static const nx_operation_phase stop_sequence[] = {
     NX_PHASE_QUIESCE,
     NX_PHASE_EXEC_STOP,
@@ -33,6 +39,9 @@ static const nx_operation_phase *nx_sequence_for(nx_operation_kind kind, size_t 
     case NX_OP_KIND_STOP:
         *length = NX_ARRAY_LEN(stop_sequence);
         return stop_sequence;
+    case NX_OP_KIND_RELOAD:
+        *length = NX_ARRAY_LEN(reload_sequence);
+        return reload_sequence;
     default:
         *length = 0;
         return NULL;
@@ -65,7 +74,8 @@ nx_status nx_operation_begin(nx_operation *op, nx_operation_kind kind, uint64_t 
     if (op == NULL || generation_counter == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
     }
-    if (kind != NX_OP_KIND_START && kind != NX_OP_KIND_STOP) {
+    if (kind != NX_OP_KIND_START && kind != NX_OP_KIND_STOP &&
+        kind != NX_OP_KIND_RELOAD) {
         return NX_ERR_UNSUPPORTED;
     }
 
@@ -75,7 +85,9 @@ nx_status nx_operation_begin(nx_operation *op, nx_operation_kind kind, uint64_t 
         return NX_ERR_UNSUPPORTED;
     }
 
-    *generation_counter += 1;
+    if (kind != NX_OP_KIND_RELOAD) {
+        *generation_counter += 1;
+    }
     op->kind = kind;
     op->generation = *generation_counter;
     op->phase = sequence[0];

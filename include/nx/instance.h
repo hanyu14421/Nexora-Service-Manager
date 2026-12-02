@@ -44,6 +44,11 @@ typedef struct {
 } nx_stop_params;
 
 typedef struct {
+    const nx_spawn_config *exec_reload;
+    int timeout_ms;
+} nx_reload_params;
+
+typedef struct {
     nx_service *service;
     nx_operation operation;
     nx_process_handle process;
@@ -59,6 +64,8 @@ typedef struct {
     bool hook_active;
     nx_status job_status;
     int32_t job_code;
+    nx_reload_params reload_params;
+    int reload_result;
 } nx_service_instance;
 
 void nx_service_instance_init(nx_service_instance *instance, nx_service *service);
@@ -72,6 +79,10 @@ bool nx_service_instance_job_pending(const nx_service_instance *instance);
 nx_status nx_service_instance_stop_begin(nx_service_instance *instance,
                                          const nx_stop_params *params);
 bool nx_service_instance_stop_step(nx_service_instance *instance);
+
+nx_status nx_service_instance_reload_begin(nx_service_instance *instance,
+                                           const nx_reload_params *params);
+bool nx_service_instance_reload_step(nx_service_instance *instance);
 
 bool nx_service_instance_poll_exit(nx_service_instance *instance,
                                    nx_reap_result *result, int32_t *code);

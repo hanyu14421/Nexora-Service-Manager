@@ -124,6 +124,12 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 
 cgroup 只做归属与整组终止，不做 `MemoryMax`/CPU 权重；没有 cgroup 时全部回退到
 `setpgid` 进程组，`KillMode` 仍按配置生效。降级只影响资源与收尾强度，不改变五态状态机。
+Unit 状态行的 `degraded=` 记录具体原因：`cgroup-off`（无 v2 或根不可写）、`cgroup-create`
+（建目录失败）、`cgroup-attach`（写 `cgroup.procs` 失败后已销毁 cgroup）。cgroup 的 attach
+发生在主进程真正出现之后，因此 `ExecStartPre` 阶段不会漏挂。
+
+可用 `NX_NOTIFY_TRANSPORT=abstract`、`NX_NOTIFY_DIR`、`NX_PROC_IDENTITY=pid` 强制走降级分支
+做验证；这些覆盖只改能力探测结果，不改状态机。
 
 ## 8. 失败、重试与限流
 
@@ -137,7 +143,12 @@ cgroup 只做归属与整组终止，不做 `MemoryMax`/CPU 权重；没有 cgro
   置 `FAILED`、`desired=STOPPED`；窗口滑过计数归零；`0` 表示不限流（会无限重启）。
 - `reset-failed` 清失败、计数、窗口与重启意图，不改变代次（它不是一次生命周期操作）。
 
-## 9. 配置重载
+## 9. ExecReload 与配置重载
+
+`reload` 是异步作业：为 RUNNING 的 Unit 启动 `ExecReload`，不新建代次、不改变
+`STOPPED/STARTING/RUNNING/STOPPING/FAILED` 状态，失败也留在 `RUNNING`。状态行给出
+`pending=reload`、`reload=running|ok|failed|none`，`nx-ctl reload` 轮询到作业结束并据此返回
+0/1。作业期间拒绝同一 Unit 的 START/STOP/RESTART，避免和主进程变更交错。
 
 `daemon-reload` 先把来源解析到临时注册表并整批校验依赖，再合并；失败整批拒绝。
 同名只换定义，目录来源支持增删，运行中 Unit 不允许改 `Type`，操作中 Unit 不允许替换。
@@ -152,7 +163,7 @@ cgroup 只做归属与整组终止，不做 `MemoryMax`/CPU 权重；没有 cgro
 - 无资源记账（`MemoryMax` 等）与资源账本持久化。
 - **控制面是异步的**：IPC 请求只登记意图并立即返回；START/STOP 的钩子、spawn、就绪等待、
   超时、信号与回收都在 Manager 事件循环里分步推进，单个 Unit 的长等待不阻塞其它 Unit。
-  状态行带 `pending=start|stop|restart|none`；`nx-ctl` 轮询到 `pending=none` 且不在
+  状态行带 `pending=start|stop|restart|reload|none`；`nx-ctl` 轮询到 `pending=none` 且不在
   `STARTING/STOPPING` 才算稳定。操作期间再次请求由状态机仲裁：STARTING 时 STOP 会取消
   启动并转入 STOPPING，STOPPING 时 START 记录重启意图，突发请求不会绕过转换表。
 - 客户端断开或请求超时只影响该次等待，不取消已在 Manager 内运行的转换；操作结果以最终
@@ -162,7 +173,7 @@ cgroup 只做归属与整组终止，不做 `MemoryMax`/CPU 权重；没有 cgro
 
 ## 11. 诊断命令
 
-- `nx-ctl status/show`：一行事实（含派生视图）。
+- `nx-ctl status/show`：一行事实（含派生视图、`reload=`、`degraded=`）。
 - `nx-ctl inspect UNIT`：状态、期望态、代次、操作/相位、类型、策略、重启预算、
   pid/pgid、清理标志、失败阶段/码、cgroup/notify 路径、派生视图。
 - `nx-ctl capabilities`：cgroup 级别、attach/kill、notify 传输、proc 身份、peercred 探测。

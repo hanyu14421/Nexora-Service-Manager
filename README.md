@@ -17,7 +17,8 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
   非法转换一律拒绝并保留现场（不做"看起来成功"的兜底）。
 - **Service 类型**：`Type=simple / exec / oneshot / forking / notify`。
 - **Exec 钩子**：`ExecStartPre`、`ExecStartPost`、`ExecStop`、`ExecStopPost`、`ExecReload`
-  （各自独立超时；ExecStopPost 在停止完成后执行，失败只记录不改变停止结果）。
+  （各自独立超时；ExecStopPost 在停止完成后执行，失败只记录不改变停止结果；
+  ExecReload 是独立异步作业，不改变生命周期代次，失败停在 RUNNING）。
 - **进程身份**：`pid + /proc/<pid>/stat starttime`，防 PID 复用；forking 的目标进程用
   `PIDFile` 收养，不建立错误父子关系。
 - **依赖**：`Requires` / `Wants` / `After`。依赖闭包用 C++17 图模块做拓扑排序（After 边），
@@ -41,13 +42,15 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 - **原子加载**：目录内任一 `*.service` 非法则整批拒绝，不留下半加载注册表。
 - **IPC 控制面**：Unix domain `SOCK_STREAM`，单连接单请求，`SO_PEERCRED` 校验 uid，
   请求受理即返回；START/STOP 由 Manager 事件循环推进，`nx-ctl` 轮询 `pending` 到稳定态，
-  socket 权限 `0600`，未知操作/半帧/断连都不会改变 Manager 状态；`capabilities` 查询内核能力与降级状态。
+  socket 权限 `0600`，未知操作/半帧/断连都不会改变 Manager 状态；`capabilities` 查询内核能力与
+  降级状态。
 
 ## 内核能力与降级
 
 `nx-ctl capabilities` 给出启动时探测到的能力级别：`cgroup=full|partial|none`、
 `cgroup_attach`、`cgroup_kill`、`notify` 路径或 `abstract`、`proc=starttime|pid-only`、
-`peercred=yes|no`。
+`peercred=yes|no`。Unit 状态行另有 `degraded=none|cgroup-off|cgroup-create|cgroup-attach`
+（notify 走抽象 socket 时看 `notify=@...`）。
 
 - **cgroup v2 不存在或不可写**：`cgroup=none`，所有服务走 `setpgid` 进程组；`KillMode` 照常生效。
 - **没有 `cgroup.kill`**：按 `cgroup.procs` 逐 PID `SIGKILL`，接受读/杀之间的竞态。
@@ -55,6 +58,10 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 - **没有 `SCM_CREDENTIALS`**：notify 接受无凭据的 `READY=1`，用 0600 与每 Unit 独立 socket 补偿。
 - **没有 procfs `starttime`**：降级为仅 PID 校验，`proc=pid-only`，失去 PID 复用防护。
 - **没有 `SO_PEERCRED`**：IPC 不降级，直接拒绝连接；无法确认对端身份时不允许提交管理请求。
+
+降级路径可以用环境变量强制复现，便于验证：`NX_NOTIFY_TRANSPORT=abstract` 强制抽象
+notify socket，`NX_NOTIFY_DIR` 指定 notify 目录（不可写则回落），`NX_PROC_IDENTITY=pid`
+强制只用 PID 校验。它们只改变对应能力的探测结果，不改变状态机。
 
 ## 未实现（不要当成可用）
 
@@ -187,7 +194,7 @@ nx-ctl [--socket PATH] [--timeout MS] COMMAND [UNIT]
 | `start UNIT` | 启动（先满足 Requires） |
 | `stop UNIT` | 停止（先停依赖方） |
 | `restart UNIT` | STOP→START，代次各推进一次 |
-| `reload UNIT` | 执行 `ExecReload`，状态与代次不变 |
+| `reload UNIT` | 提交异步 `ExecReload` 作业，状态不变，轮询 `pending=reload` 到结束 |
 | `reset-failed UNIT` | 清理完成后清除 `FAILED` 与限流计数，回到 `STOPPED` |
 | `daemon-reload` | 重新读取单元来源并原子替换定义（不重启任何服务） |
 | `try-restart UNIT` | 仅 RUNNING 时重启，否则幂等空操作 |
