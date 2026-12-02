@@ -103,6 +103,20 @@ ninja -C bdir/release
 工程约束：源码单文件 ≤ 650 行，项目自身代码 `-Werror`，`b_ndebug=false`（Release 也不靠
 `NDEBUG` 删除安全检查）。
 
+## 测试
+
+测试目标与生产模块统一由仓库根目录的 Meson 工程管理；`tests/meson.build` 是顶层构建的一部分，
+不是独立工程。Debug 构建后运行完整测试：
+
+```sh
+meson test -C bdir/debug --print-errorlogs
+```
+
+Release、GCC 和 Clang 使用各自独立的 Meson build directory，配置后同样运行
+`meson test -C <build-dir> --print-errorlogs`。测试目标、集成场景、严格契约和当前验证状态见
+[`tests/README.md`](tests/README.md)。不要使用独立 Makefile 或单独配置 `tests/` 目录。
+
+
 ## 运行
 
 开机启动清单：`NX_BOOT_DIR`（默认 `/etc/nexora/boot`）中的文件名即 Unit 名，Manager 启动时逐个拉起；
