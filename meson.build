@@ -8,9 +8,7 @@ project(
     'cpp_std=c++17',
     'warning_level=3',
     'werror=true',
-    # 不通过 NDEBUG 删除断言与生产不变量检查
     'b_ndebug=false',
-    # LTO 默认关闭；Release 必须由命令行显式启用 Full LTO
     'b_lto=false',
     'default_library=static',
   ],
@@ -23,6 +21,7 @@ add_project_arguments(
   [
     '-DNX_VERSION_STR="@0@"'.format(meson.project_version()),
     '-DNX_BUILD_TYPE_STR="@0@"'.format(nx_build_type),
+    '-D_POSIX_C_SOURCE=200809L',
   ],
   language: ['c', 'cpp'],
 )
@@ -43,12 +42,12 @@ foreach arg : ['-Wpedantic', '-Wshadow']
 endforeach
 
 # Release 必须启用 LTO；Full LTO 由 -Db_lto_mode=full 显式指定（见 docs/build.md）。
-# Meson 在 configure 阶段对 b_lto_mode 的读取不可靠，因此这里只校验 b_lto 本身。
 if nx_build_type == 'release' and get_option('b_lto') == false
   error('Release 构建必须启用 -Db_lto=true，并使用 -Db_lto_mode=full')
 endif
 
 subdir('src/common')
+subdir('src/runtime')
 subdir('src/service')
 subdir('src/manager')
 subdir('src/ctl')
