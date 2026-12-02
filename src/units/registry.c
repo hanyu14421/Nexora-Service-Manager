@@ -103,7 +103,7 @@ nx_status nx_unit_definition_set_command(nx_unit_command *command, const char *t
     return NX_STATUS_OK;
 }
 
-static void nx_definition_rebind(nx_unit_definition *definition)
+void nx_unit_definition_rebind(nx_unit_definition *definition)
 {
     nx_unit_command *commands[] = {
         &definition->exec_start, &definition->exec_start_pre, &definition->exec_start_post,
@@ -252,7 +252,7 @@ nx_status nx_unit_registry_add(nx_unit_registry *registry, const nx_unit_definit
     /* argv/envp 必须重新指向自身数组，否则复制后成为悬垂指针 */
     memcpy(&unit->definition, definition, sizeof unit->definition);
 
-    nx_definition_rebind(&unit->definition);
+    nx_unit_definition_rebind(&unit->definition);
 
     if (unit->definition.restart_delay_ms == 0) {
         unit->definition.restart_delay_ms = 1000;
@@ -280,7 +280,7 @@ nx_status nx_unit_registry_merge(nx_unit_registry *dst, const nx_unit_registry *
         detail[0] = '\0';
         nx_unit_definition copy;
         memcpy(&copy, &src->units[i].definition, sizeof copy);
-        nx_definition_rebind(&copy);
+        nx_unit_definition_rebind(&copy);
         const nx_status status = nx_validate_definition(&copy, detail, sizeof detail);
         if (status != NX_STATUS_OK) {
             (void)snprintf(error, error_cap, "%s: %s", copy.name, detail);

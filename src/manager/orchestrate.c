@@ -169,15 +169,26 @@ static nx_status nx_start_self(nx_unit *unit)
     return status;
 }
 
+static void nx_notify_release(nx_unit *unit)
+{
+    if (unit->notify_fd >= 0) {
+        nx_notify_close(unit->notify_fd, unit->notify_path);
+        unit->notify_fd = -1;
+        unit->notify_path[0] = '\0';
+    }
+}
+
 static nx_status nx_stop_self(nx_unit *unit)
 {
     switch (unit->service.current) {
     case NX_SERVICE_STOPPED:
+        nx_notify_release(unit);
         return NX_STATUS_OK;
     case NX_SERVICE_FAILED: {
         if (nx_manager_cleanup_if_idle(unit) != NX_STATUS_OK) {
             return NX_ERR_CLEANUP_PENDING;
         }
+        nx_notify_release(unit);
         unit->restart_at_ms = 0;
         unit->auto_restarts = 0;
         unit->run_since_ms = 0;
@@ -213,6 +224,7 @@ static nx_status nx_stop_self(nx_unit *unit)
         nx_cgroup_destroy(unit->cgroup_path);
         unit->cgroup_path[0] = '\0';
     }
+    nx_notify_release(unit);
     return status;
 }
 

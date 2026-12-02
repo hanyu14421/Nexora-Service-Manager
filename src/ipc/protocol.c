@@ -61,6 +61,10 @@ static bool nx_parse_op(const char *token, nx_ipc_op *op)
         *op = NX_IPC_OP_RELOAD;
     } else if (strcmp(token, "list") == 0) {
         *op = NX_IPC_OP_LIST;
+    } else if (strcmp(token, "reset") == 0) {
+        *op = NX_IPC_OP_RESET;
+    } else if (strcmp(token, "daemon-reload") == 0) {
+        *op = NX_IPC_OP_DAEMON_RELOAD;
     } else {
         return false;
     }
@@ -133,7 +137,7 @@ nx_ipc_code nx_ipc_parse_request(const char *line, size_t length, nx_ipc_request
     }
 
     const bool unit_required = op == NX_IPC_OP_START || op == NX_IPC_OP_STOP ||
-                              op == NX_IPC_OP_RESTART;
+                              op == NX_IPC_OP_RESTART || op == NX_IPC_OP_RESET;
     if (out->unit[0] == '\0') {
         if (unit_required) {
             return NX_IPC_ERR_BAD_REQUEST;
@@ -238,7 +242,7 @@ nx_ipc_code nx_ipc_parse_response(const char *line, size_t length, nx_ipc_respon
     return NX_IPC_OK;
 }
 
-static const char *const nx_op_names[] = {"ping", "version", "status", "start", "stop", "restart", "reload", "list"};
+static const char *const nx_op_names[] = {"ping", "version", "status", "start", "stop", "restart", "reload", "list", "reset", "daemon-reload"};
 
 static const char *const nx_code_names[] = {
     "OK", "BAD_REQUEST", "UNSUPPORTED", "TIMEOUT", "PERMISSION",

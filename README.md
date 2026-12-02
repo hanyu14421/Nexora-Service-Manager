@@ -49,6 +49,7 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 - Socket / Timer / Path 等其它 Unit 类型；`Type=notify-reload`；`EnvironmentFile`；
   `User=` / `Group=`；多条 `ExecStartPre`；`Wants` 失败的结构化回执。
 - 二进制 Journal 格式、审计回放、operation ID 异步完成查询。
+- `daemon-reload` 的增量 diff 输出、Unit 改名/依赖重排后的运行中实例迁移。
 - 正式 Test Suite、Fuzz、CI、Clang / musl / 多架构 / sanitizer 验证。
 
 ## 构建
@@ -128,7 +129,7 @@ RestartSec=1s
 | | `PIDFile` | 仅 `forking`：绝对路径，读单个 PID |
 | | `WorkingDirectory` | 绝对路径 |
 | | `Environment` | `KEY=VALUE`，空格分隔，最多 8 条 |
-| | `TimeoutStartSec` | `0..60s`；`0` 表示 simple/exec 不等待就绪 |
+| | `TimeoutStartSec` | `0..60s`；`0` 表示 simple/exec 不等待就绪，非 0 时等待该窗口确认没有立即退出（超窗仍存活即启动成功） |
 | | `TimeoutStopSec` | `1..60s`，默认 `2s` |
 | | `Restart` | `none` / `on-failure` / `always` |
 | | `RestartSec` | `1..60s`，默认 `1s` |
@@ -163,6 +164,8 @@ nx-ctl [--socket PATH] [--timeout MS] COMMAND [UNIT]
 | `stop UNIT` | 停止（先停依赖方） |
 | `restart UNIT` | STOP→START，代次各推进一次 |
 | `reload UNIT` | 执行 `ExecReload`，状态与代次不变 |
+| `reset-failed UNIT` | 清理完成后清除 `FAILED` 与限流计数，回到 `STOPPED` |
+| `daemon-reload` | 重新读取单元来源并原子替换定义（不重启任何服务） |
 
 状态行示例：
 
@@ -181,7 +184,7 @@ name=demo state=RUNNING desired=RUNNING gen=3 type=simple policy=on-failure rest
 - 请求帧：`NXIP/1 <op> <unit|-> <timeout_ms>\n`，行上限 256 字节。
 - 响应帧：成功 `NXIP/1 OK <payload>\n`，失败 `NXIP/1 ERR <code> <message>\n`，单行，
   缓冲上限 1024 字节。
-- 操作：`ping / version / status / start / stop / restart / reload / list`。
+- 操作：`ping / version / status / start / stop / restart / reload / reset / daemon-reload / list`。
 - 错误码：`OK / BAD_REQUEST / UNSUPPORTED / TIMEOUT / PERMISSION / MANAGER / CONNECT /
   PROTOCOL / IO / BUSY`。
 - 权限：`SO_PEERCRED` 取 uid，仅允许与 Manager 同 uid 或 uid 0；socket 文件 `0600`。
@@ -200,6 +203,28 @@ src/manager/  IPC 请求处理（control.c）、依赖编排/监督/退出检测
 src/ctl/      命令行客户端
 docs/build.md 构建细节
 ```
+
+## 配置重载与失败清除
+
+`daemon-reload` 的语义：
+
+- 先把单元来源完整解析到临时注册表并做全量依赖校验（含 Requires/After 环），任何一处非法就整批拒绝，
+  现有注册表一个字节都不改。
+- 合并规则：同名 Unit 只替换定义（不碰运行态、期望态、代次与重启计数）；新增文件追加；
+  目录来源下删除文件会移除对应 Unit。
+- 下列情况整批拒绝：Unit 正在操作中（STARTING/STOPPING/busy）、要删除的 Unit 不是 `STOPPED`
+  或仍有进程/清理待办/notify 资源、运行中的 Unit 改变 `Type`、合并后超过 16 个 Unit。
+- 替换定义对 RUNNING 的服务只影响“下一次启动”的 ExecStart 与后续停止用的
+  `TimeoutStopSec`/`ExecStop`，不会打断当前进程；不自动重启、不重新执行 ExecStartPre。
+- 来源是单个 `.service` 文件时只更新该文件对应的 Unit，不删除其它已加载 Unit（与目录来源的全量语义不同）。
+
+`reset-failed` 的语义：
+
+- 先做一次 `cleanup_if_idle`；若进程/进程组/cgroup 仍未清空，返回 `CLEANUP_PENDING`，
+  绝不以“清状态”绕过资源回收。
+- 清理完成后清 `FAILED`、`failure_stage`/`failure_code`、自动重启计数与限流窗口、重启意图，
+  回到 `STOPPED`（`desired=STOPPED`）。
+- 对非 `FAILED` 状态是幂等空操作，退出码 0。
 
 ## 生命周期
 

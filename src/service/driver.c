@@ -290,10 +290,6 @@ nx_status nx_service_instance_start(nx_service_instance *instance,
                 nx_sleep_ms(5);
             }
         }
-        if (params->ready_timeout_ms > 0 && nx_runtime_is_alive(&instance->process)) {
-            nx_kill_and_reap(instance);
-            return nx_fail_start(instance, NX_EVENT_START_TIMEOUT, 0, NX_ERR_TIMEOUT);
-        }
         if (!nx_runtime_is_alive(&instance->process)) {
             (void)nx_wait_exit(instance, 0, &exit_result, &exit_code);
             return nx_fail_start(instance, NX_EVENT_START_FAILED, exit_code,

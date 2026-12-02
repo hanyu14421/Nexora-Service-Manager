@@ -30,7 +30,9 @@ static void print_usage(FILE *out)
     fputs("  start UNIT          request unit start (dependencies first)\n", out);
     fputs("  stop UNIT           request unit stop (dependents first)\n", out);
     fputs("  restart UNIT        stop (if needed) then start\n", out);
-    fputs("  reload UNIT         run ExecReload without restarting\n\n", out);
+    fputs("  reload UNIT         run ExecReload without restarting\n", out);
+    fputs("  reset-failed UNIT   clear FAILED state after cleanup is complete\n", out);
+    fputs("  daemon-reload       re-read unit source and swap definitions atomically\n\n", out);
     fputs("Options:\n", out);
     fputs("  -s, --socket PATH   management socket path\n", out);
     fputs("  --timeout MS        client deadline (1..60000, default 15000)\n", out);
@@ -78,6 +80,10 @@ static bool nx_parse_op(const char *command, nx_ipc_op *op)
         *op = NX_IPC_OP_RESTART;
     } else if (strcmp(command, "reload") == 0) {
         *op = NX_IPC_OP_RELOAD;
+    } else if (strcmp(command, "reset-failed") == 0) {
+        *op = NX_IPC_OP_RESET;
+    } else if (strcmp(command, "daemon-reload") == 0) {
+        *op = NX_IPC_OP_DAEMON_RELOAD;
     } else {
         return false;
     }
@@ -199,13 +205,19 @@ int main(int argc, char **argv)
 
     const bool unit_required = op == NX_IPC_OP_START || op == NX_IPC_OP_STOP ||
                               op == NX_IPC_OP_RESTART || op == NX_IPC_OP_RELOAD ||
-                              strcmp(command, "show") == 0 || strcmp(command, "is-active") == 0;
+                              strcmp(command, "show") == 0 ||
+                              strcmp(command, "is-active") == 0 || op == NX_IPC_OP_RESET;
     if (unit_required && request.unit[0] == '\0') {
         fputs("nx-ctl: unit name required\n", stderr);
         return NX_CTL_EXIT_USAGE;
     }
 
     nx_ipc_response response;
+    if (op == NX_IPC_OP_DAEMON_RELOAD && request.unit[0] != '\0') {
+        fputs("nx-ctl: daemon-reload takes no unit\n", stderr);
+        return NX_CTL_EXIT_USAGE;
+    }
+
     if (op != NX_IPC_OP_LIST) {
         const int code = nx_call(socket_path, &request, timeout_ms, &response);
         if (code != NX_CTL_EXIT_OK) {

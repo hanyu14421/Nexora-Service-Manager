@@ -94,6 +94,8 @@ nx_status nx_unit_registry_add(nx_unit_registry *registry, const nx_unit_definit
 nx_status nx_unit_registry_merge(nx_unit_registry *dst, const nx_unit_registry *src,
                                  char *error, size_t error_cap);
 
+void nx_unit_definition_rebind(nx_unit_definition *definition);
+
 nx_status nx_unit_definition_set_command(nx_unit_command *command, const char *text,
                                         char *error, size_t error_cap);
 

@@ -1,6 +1,7 @@
 #ifndef NX_CONTROL_H
 #define NX_CONTROL_H
 
+#include <stdbool.h>
 #include <stddef.h>
 
 #include <nx/ipc.h>
@@ -8,6 +9,8 @@
 
 typedef struct {
     nx_unit_registry registry;
+    char unit_source[256];
+    bool unit_source_is_dir;
 } nx_manager_control;
 
 void nx_manager_control_init(nx_manager_control *control);
@@ -23,6 +26,9 @@ nx_status nx_manager_start_unit(nx_manager_control *control, nx_unit *unit);
 nx_status nx_manager_stop_unit(nx_manager_control *control, nx_unit *unit);
 nx_status nx_manager_restart_unit(nx_manager_control *control, nx_unit *unit);
 nx_status nx_manager_reload_unit(nx_manager_control *control, nx_unit *unit);
+nx_status nx_manager_reset_failed(nx_manager_control *control, nx_unit *unit);
+nx_status nx_manager_daemon_reload(nx_manager_control *control, char *summary, size_t summary_cap,
+                                  char *error, size_t error_cap);
 
 nx_status nx_manager_cleanup_if_idle(nx_unit *unit);
 

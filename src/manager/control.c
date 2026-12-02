@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include <nx/control.h>
 #include <nx/ipc.h>
@@ -22,6 +23,17 @@ nx_status nx_manager_load_units(nx_manager_control *control, const char *path,
     if (control == NULL || path == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
     }
+    if (strlen(path) >= sizeof control->unit_source) {
+        (void)snprintf(error, error_cap, "unit source path too long");
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    struct stat info;
+    if (stat(path, &info) != 0) {
+        (void)snprintf(error, error_cap, "cannot stat %s", path);
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    (void)snprintf(control->unit_source, sizeof control->unit_source, "%s", path);
+    control->unit_source_is_dir = S_ISDIR(info.st_mode);
     const nx_status status = nx_unit_load_path(&control->registry, path, error, error_cap);
     if (status != NX_STATUS_OK) {
         return status;
@@ -190,10 +202,32 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
         return nx_ok(payload);
     }
 
+    case NX_IPC_OP_DAEMON_RELOAD: {
+        if (control == NULL) {
+            return nx_err(NX_IPC_ERR_MANAGER, "no control context");
+        }
+        char summary[NX_IPC_PAYLOAD_MAX];
+        char detail[NX_IPC_MESSAGE_MAX];
+        summary[0] = '\0';
+        detail[0] = '\0';
+        const nx_status status = nx_manager_daemon_reload(control, summary, sizeof summary, detail,
+                                                          sizeof detail);
+        if (status == NX_STATUS_OK) {
+            return nx_ok(summary);
+        }
+        char message[NX_IPC_MESSAGE_MAX];
+        const nx_ipc_code code = status == NX_ERR_UNSUPPORTED ? NX_IPC_ERR_UNSUPPORTED
+                                                              : NX_IPC_ERR_MANAGER;
+        (void)snprintf(message, sizeof message, "daemon-reload rejected: %s",
+                       detail[0] != '\0' ? detail : nx_service_status_name(status));
+        return nx_err(code, message);
+    }
+
     case NX_IPC_OP_START:
     case NX_IPC_OP_STOP:
     case NX_IPC_OP_RESTART:
-    case NX_IPC_OP_RELOAD: {
+    case NX_IPC_OP_RELOAD:
+    case NX_IPC_OP_RESET: {
         if (control == NULL) {
             return nx_err(NX_IPC_ERR_MANAGER, "no control context");
         }
@@ -224,9 +258,13 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
             action = "restart";
             break;
         case NX_IPC_OP_RELOAD:
-        default:
             status = nx_manager_reload_unit(control, unit);
             action = "reload";
+            break;
+        case NX_IPC_OP_RESET:
+        default:
+            status = nx_manager_reset_failed(control, unit);
+            action = "reset-failed";
             break;
         }
         return nx_operation_result(unit, status, action);
