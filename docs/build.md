@@ -3,7 +3,7 @@
 工具链：Meson >= 1.3、Ninja、支持 C23 与 C++17 的 GCC 或 Clang、支持 Full LTO 的链接器。
 C++17 目前只用于依赖图排序（src/units/graph.cpp），与 C 代码通过 extern "C" 接口交互。
 
-C 标准固定为 C23。正式构建基线是 Ubuntu 24.04 及以后的发行版（GCC 13.3 / Clang 18）。旧工具链（如 GCC 11/12）尚未把 C23 作为 `c_std` 可选值，本地验证可用 `-Dc_std=c2x`（C23 早期草案名）代替，语义目标不变。代码直接使用 C23 的 `nullptr`、`constexpr`、`static_assert`；C++17 侧与 C 侧共享同一套头文件，因此这些构造必须在两种语言下同时合法。
+C 标准固定为 C23。正式构建基线是 Ubuntu 24.04 及以后的发行版（GCC 13.3 / Clang 18）。旧工具链（如 GCC 11/12）尚未把 C23 作为 `c_std` 可选值，本地验证可用 `-Dc_std=c2x`（C23 早期草案名）代替，语义目标不变。代码直接使用 C23 的 `nullptr` 与 `static_assert`。`constexpr` 暂不进入共享头文件：Clang 18 的 C 模式尚未实现该关键字，而 GCC 13 已实现；共享头文件必须同时被 C 与 C++17 编译，不能为单个编译器开洞。
 
 ## Debug（-O0，保留断言）
 

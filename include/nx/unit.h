@@ -8,16 +8,16 @@
 #include <nx/instance.h>
 #include <nx/service.h>
 
-constexpr int NX_UNIT_MAX = 16;
-constexpr int NX_UNIT_NAME_MAX = 64;
-constexpr int NX_UNIT_DESC_MAX = 96;
-constexpr int NX_UNIT_ARGV_MAX = 8;
-constexpr int NX_UNIT_ARG_MAX = 128;
-constexpr int NX_UNIT_LINE_MAX = 512;
-constexpr int NX_UNIT_ENV_MAX = 8;
-constexpr int NX_UNIT_DEPS_MAX = 4;
-constexpr int NX_UNIT_DEFAULT_START_LIMIT_BURST = 5;
-constexpr int NX_UNIT_DEFAULT_START_LIMIT_INTERVAL_MS = 10000;
+#define NX_UNIT_MAX 16
+#define NX_UNIT_NAME_MAX 64
+#define NX_UNIT_DESC_MAX 96
+#define NX_UNIT_ARGV_MAX 8
+#define NX_UNIT_ARG_MAX 128
+#define NX_UNIT_LINE_MAX 512
+#define NX_UNIT_ENV_MAX 8
+#define NX_UNIT_DEPS_MAX 4
+#define NX_UNIT_DEFAULT_START_LIMIT_BURST 5
+#define NX_UNIT_DEFAULT_START_LIMIT_INTERVAL_MS 10000
 
 typedef enum {
     NX_RESTART_NONE = 0,
