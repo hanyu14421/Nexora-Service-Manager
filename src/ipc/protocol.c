@@ -57,6 +57,10 @@ static bool nx_parse_op(const char *token, nx_ipc_op *op)
         *op = NX_IPC_OP_STOP;
     } else if (strcmp(token, "restart") == 0) {
         *op = NX_IPC_OP_RESTART;
+    } else if (strcmp(token, "reload") == 0) {
+        *op = NX_IPC_OP_RELOAD;
+    } else if (strcmp(token, "list") == 0) {
+        *op = NX_IPC_OP_LIST;
     } else {
         return false;
     }
@@ -234,7 +238,7 @@ nx_ipc_code nx_ipc_parse_response(const char *line, size_t length, nx_ipc_respon
     return NX_IPC_OK;
 }
 
-static const char *const nx_op_names[] = {"ping", "version", "status", "start", "stop", "restart"};
+static const char *const nx_op_names[] = {"ping", "version", "status", "start", "stop", "restart", "reload", "list"};
 
 static const char *const nx_code_names[] = {
     "OK", "BAD_REQUEST", "UNSUPPORTED", "TIMEOUT", "PERMISSION",

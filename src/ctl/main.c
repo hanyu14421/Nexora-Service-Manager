@@ -13,8 +13,9 @@
 #define NX_CTL_EXIT_TIMEOUT 3
 #define NX_CTL_EXIT_PERMISSION 4
 #define NX_CTL_EXIT_UNSUPPORTED 5
+#define NX_CTL_EXIT_NOT_RUNNING 3
 #define NX_DEFAULT_SOCKET_PATH "/run/nexora/control.sock"
-#define NX_CTL_DEFAULT_TIMEOUT_MS 3000
+#define NX_CTL_DEFAULT_TIMEOUT_MS 15000
 
 static void print_usage(FILE *out)
 {
@@ -22,16 +23,21 @@ static void print_usage(FILE *out)
     fputs("Commands:\n", out);
     fputs("  ping                check manager reachability\n", out);
     fputs("  version             query manager build info\n", out);
-    fputs("  status [UNIT]       query unit status summary\n", out);
-    fputs("  start UNIT          request unit start\n", out);
-    fputs("  stop UNIT           request unit stop\n", out);
-    fputs("  restart UNIT        stop (if needed) then start; generation advances\n\n", out);
+    fputs("  status [UNIT]       query manager/unit status summary\n", out);
+    fputs("  show UNIT           print one unit's full status line\n", out);
+    fputs("  list-units          list all units with their state\n", out);
+    fputs("  is-active UNIT      print state; exit 0 only when running\n", out);
+    fputs("  start UNIT          request unit start (dependencies first)\n", out);
+    fputs("  stop UNIT           request unit stop (dependents first)\n", out);
+    fputs("  restart UNIT        stop (if needed) then start\n", out);
+    fputs("  reload UNIT         run ExecReload without restarting\n\n", out);
     fputs("Options:\n", out);
     fputs("  -s, --socket PATH   management socket path\n", out);
-    fputs("  --timeout MS        client deadline (1..60000)\n", out);
+    fputs("  --timeout MS        client deadline (1..60000, default 15000)\n", out);
     fputs("  --version           print nx-ctl version\n", out);
     fputs("  --help              print this help\n\n", out);
-    fputs("Exit codes: 0 ok, 1 failure, 2 usage, 3 timeout, 4 permission, 5 unsupported\n", out);
+    fputs("Exit codes: 0 ok, 1 failure, 2 usage, 3 timeout/not-running, "
+          "4 permission, 5 unsupported\n", out);
 }
 
 static int nx_exit_code_for(nx_ipc_code code)
@@ -58,7 +64,11 @@ static bool nx_parse_op(const char *command, nx_ipc_op *op)
         *op = NX_IPC_OP_PING;
     } else if (strcmp(command, "version") == 0) {
         *op = NX_IPC_OP_VERSION;
-    } else if (strcmp(command, "status") == 0) {
+    } else if (strcmp(command, "status") == 0 || strcmp(command, "show") == 0) {
+        *op = NX_IPC_OP_STATUS;
+    } else if (strcmp(command, "list-units") == 0) {
+        *op = NX_IPC_OP_LIST;
+    } else if (strcmp(command, "is-active") == 0) {
         *op = NX_IPC_OP_STATUS;
     } else if (strcmp(command, "start") == 0) {
         *op = NX_IPC_OP_START;
@@ -66,10 +76,45 @@ static bool nx_parse_op(const char *command, nx_ipc_op *op)
         *op = NX_IPC_OP_STOP;
     } else if (strcmp(command, "restart") == 0) {
         *op = NX_IPC_OP_RESTART;
+    } else if (strcmp(command, "reload") == 0) {
+        *op = NX_IPC_OP_RELOAD;
     } else {
         return false;
     }
     return true;
+}
+
+static int nx_call(const char *socket_path, const nx_ipc_request *request, int timeout_ms,
+                   nx_ipc_response *response)
+{
+    memset(response, 0, sizeof *response);
+    const nx_ipc_code status = nx_ipc_client_call(socket_path, request, response, timeout_ms);
+    if (status != NX_IPC_OK) {
+        fprintf(stderr, "nx-ctl: %s (%s)\n", nx_ipc_code_name(status), socket_path);
+        return nx_exit_code_for(status);
+    }
+    if (response->code != NX_IPC_OK) {
+        fprintf(stderr, "nx-ctl: %s: %s\n", nx_ipc_code_name(response->code), response->message);
+        return nx_exit_code_for(response->code);
+    }
+    return NX_CTL_EXIT_OK;
+}
+
+/* 从 "name=.. state=RUNNING ..." 中取 state 值（不修改原串内容语义）。 */
+static bool nx_extract_state(const char *payload, char *out, size_t cap)
+{
+    const char *key = strstr(payload, "state=");
+    if (key == NULL) {
+        return false;
+    }
+    key += strlen("state=");
+    size_t used = 0;
+    while (key[used] != '\0' && key[used] != ' ' && used + 1 < cap) {
+        out[used] = key[used];
+        used++;
+    }
+    out[used] = '\0';
+    return used > 0;
 }
 
 int main(int argc, char **argv)
@@ -126,9 +171,10 @@ int main(int argc, char **argv)
         return NX_CTL_EXIT_USAGE;
     }
 
+    const char *command = argv[index];
     nx_ipc_op op = NX_IPC_OP_PING;
-    if (!nx_parse_op(argv[index], &op)) {
-        fprintf(stderr, "nx-ctl: unknown command: %s\n", argv[index]);
+    if (!nx_parse_op(command, &op)) {
+        fprintf(stderr, "nx-ctl: unknown command: %s\n", command);
         print_usage(stderr);
         return NX_CTL_EXIT_USAGE;
     }
@@ -147,34 +193,71 @@ int main(int argc, char **argv)
         memcpy(request.unit, argv[index], strlen(argv[index]) + 1);
         index++;
     }
-
     if (index < argc) {
         fputs("nx-ctl: unexpected extra argument\n", stderr);
         return NX_CTL_EXIT_USAGE;
     }
 
     const bool unit_required = op == NX_IPC_OP_START || op == NX_IPC_OP_STOP ||
-                              op == NX_IPC_OP_RESTART;
+                              op == NX_IPC_OP_RESTART || op == NX_IPC_OP_RELOAD ||
+                              strcmp(command, "show") == 0 || strcmp(command, "is-active") == 0;
     if (unit_required && request.unit[0] == '\0') {
         fputs("nx-ctl: unit name required\n", stderr);
         return NX_CTL_EXIT_USAGE;
     }
 
     nx_ipc_response response;
-    memset(&response, 0, sizeof response);
-    const nx_ipc_code status = nx_ipc_client_call(socket_path, &request, &response, timeout_ms);
-    if (status != NX_IPC_OK) {
-        fprintf(stderr, "nx-ctl: %s (%s)\n", nx_ipc_code_name(status), socket_path);
-        return nx_exit_code_for(status);
+    if (op != NX_IPC_OP_LIST) {
+        const int code = nx_call(socket_path, &request, timeout_ms, &response);
+        if (code != NX_CTL_EXIT_OK) {
+            return code;
+        }
+        if (strcmp(command, "is-active") == 0) {
+            char state[32];
+            if (!nx_extract_state(response.payload, state, sizeof state)) {
+                fputs("unknown\n", stderr);
+                return NX_CTL_EXIT_FAILURE;
+            }
+            printf("%s\n", state);
+            return strcmp(state, "RUNNING") == 0 ? NX_CTL_EXIT_OK : NX_CTL_EXIT_NOT_RUNNING;
+        }
+        if (response.payload[0] != '\0') {
+            printf("%s\n", response.payload);
+        }
+        return NX_CTL_EXIT_OK;
     }
 
-    if (response.code != NX_IPC_OK) {
-        fprintf(stderr, "nx-ctl: %s: %s\n", nx_ipc_code_name(response.code), response.message);
-        return nx_exit_code_for(response.code);
+    /* list-units：先取名单，再逐个取状态，避免把多行塞进一个响应帧 */
+    nx_ipc_request list = request;
+    list.op = NX_IPC_OP_LIST;
+    list.unit[0] = '\0';
+    const int code = nx_call(socket_path, &list, timeout_ms, &response);
+    if (code != NX_CTL_EXIT_OK) {
+        return code;
+    }
+    if (response.payload[0] == '\0') {
+        printf("0 units loaded\n");
+        return NX_CTL_EXIT_OK;
     }
 
-    if (response.payload[0] != '\0') {
-        printf("%s\n", response.payload);
+    char names[NX_IPC_PAYLOAD_MAX];
+    memcpy(names, response.payload, sizeof names);
+    unsigned shown = 0;
+    char *save = NULL;
+    for (char *name = strtok_r(names, ",", &save); name != NULL;
+         name = strtok_r(NULL, ",", &save)) {
+        nx_ipc_request one;
+        memset(&one, 0, sizeof one);
+        one.op = NX_IPC_OP_STATUS;
+        one.timeout_ms = timeout_ms;
+        memcpy(one.unit, name, strlen(name) + 1);
+        nx_ipc_response detail;
+        if (nx_call(socket_path, &one, timeout_ms, &detail) != NX_CTL_EXIT_OK) {
+            continue;
+        }
+        printf("%s\n", detail.payload);
+        shown++;
     }
+    printf("%u unit(s)\n", shown);
     return NX_CTL_EXIT_OK;
 }

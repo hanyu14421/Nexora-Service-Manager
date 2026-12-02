@@ -30,8 +30,10 @@ static void print_usage(FILE *out)
     fputs("Unit source: NX_UNIT_FILE = directory of *.service, a single *.service,\n", out);
     fputs("             or legacy lines 'name=/abs/path [args]'.\n", out);
     fputs("Socket path: NX_SOCKET_PATH or " NX_DEFAULT_SOCKET_PATH ".\n", out);
-    fputs("Implemented: five-state lifecycle, IPC, .service loading, auto restart.\n", out);
-    fputs("Not implemented: PID 1 duties, dependencies, cgroup, ExecStartPre/ExecStop.\n", out);
+    fputs("Implemented: five-state lifecycle, Service types (simple/exec/oneshot/forking/notify),\n", out);
+    fputs("             ExecStartPre/ExecStartPost/ExecStop/ExecReload, Environment,\n", out);
+    fputs("             Requires/Wants/After, runtime exit detection, Restart policies, IPC.\n", out);
+    fputs("Not implemented: PID 1 duties, cgroup ownership, socket/timer units, journal export.\n", out);
 }
 
 static void print_version(void)

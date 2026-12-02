@@ -184,6 +184,21 @@ nx_status nx_runtime_signal(const nx_process_handle *handle, int sig)
     return NX_STATUS_OK;
 }
 
+nx_status nx_runtime_adopt(int pid, uint64_t generation, nx_process_handle *out)
+{
+    if (out == NULL || pid <= 0 || generation == 0) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    uint64_t start_ticks = 0;
+    if (!nx_read_start_ticks(pid, &start_ticks)) {
+        return NX_ERR_NO_SUCH_PROCESS;
+    }
+    out->pid = pid;
+    out->start_ticks = start_ticks;
+    out->generation = generation;
+    return NX_STATUS_OK;
+}
+
 nx_status nx_runtime_reap(const nx_process_handle *handle, nx_reap_result *result, int32_t *exit_code)
 {
     if (handle == NULL || result == NULL) {

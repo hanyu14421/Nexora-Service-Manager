@@ -41,10 +41,10 @@ nx_unit *nx_unit_find(nx_unit_registry *registry, const char *name)
     return NULL;
 }
 
-nx_status nx_unit_definition_set_command(nx_unit_definition *definition, const char *text,
+nx_status nx_unit_definition_set_command(nx_unit_command *command, const char *text,
                                         char *error, size_t error_cap)
 {
-    if (definition == NULL || text == NULL) {
+    if (command == NULL || text == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
     }
 
@@ -56,6 +56,7 @@ nx_status nx_unit_definition_set_command(nx_unit_definition *definition, const c
     }
     memcpy(buffer, text, length + 1);
 
+    memset(command, 0, sizeof *command);
     int argc = 0;
     char *cursor = buffer;
     while (*cursor != '\0') {
@@ -82,8 +83,8 @@ nx_status nx_unit_definition_set_command(nx_unit_definition *definition, const c
             *cursor = '\0';
             cursor++;
         }
-        memcpy(definition->args[argc], token, token_length + 1);
-        definition->argv[argc] = definition->args[argc];
+        memcpy(command->args[argc], token, token_length + 1);
+        command->argv[argc] = command->args[argc];
         argc++;
     }
 
@@ -91,14 +92,50 @@ nx_status nx_unit_definition_set_command(nx_unit_definition *definition, const c
         (void)snprintf(error, error_cap, "command empty");
         return NX_ERR_INVALID_ARGUMENT;
     }
-    if (definition->argv[0][0] != '/') {
+    if (command->argv[0][0] != '/') {
         (void)snprintf(error, error_cap, "command must be an absolute path");
         return NX_ERR_INVALID_ARGUMENT;
     }
 
-    definition->argv[argc] = NULL;
-    definition->argc = argc;
+    command->argv[argc] = NULL;
+    command->argc = argc;
     return NX_STATUS_OK;
+}
+
+/* 复制一份 definition 后重新绑定内部指针（argv 指向自身 args、envp 指向自身 env）。 */
+static void nx_definition_rebind(nx_unit_definition *definition)
+{
+    nx_unit_command *commands[] = {
+        &definition->exec_start, &definition->exec_start_pre, &definition->exec_start_post,
+        &definition->exec_stop, &definition->exec_reload,
+    };
+    for (size_t c = 0; c < sizeof commands / sizeof commands[0]; ++c) {
+        nx_unit_command *command = commands[c];
+        for (int i = 0; i < NX_UNIT_ARGV_MAX; ++i) {
+            command->argv[i] = i < command->argc ? command->args[i] : NULL;
+        }
+        command->argv[NX_UNIT_ARGV_MAX] = NULL;
+    }
+    for (int i = 0; i < NX_UNIT_ENV_MAX; ++i) {
+        definition->envp[i] = i < definition->envc ? definition->env[i] : NULL;
+    }
+    definition->envp[NX_UNIT_ENV_MAX] = NULL;
+}
+
+static bool nx_env_entry_ok(const char *entry)
+{
+    const char *equals = strchr(entry, '=');
+    if (equals == NULL || equals == entry) {
+        return false;
+    }
+    for (const char *p = entry; p < equals; ++p) {
+        const bool allowed = (*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') ||
+                             (*p >= '0' && *p <= '9') || *p == '_';
+        if (!allowed) {
+            return false;
+        }
+    }
+    return true;
 }
 
 static nx_status nx_validate_definition(const nx_unit_definition *definition,
@@ -109,9 +146,9 @@ static nx_status nx_validate_definition(const nx_unit_definition *definition,
         (void)snprintf(error, error_cap, "invalid unit name");
         return NX_ERR_INVALID_ARGUMENT;
     }
-    if (definition->argc <= 0 || definition->argv[0] == NULL ||
-        definition->argv[0][0] != '/') {
-        (void)snprintf(error, error_cap, "command must be an absolute path");
+    if (definition->exec_start.argc <= 0 || definition->exec_start.argv[0] == NULL ||
+        definition->exec_start.argv[0][0] != '/') {
+        (void)snprintf(error, error_cap, "ExecStart must be an absolute path");
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (definition->ready_timeout_ms < 0) {
@@ -125,6 +162,56 @@ static nx_status nx_validate_definition(const nx_unit_definition *definition,
     if (definition->working_dir[0] != '\0' && definition->working_dir[0] != '/') {
         (void)snprintf(error, error_cap, "working directory must be absolute");
         return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (definition->type == NX_SVC_TYPE_FORKING &&
+        (definition->pid_file[0] != '/' || strlen(definition->pid_file) >= NX_UNIT_ARG_MAX)) {
+        (void)snprintf(error, error_cap, "PIDFile must be an absolute path for Type=forking");
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (definition->type != NX_SVC_TYPE_FORKING && definition->pid_file[0] != '\0') {
+        (void)snprintf(error, error_cap, "PIDFile is only valid for Type=forking");
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (definition->type != NX_SVC_TYPE_ONESHOT && definition->remain_after_exit) {
+        (void)snprintf(error, error_cap, "RemainAfterExit is only valid for Type=oneshot");
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (definition->envc < 0 || definition->envc > NX_UNIT_ENV_MAX) {
+        (void)snprintf(error, error_cap, "too many Environment entries");
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    for (int i = 0; i < definition->envc; ++i) {
+        if (!nx_env_entry_ok(definition->env[i])) {
+            (void)snprintf(error, error_cap, "invalid Environment entry: %s", definition->env[i]);
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+    }
+    if (definition->requires_count < 0 || definition->requires_count > NX_UNIT_DEPS_MAX ||
+        definition->wants_count < 0 || definition->wants_count > NX_UNIT_DEPS_MAX ||
+        definition->after_count < 0 || definition->after_count > NX_UNIT_DEPS_MAX) {
+        (void)snprintf(error, error_cap, "too many dependency entries");
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    for (int i = 0; i < definition->requires_count; ++i) {
+        if (!nx_name_charset_ok(definition->requires[i])) {
+            (void)snprintf(error, error_cap, "invalid unit name in Requires: %s",
+                           definition->requires[i]);
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+    }
+    for (int i = 0; i < definition->wants_count; ++i) {
+        if (!nx_name_charset_ok(definition->wants[i])) {
+            (void)snprintf(error, error_cap, "invalid unit name in Wants: %s",
+                           definition->wants[i]);
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+    }
+    for (int i = 0; i < definition->after_count; ++i) {
+        if (!nx_name_charset_ok(definition->after[i])) {
+            (void)snprintf(error, error_cap, "invalid unit name in After: %s",
+                           definition->after[i]);
+            return NX_ERR_INVALID_ARGUMENT;
+        }
     }
     return NX_STATUS_OK;
 }
@@ -155,17 +242,14 @@ nx_status nx_unit_registry_add(nx_unit_registry *registry, const nx_unit_definit
     nx_unit *unit = &registry->units[registry->count];
     memset(unit, 0, sizeof *unit);
     memcpy(&unit->definition, definition, sizeof unit->definition);
-    /* argv 是指向 args 内部的指针数组：复制后必须重新绑定到本单元自己的 args，
-     * 否则会持有调用方栈上临时定义的悬垂指针（曾被实测捕获：exec 返回 ENOENT）。 */
-    for (int i = 0; i < NX_UNIT_ARGV_MAX; ++i) {
-        unit->definition.argv[i] =
-            i < unit->definition.argc ? unit->definition.args[i] : NULL;
-    }
-    unit->definition.argv[NX_UNIT_ARGV_MAX] = NULL;
+    /* argv/envp 是指向自身数组的指针：复制后必须重新绑定，
+     * 否则会持有调用方栈上临时定义的悬垂指针（曾实测捕获 exec ENOENT）。 */
+    nx_definition_rebind(&unit->definition);
 
     if (unit->definition.restart_delay_ms == 0) {
         unit->definition.restart_delay_ms = 1000;
     }
+    unit->notify_fd = -1;
     nx_service_init(&unit->service);
     nx_service_instance_init(&unit->instance, &unit->service);
     registry->count += 1;
@@ -188,10 +272,7 @@ nx_status nx_unit_registry_merge(nx_unit_registry *dst, const nx_unit_registry *
         detail[0] = '\0';
         nx_unit_definition copy;
         memcpy(&copy, &src->units[i].definition, sizeof copy);
-        for (int a = 0; a < NX_UNIT_ARGV_MAX; ++a) {
-            copy.argv[a] = a < copy.argc ? copy.args[a] : NULL;
-        }
-        copy.argv[NX_UNIT_ARGV_MAX] = NULL;
+        nx_definition_rebind(&copy);
         const nx_status status = nx_validate_definition(&copy, detail, sizeof detail);
         if (status != NX_STATUS_OK) {
             (void)snprintf(error, error_cap, "%s: %s", copy.name, detail);
@@ -207,6 +288,49 @@ nx_status nx_unit_registry_merge(nx_unit_registry *dst, const nx_unit_registry *
                                                       error, error_cap);
         if (status != NX_STATUS_OK) {
             return status;
+        }
+    }
+    return NX_STATUS_OK;
+}
+
+nx_status nx_unit_registry_validate_deps(nx_unit_registry *registry,
+                                         char *error, size_t error_cap)
+{
+    if (registry == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    for (unsigned i = 0; i < registry->count; ++i) {
+        nx_unit_definition *definition = &registry->units[i].definition;
+        for (int d = 0; d < definition->requires_count; ++d) {
+            const char *dep = definition->requires[d];
+            if (strcmp(dep, definition->name) == 0) {
+                (void)snprintf(error, error_cap, "%s: Requires self-reference", definition->name);
+                return NX_ERR_INVALID_ARGUMENT;
+            }
+            if (nx_unit_find(registry, dep) == NULL) {
+                (void)snprintf(error, error_cap, "%s: Requires unknown unit: %s",
+                               definition->name, dep);
+                return NX_ERR_INVALID_ARGUMENT;
+            }
+        }
+        for (int d = 0; d < definition->wants_count; ++d) {
+            const char *dep = definition->wants[d];
+            if (strcmp(dep, definition->name) == 0) {
+                (void)snprintf(error, error_cap, "%s: Wants self-reference", definition->name);
+                return NX_ERR_INVALID_ARGUMENT;
+            }
+            if (nx_unit_find(registry, dep) == NULL) {
+                (void)snprintf(error, error_cap, "%s: Wants unknown unit: %s",
+                               definition->name, dep);
+                return NX_ERR_INVALID_ARGUMENT;
+            }
+        }
+        for (int d = 0; d < definition->after_count; ++d) {
+            if (nx_unit_find(registry, definition->after[d]) == NULL) {
+                (void)snprintf(error, error_cap, "%s: After unknown unit: %s",
+                               definition->name, definition->after[d]);
+                return NX_ERR_INVALID_ARGUMENT;
+            }
         }
     }
     return NX_STATUS_OK;
@@ -239,7 +363,7 @@ nx_status nx_unit_registry_add_line(nx_unit_registry *registry, const char *line
     memcpy(definition.name, buffer, strlen(buffer) + 1);
     definition.stop_timeout_ms = 2000;
 
-    const nx_status status = nx_unit_definition_set_command(&definition, equals + 1,
+    const nx_status status = nx_unit_definition_set_command(&definition.exec_start, equals + 1,
                                                            error, error_cap);
     if (status != NX_STATUS_OK) {
         return status;

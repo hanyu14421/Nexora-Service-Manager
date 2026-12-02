@@ -52,26 +52,136 @@ static bool nx_unit_name_from_path(const char *path, char *name, size_t cap)
     return true;
 }
 
-static nx_status nx_parse_seconds(const char *value, int min, int max, int *out,
-                                  char *error, size_t error_cap)
+/* 解析秒数并直接换算为毫秒（调用方不再二次相乘）。 */
+static nx_status nx_parse_seconds_ms(const char *value, int min_s, int max_s, int *out_ms,
+                                     char *error, size_t error_cap)
 {
     errno = 0;
     char *end = NULL;
     const long parsed = strtol(value, &end, 10);
-    if (errno != 0 || end == value || (*end != '\0' && *end != 's')) {
+    if (errno != 0 || end == value) {
         (void)snprintf(error, error_cap, "invalid duration: %s", value);
         return NX_ERR_INVALID_ARGUMENT;
     }
-    if (*end == 's' && end[1] != '\0') {
+    if (*end == 's' && end[1] == '\0') {
+        /* 允许 systemd 风格的 "10s" */
+    } else if (*end != '\0') {
         (void)snprintf(error, error_cap, "invalid duration: %s", value);
         return NX_ERR_INVALID_ARGUMENT;
     }
-    if (parsed < min || parsed > max) {
+    if (parsed < min_s || parsed > max_s) {
         (void)snprintf(error, error_cap, "duration out of range (%d..%ds): %s",
-                       min, max, value);
+                       min_s, max_s, value);
         return NX_ERR_INVALID_ARGUMENT;
     }
-    *out = (int)parsed; /* 秒；由调用方统一换算成毫秒 */
+    *out_ms = (int)parsed * 1000;
+    return NX_STATUS_OK;
+}
+
+static nx_status nx_add_dep(char (*list)[NX_UNIT_NAME_MAX], int *count, const char *value,
+                            char *error, size_t error_cap)
+{
+    char buffer[NX_UNIT_LINE_MAX];
+    const size_t length = strlen(value);
+    if (length == 0 || length >= sizeof buffer) {
+        (void)snprintf(error, error_cap, "dependency list empty or too long");
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    memcpy(buffer, value, length + 1);
+
+    char *cursor = buffer;
+    while (*cursor != '\0') {
+        while (*cursor == ' ' || *cursor == '\t') {
+            cursor++;
+        }
+        if (*cursor == '\0') {
+            break;
+        }
+        char *token = cursor;
+        while (*cursor != '\0' && *cursor != ' ' && *cursor != '\t') {
+            cursor++;
+        }
+        if (*cursor != '\0') {
+            *cursor = '\0';
+            cursor++;
+        }
+        if (*count >= NX_UNIT_DEPS_MAX) {
+            (void)snprintf(error, error_cap, "too many dependencies (max %d)", NX_UNIT_DEPS_MAX);
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+        if (strlen(token) >= NX_UNIT_NAME_MAX) {
+            (void)snprintf(error, error_cap, "dependency name too long");
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+        memcpy(list[*count], token, strlen(token) + 1);
+        *count += 1;
+    }
+    return NX_STATUS_OK;
+}
+
+static nx_status nx_add_environment(nx_unit_definition *definition, const char *value,
+                                    char *error, size_t error_cap)
+{
+    char buffer[NX_UNIT_LINE_MAX];
+    const size_t length = strlen(value);
+    if (length == 0 || length >= sizeof buffer) {
+        (void)snprintf(error, error_cap, "Environment empty or too long");
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    memcpy(buffer, value, length + 1);
+
+    char *cursor = buffer;
+    while (*cursor != '\0') {
+        while (*cursor == ' ' || *cursor == '\t') {
+            cursor++;
+        }
+        if (*cursor == '\0') {
+            break;
+        }
+        char *token = cursor;
+        while (*cursor != '\0' && *cursor != ' ' && *cursor != '\t') {
+            cursor++;
+        }
+        if (*cursor != '\0') {
+            *cursor = '\0';
+            cursor++;
+        }
+        if (definition->envc >= NX_UNIT_ENV_MAX) {
+            (void)snprintf(error, error_cap, "too many Environment entries (max %d)",
+                           NX_UNIT_ENV_MAX);
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+        if (strlen(token) >= NX_UNIT_ARG_MAX) {
+            (void)snprintf(error, error_cap, "Environment entry too long");
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+        if (strchr(token, '=') == NULL || token[0] == '=') {
+            (void)snprintf(error, error_cap, "Environment entry must be KEY=VALUE: %s", token);
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+        memcpy(definition->env[definition->envc], token, strlen(token) + 1);
+        definition->envc += 1;
+    }
+    return NX_STATUS_OK;
+}
+
+static nx_status nx_parse_type(const char *value, nx_service_type *type,
+                               char *error, size_t error_cap)
+{
+    if (strcmp(value, "simple") == 0) {
+        *type = NX_SVC_TYPE_SIMPLE;
+    } else if (strcmp(value, "exec") == 0) {
+        *type = NX_SVC_TYPE_EXEC;
+    } else if (strcmp(value, "oneshot") == 0) {
+        *type = NX_SVC_TYPE_ONESHOT;
+    } else if (strcmp(value, "forking") == 0) {
+        *type = NX_SVC_TYPE_FORKING;
+    } else if (strcmp(value, "notify") == 0) {
+        *type = NX_SVC_TYPE_NOTIFY;
+    } else {
+        (void)snprintf(error, error_cap, "unsupported Type: %s", value);
+        return NX_ERR_UNSUPPORTED;
+    }
     return NX_STATUS_OK;
 }
 
@@ -85,6 +195,7 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
     nx_unit_definition definition;
     memset(&definition, 0, sizeof definition);
     definition.stop_timeout_ms = 2000;
+    definition.type = NX_SVC_TYPE_SIMPLE;
     if (!nx_unit_name_from_path(path, definition.name, sizeof definition.name)) {
         (void)snprintf(error, error_cap, "%s: not a .service file", path);
         return NX_ERR_INVALID_ARGUMENT;
@@ -105,6 +216,7 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
     int stop_seconds = 2;
     int restart_seconds = 1;
     nx_restart_policy restart = NX_RESTART_NONE;
+    bool type_set = false;
     nx_status status = NX_STATUS_OK;
 
     while ((length = getline(&line, &capacity, file)) >= 0) {
@@ -172,28 +284,97 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
                 memcpy(definition.description, value, strlen(value) + 1);
                 continue;
             }
-            (void)snprintf(error, error_cap, "%s:%u: unsupported [Unit] key: %s", path,
-                           line_number, line);
-            status = NX_ERR_INVALID_ARGUMENT;
-            break;
-        }
-
-        if (strcmp(line, "ExecStart") == 0) {
-            if (definition.argc != 0) {
-                (void)snprintf(error, error_cap, "%s:%u: duplicate ExecStart", path,
-                               line_number);
+            if (strcmp(line, "After") == 0) {
+                status = nx_add_dep(definition.after, &definition.after_count, value,
+                                    detail, sizeof detail);
+            } else if (strcmp(line, "Requires") == 0) {
+                status = nx_add_dep(definition.requires, &definition.requires_count, value,
+                                    detail, sizeof detail);
+            } else if (strcmp(line, "Wants") == 0) {
+                status = nx_add_dep(definition.wants, &definition.wants_count, value,
+                                    detail, sizeof detail);
+            } else {
+                (void)snprintf(detail, sizeof detail, "unsupported [Unit] key: %s", line);
                 status = NX_ERR_INVALID_ARGUMENT;
+            }
+            if (status != NX_STATUS_OK) {
+                (void)snprintf(error, error_cap, "%s:%u: %s", path, line_number,
+                               detail[0] != '\0' ? detail : "invalid setting");
                 break;
             }
-            status = nx_unit_definition_set_command(&definition, value, detail, sizeof detail);
+            continue;
+        }
+
+        if (strcmp(line, "Type") == 0) {
+            if (type_set) {
+                (void)snprintf(detail, sizeof detail, "duplicate Type");
+                status = NX_ERR_INVALID_ARGUMENT;
+            } else {
+                status = nx_parse_type(value, &definition.type, detail, sizeof detail);
+                type_set = status == NX_STATUS_OK;
+            }
+        } else if (strcmp(line, "ExecStart") == 0 ||
+                   strcmp(line, "ExecStartPre") == 0 ||
+                   strcmp(line, "ExecStartPost") == 0 ||
+                   strcmp(line, "ExecStop") == 0 ||
+                   strcmp(line, "ExecReload") == 0) {
+            nx_unit_command *target = &definition.exec_start;
+            const char *label = "ExecStart";
+            if (strcmp(line, "ExecStartPre") == 0) {
+                target = &definition.exec_start_pre;
+                label = "ExecStartPre";
+            } else if (strcmp(line, "ExecStartPost") == 0) {
+                target = &definition.exec_start_post;
+                label = "ExecStartPost";
+            } else if (strcmp(line, "ExecStop") == 0) {
+                target = &definition.exec_stop;
+                label = "ExecStop";
+            } else if (strcmp(line, "ExecReload") == 0) {
+                target = &definition.exec_reload;
+                label = "ExecReload";
+            }
+            if (target->argc != 0) {
+                (void)snprintf(detail, sizeof detail, "duplicate %s", label);
+                status = NX_ERR_INVALID_ARGUMENT;
+            } else {
+                status = nx_unit_definition_set_command(target, value, detail, sizeof detail);
+            }
+        } else if (strcmp(line, "RemainAfterExit") == 0) {
+            if (strcmp(value, "yes") == 0 || strcmp(value, "true") == 0 ||
+                strcmp(value, "1") == 0) {
+                definition.remain_after_exit = true;
+                status = NX_STATUS_OK;
+            } else if (strcmp(value, "no") == 0 || strcmp(value, "false") == 0 ||
+                       strcmp(value, "0") == 0) {
+                definition.remain_after_exit = false;
+                status = NX_STATUS_OK;
+            } else {
+                (void)snprintf(detail, sizeof detail, "invalid boolean: %s", value);
+                status = NX_ERR_INVALID_ARGUMENT;
+            }
+        } else if (strcmp(line, "PIDFile") == 0) {
+            if (value[0] != '/' || strlen(value) >= sizeof definition.pid_file) {
+                (void)snprintf(detail, sizeof detail, "PIDFile must be an absolute path");
+                status = NX_ERR_INVALID_ARGUMENT;
+            } else {
+                memcpy(definition.pid_file, value, strlen(value) + 1);
+                status = NX_STATUS_OK;
+            }
+        } else if (strcmp(line, "Environment") == 0) {
+            status = nx_add_environment(&definition, value, detail, sizeof detail);
         } else if (strcmp(line, "TimeoutStartSec") == 0) {
             if (value[0] == '0' && value[1] == '\0') {
                 ready_seconds = 0;
+                status = NX_STATUS_OK;
             } else {
-                status = nx_parse_seconds(value, 1, 60, &ready_seconds, detail, sizeof detail);
+                int ready_ms = 0;
+                status = nx_parse_seconds_ms(value, 1, 60, &ready_ms, detail, sizeof detail);
+                ready_seconds = ready_ms / 1000;
             }
         } else if (strcmp(line, "TimeoutStopSec") == 0) {
-            status = nx_parse_seconds(value, 1, 60, &stop_seconds, detail, sizeof detail);
+            int stop_ms = 0;
+            status = nx_parse_seconds_ms(value, 1, 60, &stop_ms, detail, sizeof detail);
+            stop_seconds = stop_ms / 1000;
         } else if (strcmp(line, "Restart") == 0) {
             if (strcmp(value, "none") == 0) {
                 restart = NX_RESTART_NONE;
@@ -209,7 +390,9 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
                 status = NX_ERR_INVALID_ARGUMENT;
             }
         } else if (strcmp(line, "RestartSec") == 0) {
-            status = nx_parse_seconds(value, 1, 60, &restart_seconds, detail, sizeof detail);
+            int restart_ms = 0;
+            status = nx_parse_seconds_ms(value, 1, 60, &restart_ms, detail, sizeof detail);
+            restart_seconds = restart_ms / 1000;
         } else if (strcmp(line, "WorkingDirectory") == 0) {
             if (value[0] != '/' || strlen(value) >= sizeof definition.working_dir) {
                 (void)snprintf(detail, sizeof detail, "WorkingDirectory must be an absolute path");
@@ -236,7 +419,7 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
     if (status != NX_STATUS_OK) {
         return status;
     }
-    if (definition.argc == 0) {
+    if (definition.exec_start.argc == 0) {
         (void)snprintf(error, error_cap, "%s: ExecStart is required", path);
         return NX_ERR_INVALID_ARGUMENT;
     }

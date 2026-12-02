@@ -15,10 +15,10 @@
 #include <sys/types.h>
 
 #define NX_IPC_VERSION_TOKEN "NXIP/1"
-#define NX_IPC_MAX_LINE 256
+#define NX_IPC_MAX_LINE 1024
 #define NX_IPC_UNIT_MAX 64
 #define NX_IPC_MESSAGE_MAX 128
-#define NX_IPC_PAYLOAD_MAX 160
+#define NX_IPC_PAYLOAD_MAX 768
 #define NX_IPC_MAX_TIMEOUT_MS 60000
 
 typedef enum {
@@ -27,7 +27,9 @@ typedef enum {
     NX_IPC_OP_STATUS,
     NX_IPC_OP_START,
     NX_IPC_OP_STOP,
-    NX_IPC_OP_RESTART
+    NX_IPC_OP_RESTART,
+    NX_IPC_OP_RELOAD,
+    NX_IPC_OP_LIST
 } nx_ipc_op;
 
 typedef enum {
