@@ -2,7 +2,7 @@
 #define NX_SERVICE_H
 
 /* Nexora 服务管理器五态生命周期核心。
- * 设计基线见 Issue #1 第 1-3 节；本层只负责状态机，不创建进程、不碰资源。
+ * 设计基线见 Issue #1 第 1-3 节；状态机本身不创建进程、不碰资源。
  * 调用约定：所有被拒绝的事件不改变任何字段，返回明确错误码。 */
 
 #include <stdbool.h>
@@ -35,7 +35,7 @@ typedef enum {
     NX_FAILURE_STAGE_COUNT
 } nx_failure_stage;
 
-/* 生命周期事件。Operation/Phase 细分见 Issue #1 第 4 节，属 P2。 */
+/* 生命周期事件。操作相位细分见 include/nx/operation.h。 */
 typedef enum {
     NX_EVENT_START_REQUESTED = 0,
     NX_EVENT_STOP_REQUESTED,
@@ -56,7 +56,17 @@ typedef enum {
     NX_STATUS_OK = 0,
     NX_ERR_INVALID_ARGUMENT,
     NX_ERR_ILLEGAL_TRANSITION,
-    NX_ERR_CLEANUP_PENDING
+    NX_ERR_CLEANUP_PENDING,
+    NX_ERR_ILLEGAL_PHASE,
+    NX_ERR_STALE_GENERATION,
+    NX_ERR_STALE_INSTANCE,
+    NX_ERR_NO_SUCH_PROCESS,
+    NX_ERR_SPAWN_FAILED,
+    NX_ERR_EXEC_FAILED,
+    NX_ERR_SIGNAL_FAILED,
+    NX_ERR_REAP_FAILED,
+    NX_ERR_TIMEOUT,
+    NX_ERR_UNSUPPORTED
 } nx_status;
 
 typedef struct {
