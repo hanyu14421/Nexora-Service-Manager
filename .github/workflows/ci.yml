@@ -18,18 +18,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y meson ninja-build
-          if [ "${{ matrix.compiler }}" = clang ]; then
-            sudo apt-get install -y clang-18
-          fi
 
       - name: Compiler version
         run: |
-          if [ "${{ matrix.compiler }}" = clang ]; then clang-18 --version; else gcc --version; fi
+          if [ "${{ matrix.compiler }}" = clang ]; then clang --version; else gcc --version; fi
 
       - name: Debug build
         env:
-          CC: ${{ matrix.compiler == 'clang' && 'clang-18' || 'gcc' }}
-          CXX: ${{ matrix.compiler == 'clang' && 'clang++-18' || 'g++' }}
+          CC: ${{ matrix.compiler == 'clang' && 'clang' || 'gcc' }}
+          CXX: ${{ matrix.compiler == 'clang' && 'clang++' || 'g++' }}
         run: |
           meson setup bdir/debug --buildtype=debug -Dc_std=c2x
           ninja -C bdir/debug
