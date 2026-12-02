@@ -1,6 +1,7 @@
 # 构建（P0 骨架）
 
-工具链：Meson >= 1.3、Ninja、GCC 或 Clang（支持 C23）、支持 Full LTO 的链接器。
+工具链：Meson >= 1.3、Ninja、支持 C23 与 C++17 的 GCC 或 Clang、支持 Full LTO 的链接器。
+C++17 目前只用于依赖图排序（src/units/graph.cpp），与 C 代码通过 extern "C" 接口交互。
 
 C 标准固定为 C23。部分旧工具链（如 GCC 11/12）尚未把 C23 作为 `c_std` 可选值，本地验证可临时用 `-Dc_std=c2x`（C23 早期草案名）代替，语义目标不变；正式构建基线为 GCC 14+/Clang 18+。
 

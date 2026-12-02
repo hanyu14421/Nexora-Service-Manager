@@ -18,8 +18,9 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 - **Exec 钩子**：`ExecStartPre`、`ExecStartPost`、`ExecStop`、`ExecReload`（各自独立超时）。
 - **进程身份**：`pid + /proc/<pid>/stat starttime`，防 PID 复用；forking 的目标进程用
   `PIDFile` 收养，不建立错误父子关系。
-- **依赖**：`Requires` / `Wants` / `After`，启动按依赖递归并尊重 After 顺序；停止按反向
-  Requires 传播（先停依赖方）。
+- **依赖**：`Requires` / `Wants` / `After`。依赖闭包用 C++17 图模块做拓扑排序（After 边），
+  启动按该顺序递归；停止按反向 Requires 传播（先停依赖方）。`Requires` 成环在加载期整批拒绝，
+  `After` 环在启动期拒绝，不会靠递归深度"兜底"。
 - **运行期退出检测**：管理循环用 `waitpid(WNOHANG)` + starttime 存活校验发现主进程退出；
   干净退出回 `STOPPED`，非零退出/信号进 `FAILED`。
 - **重启策略**：`Restart=none / on-failure / always`，`RestartSec`，连续 5 次失败后放弃并保留
@@ -40,7 +41,8 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 
 ## 构建
 
-依赖：Meson >= 1.3、Ninja、支持 C23 的 GCC 或 Clang（Release 还需 Full LTO 支持）。
+依赖：Meson >= 1.3、Ninja、支持 C23 的 C 编译器与支持 C++17 的 C++ 编译器
+（Release 还需 Full LTO 支持）。C 与 C++ 只在稳定 C ABI 边界交互，异常不跨越边界。
 
 ```sh
 # Debug
@@ -175,7 +177,7 @@ include/nx/   公开头文件（version/service/operation/runtime/instance/ipc/c
 src/common/   版本信息
 src/service/  状态机、转换规则、操作相位、同步驱动（driver.c）
 src/runtime/  进程派生/身份校验/信号/回收（process.c），同步执行与 notify（exec.c）
-src/units/    .service 解析、注册表、目录原子加载
+src/units/    .service 解析、注册表、目录原子加载、依赖图排序（graph.cpp，C++17）
 src/manager/  IPC 请求处理（control.c）、依赖编排/监督/退出检测（orchestrate.c）、入口
 src/ctl/      命令行客户端
 docs/build.md 构建细节

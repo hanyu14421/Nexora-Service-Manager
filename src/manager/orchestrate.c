@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include <nx/control.h>
+#include <nx/graph.h>
 #include <nx/instance.h>
 #include <nx/runtime.h>
 #include <nx/service.h>
@@ -185,58 +186,6 @@ static nx_status nx_stop_self(nx_unit *unit)
     return status;
 }
 
-static int nx_collect_deps(nx_manager_control *control, const nx_unit *unit,
-                           nx_unit *deps[2 * NX_UNIT_DEPS_MAX], bool required[2 * NX_UNIT_DEPS_MAX])
-{
-    int count = 0;
-    const nx_unit_definition *definition = &unit->definition;
-
-    for (int i = 0; i < definition->requires_count; ++i) {
-        nx_unit *dep = nx_unit_find(&control->registry, definition->requires[i]);
-        if (dep != NULL && count < 2 * NX_UNIT_DEPS_MAX) {
-            deps[count] = dep;
-            required[count] = true;
-            count += 1;
-        }
-    }
-    for (int i = 0; i < definition->wants_count; ++i) {
-        nx_unit *dep = nx_unit_find(&control->registry, definition->wants[i]);
-        if (dep == NULL) {
-            continue;
-        }
-        bool duplicate = false;
-        for (int j = 0; j < count; ++j) {
-            if (deps[j] == dep) {
-                duplicate = true;
-                break;
-            }
-        }
-        if (!duplicate && count < 2 * NX_UNIT_DEPS_MAX) {
-            deps[count] = dep;
-            required[count] = false;
-            count += 1;
-        }
-    }
-
-    for (int pass = 0; pass < count; ++pass) {
-        for (int i = 0; i + 1 < count; ++i) {
-            nx_unit *later = deps[i];
-            nx_unit *first = deps[i + 1];
-            for (int a = 0; a < first->definition.after_count; ++a) {
-                if (strcmp(first->definition.after[a], later->definition.name) == 0) {
-                    deps[i] = first;
-                    deps[i + 1] = later;
-                    const bool swap = required[i];
-                    required[i] = required[i + 1];
-                    required[i + 1] = swap;
-                    break;
-                }
-            }
-        }
-    }
-    return count;
-}
-
 static nx_status nx_start_recursive(nx_manager_control *control, nx_unit *unit, int depth)
 {
     if (control == NULL || unit == NULL) {
@@ -254,12 +203,39 @@ static nx_status nx_start_recursive(nx_manager_control *control, nx_unit *unit, 
         return NX_ERR_ILLEGAL_TRANSITION;
     }
 
-    nx_unit *deps[2 * NX_UNIT_DEPS_MAX];
-    bool required[2 * NX_UNIT_DEPS_MAX];
-    const int count = nx_collect_deps(control, unit, deps, required);
+    const char *ordered[NX_GRAPH_MAX_DEPS];
+    bool required[NX_GRAPH_MAX_DEPS];
+    unsigned count = 0;
+    char error[128];
+    const nx_status graph_status = nx_graph_order_deps(&control->registry, unit, ordered,
+                                                       required, &count, error, sizeof error);
+    if (graph_status != NX_STATUS_OK) {
+        fprintf(stderr, "nx-manager: %s: dependency order rejected: %s\n",
+                unit->definition.name, error[0] != '\0' ? error : "invalid");
+        (void)fflush(stderr);
+        return graph_status;
+    }
 
-    for (int i = 0; i < count; ++i) {
-        const nx_status dep_status = nx_start_recursive(control, deps[i], depth + 1);
+    if (count > 0) {
+        char line[NX_UNIT_NAME_MAX * NX_GRAPH_MAX_DEPS];
+        size_t used = 0;
+        line[0] = '\0';
+        for (unsigned i = 0; i < count; ++i) {
+            const int written = snprintf(line + used, sizeof line - used, i == 0 ? "%s" : " %s",
+                                         ordered[i]);
+            if (written > 0 && (size_t)written < sizeof line - used) {
+                used += (size_t)written;
+            }
+        }
+        fprintf(stderr, "nx-manager: %s: dependency order: %s\n", unit->definition.name, line);
+    }
+
+    for (unsigned i = 0; i < count; ++i) {
+        nx_unit *dep = nx_unit_find(&control->registry, ordered[i]);
+        if (dep == NULL) {
+            continue;
+        }
+        const nx_status dep_status = nx_start_recursive(control, dep, depth + 1);
         if (dep_status != NX_STATUS_OK && required[i]) {
             return dep_status;
         }

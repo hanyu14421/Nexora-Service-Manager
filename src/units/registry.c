@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <nx/graph.h>
 #include <nx/unit.h>
 
 static bool nx_name_charset_ok(const char *name)
@@ -332,7 +333,7 @@ nx_status nx_unit_registry_validate_deps(nx_unit_registry *registry,
             }
         }
     }
-    return NX_STATUS_OK;
+    return nx_graph_validate(registry, error, error_cap);
 }
 
 nx_status nx_unit_registry_add_line(nx_unit_registry *registry, const char *line,

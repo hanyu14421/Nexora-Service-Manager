@@ -3,6 +3,7 @@ executable(
   'main.c',
   'control.c',
   'orchestrate.c',
+  link_language: 'cpp',
   dependencies: [nx_common_dep, nx_ipc_dep, nx_units_dep],
   install: true,
   install_dir: get_option('sbindir'),
