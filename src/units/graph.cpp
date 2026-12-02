@@ -38,7 +38,7 @@ nx_status validate_cycles(const nx_unit_registry *registry, char *error, size_t 
         stack.push_back(registry->units[index].definition.name);
         const auto &definition = registry->units[index].definition;
         for (int i = 0; i < definition.requires_count; ++i) {
-            const std::string dep = definition.requires[i];
+            const std::string dep = definition.requires_names[i];
             const nx_unit *target = find_unit(registry, dep);
             if (target == nullptr) {
                 stack.pop_back();
@@ -129,7 +129,7 @@ nx_status nx_graph_order_deps(const nx_unit_registry *registry, const nx_unit *u
     };
 
     for (int i = 0; i < unit->definition.requires_count; ++i) {
-        add(unit->definition.requires[i], true);
+        add(unit->definition.requires_names[i], true);
     }
     for (int i = 0; i < unit->definition.wants_count; ++i) {
         add(unit->definition.wants[i], false);

@@ -255,7 +255,7 @@ static nx_status nx_mark_stop_closure(nx_manager_control *control, nx_unit *unit
             continue;
         }
         for (int r = 0; r < other->definition.requires_count; ++r) {
-            if (strcmp(other->definition.requires[r], unit->definition.name) == 0) {
+            if (strcmp(other->definition.requires_names[r], unit->definition.name) == 0) {
                 const nx_status status = nx_mark_stop_closure(control, other, depth + 1);
                 if (status != NX_STATUS_OK) {
                     return status;
@@ -274,7 +274,7 @@ static bool nx_required_deps_running(nx_manager_control *control, nx_unit *unit,
     *failed = false;
     nx_unit_definition *definition = &unit->definition;
     for (int i = 0; i < definition->requires_count; ++i) {
-        nx_unit *dep = nx_unit_find(&control->registry, definition->requires[i]);
+        nx_unit *dep = nx_unit_find(&control->registry, definition->requires_names[i]);
         if (dep == NULL) {
             *failed = true;
             return false;
@@ -351,7 +351,7 @@ static bool nx_has_active_dependents(nx_manager_control *control, nx_unit *unit)
             continue;
         }
         for (int r = 0; r < other->definition.requires_count; ++r) {
-            if (strcmp(other->definition.requires[r], unit->definition.name) == 0) {
+            if (strcmp(other->definition.requires_names[r], unit->definition.name) == 0) {
                 return true;
             }
         }

@@ -293,7 +293,7 @@ static nx_status nx_dependency_group(char (*items)[NX_UNIT_NAME_MAX], int count,
 static nx_status nx_dependency_payload(nx_unit *unit, char *payload, size_t cap, size_t *used)
 {
     nx_unit_definition *definition = &unit->definition;
-    if (nx_dependency_group(definition->requires, definition->requires_count, "requires",
+    if (nx_dependency_group(definition->requires_names, definition->requires_count, "requires",
                             payload, cap, used) != NX_STATUS_OK ||
         nx_dependency_group(definition->wants, definition->wants_count, "wants", payload, cap,
                             used) != NX_STATUS_OK ||
@@ -396,7 +396,7 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
                                                         sizeof detail);
         if (status != NX_STATUS_OK) {
             char message[NX_IPC_MESSAGE_MAX];
-            (void)snprintf(message, sizeof message, "%s failed: %s",
+            (void)snprintf(message, sizeof message, "%s failed: %.96s",
                            enable ? "enable" : "disable",
                            detail[0] != '\0' ? detail : nx_service_status_name(status));
             return nx_err(NX_IPC_ERR_MANAGER, message);
@@ -517,7 +517,7 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
         char message[NX_IPC_MESSAGE_MAX];
         const nx_ipc_code code = status == NX_ERR_UNSUPPORTED ? NX_IPC_ERR_UNSUPPORTED
                                                               : NX_IPC_ERR_MANAGER;
-        (void)snprintf(message, sizeof message, "daemon-reload rejected: %s",
+        (void)snprintf(message, sizeof message, "daemon-reload rejected: %.96s",
                        detail[0] != '\0' ? detail : nx_service_status_name(status));
         return nx_err(code, message);
     }

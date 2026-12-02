@@ -397,7 +397,7 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
                 status = nx_add_dep(definition.after, &definition.after_count, value,
                                     detail, sizeof detail);
             } else if (strcmp(line, "Requires") == 0) {
-                status = nx_add_dep(definition.requires, &definition.requires_count, value,
+                status = nx_add_dep(definition.requires_names, &definition.requires_count, value,
                                     detail, sizeof detail);
             } else if (strcmp(line, "Wants") == 0) {
                 status = nx_add_dep(definition.wants, &definition.wants_count, value,

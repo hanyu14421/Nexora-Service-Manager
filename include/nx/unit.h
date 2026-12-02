@@ -66,7 +66,7 @@ typedef struct {
 
     char after[NX_UNIT_DEPS_MAX][NX_UNIT_NAME_MAX];
     char before[NX_UNIT_DEPS_MAX][NX_UNIT_NAME_MAX];
-    char requires[NX_UNIT_DEPS_MAX][NX_UNIT_NAME_MAX];
+    char requires_names[NX_UNIT_DEPS_MAX][NX_UNIT_NAME_MAX];
     char wants[NX_UNIT_DEPS_MAX][NX_UNIT_NAME_MAX];
     int after_count;
     int before_count;

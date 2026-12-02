@@ -201,9 +201,9 @@ static nx_status nx_validate_definition(const nx_unit_definition *definition,
         return NX_ERR_INVALID_ARGUMENT;
     }
     for (int i = 0; i < definition->requires_count; ++i) {
-        if (!nx_name_charset_ok(definition->requires[i])) {
+        if (!nx_name_charset_ok(definition->requires_names[i])) {
             (void)snprintf(error, error_cap, "invalid unit name in Requires: %s",
-                           definition->requires[i]);
+                           definition->requires_names[i]);
             return NX_ERR_INVALID_ARGUMENT;
         }
     }
@@ -310,7 +310,7 @@ nx_status nx_unit_registry_validate_deps(nx_unit_registry *registry,
     for (unsigned i = 0; i < registry->count; ++i) {
         nx_unit_definition *definition = &registry->units[i].definition;
         for (int d = 0; d < definition->requires_count; ++d) {
-            const char *dep = definition->requires[d];
+            const char *dep = definition->requires_names[d];
             if (strcmp(dep, definition->name) == 0) {
                 (void)snprintf(error, error_cap, "%s: Requires self-reference", definition->name);
                 return NX_ERR_INVALID_ARGUMENT;
