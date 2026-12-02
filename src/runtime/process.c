@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,12 @@
 #include <nx/runtime.h>
 
 extern char **environ;
+
+static void nx_write_int(int fd, int value)
+{
+    ssize_t written = write(fd, &value, sizeof value);
+    (void)written;
+}
 
 /* 读 /proc/<pid>/stat 的第 22 个字段 starttime，用于区分 PID 复用。 */
 static bool nx_read_start_ticks(int pid, uint64_t *out)
@@ -41,7 +48,7 @@ static bool nx_read_start_ticks(int pid, uint64_t *out)
 
     const char *cursor = last_paren + 1;
     int field = 3;
-    int value_field = 22;
+    const int value_field = 22;
     while (field <= value_field) {
         while (*cursor == ' ' || *cursor == '\t') {
             cursor++;
@@ -100,19 +107,16 @@ nx_status nx_runtime_spawn(const nx_spawn_config *cfg, uint64_t generation,
     if (pid == 0) {
         (void)close(fds[0]);
         if (cfg->new_process_group && setpgid(0, 0) != 0) {
-            int err = errno;
-            (void)write(fds[1], &err, sizeof err);
+            nx_write_int(fds[1], errno);
             _exit(127);
         }
         if (cfg->working_dir != NULL && chdir(cfg->working_dir) != 0) {
-            int err = errno;
-            (void)write(fds[1], &err, sizeof err);
+            nx_write_int(fds[1], errno);
             _exit(127);
         }
         execve(cfg->argv[0], (char *const *)cfg->argv,
                (char *const *)(cfg->envp != NULL ? cfg->envp : (const char *const *)environ));
-        int err = errno;
-        (void)write(fds[1], &err, sizeof err);
+        nx_write_int(fds[1], errno);
         _exit(127);
     }
 
