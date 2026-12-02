@@ -1,0 +1,12 @@
+nx_units_lib = static_library(
+  'nx-units',
+  ['registry.c', 'loader.c'],
+  include_directories: nx_inc,
+  install: false,
+)
+
+nx_units_dep = declare_dependency(
+  link_with: nx_units_lib,
+  include_directories: nx_inc,
+  dependencies: [nx_service_dep],
+)
