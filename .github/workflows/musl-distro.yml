@@ -22,20 +22,61 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        distro: [alpine]
         include:
           - distro: alpine
             image: alpine:edge
-        arch: [x86_64]
-        buildtype: [debug, release]
-        runner: [ubuntu-24.04]
+            arch: x86_64
+            runner: ubuntu-24.04
+            buildtype: debug
+          - distro: alpine
+            image: alpine:edge
+            arch: x86_64
+            runner: ubuntu-24.04
+            buildtype: release
+          - distro: alpine
+            image: alpine:edge
+            arch: aarch64
+            runner: ubuntu-24.04-arm
+            buildtype: debug
+          - distro: alpine
+            image: alpine:edge
+            arch: aarch64
+            runner: ubuntu-24.04-arm
+            buildtype: release
+          - distro: chimera
+            image: chimeralinux/chimera:latest
+            arch: x86_64
+            runner: ubuntu-24.04
+            buildtype: debug
+          - distro: chimera
+            image: chimeralinux/chimera:latest
+            arch: x86_64
+            runner: ubuntu-24.04
+            buildtype: release
+          - distro: chimera
+            image: chimeralinux/chimera:latest
+            arch: aarch64
+            runner: ubuntu-24.04-arm
+            buildtype: debug
+          - distro: chimera
+            image: chimeralinux/chimera:latest
+            arch: aarch64
+            runner: ubuntu-24.04-arm
+            buildtype: release
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Alpine toolchain
+        if: matrix.distro == 'alpine'
         run: |
           apk update
           apk add build-base meson ninja bash coreutils linux-headers
+
+      - name: Install Chimera toolchain
+        if: matrix.distro == 'chimera'
+        run: |
+          apk update
+          apk add base-devel clang-devel llvm-lld meson ninja bash coreutils
 
       - name: Verify target architecture
         run: |
@@ -47,8 +88,8 @@ jobs:
 
       - name: Configure
         env:
-          CC: gcc
-          CXX: g++
+          CC: ${{ matrix.distro == 'alpine' && 'gcc' || 'clang' }}
+          CXX: ${{ matrix.distro == 'alpine' && 'g++' || 'clang++' }}
         run: |
           if [ "${{ matrix.buildtype }}" = release ]; then
             meson setup bdir/build --buildtype=release -Dc_std=c2x -Db_lto=true -Db_lto_mode=full
