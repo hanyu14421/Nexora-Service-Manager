@@ -26,10 +26,12 @@ static void nx_on_signal(int signal_number)
 static void print_usage(FILE *out)
 {
     fputs("Usage: nx-manager [--serve] [--version] [--help]\n", out);
-    fputs("\n--serve  run management IPC server (core loop scaffold).\n", out);
-    fputs("Unit source: NX_UNIT_FILE (temporary adapter, 'name=/abs/path [args]').\n", out);
+    fputs("\n--serve  run management IPC server and supervision loop.\n", out);
+    fputs("Unit source: NX_UNIT_FILE = directory of *.service, a single *.service,\n", out);
+    fputs("             or legacy lines 'name=/abs/path [args]'.\n", out);
     fputs("Socket path: NX_SOCKET_PATH or " NX_DEFAULT_SOCKET_PATH ".\n", out);
-    fputs("PID 1 duties and .service parsing are not implemented yet.\n", out);
+    fputs("Implemented: five-state lifecycle, IPC, .service loading, auto restart.\n", out);
+    fputs("Not implemented: PID 1 duties, dependencies, cgroup, ExecStartPre/ExecStop.\n", out);
 }
 
 static void print_version(void)
@@ -66,6 +68,7 @@ static int nx_run_server(nx_manager_control *control)
 
     while (nx_stop_requested == 0) {
         int handled = 0;
+        nx_manager_tick(control);
         /* IPC 故障只影响本次轮询，不得终止核心循环 */
         (void)nx_ipc_server_poll(&server, NX_MANAGER_SERVE_POLL_MS, 4,
                                  nx_manager_handle_request, control, &handled);
