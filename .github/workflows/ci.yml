@@ -3,14 +3,28 @@ name: ci
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build:
+  build-and-test:
+    name: ${{ matrix.compiler }} / ${{ matrix.buildtype }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         compiler: [gcc, clang]
+        buildtype: [debug, release]
+        exclude:
+          - compiler: clang
+            buildtype: release
     steps:
       - uses: actions/checkout@v4
 
@@ -20,22 +34,34 @@ jobs:
           sudo apt-get install -y meson ninja-build
 
       - name: Compiler version
-        run: |
-          if [ "${{ matrix.compiler }}" = clang ]; then clang --version; else gcc --version; fi
-
-      - name: Debug build
         env:
           CC: ${{ matrix.compiler == 'clang' && 'clang' || 'gcc' }}
           CXX: ${{ matrix.compiler == 'clang' && 'clang++' || 'g++' }}
         run: |
-          meson setup bdir/debug --buildtype=debug -Dc_std=c2x
-          ninja -C bdir/debug
+          "$CC" --version
+          "$CXX" --version
+
+      - name: Configure
+        env:
+          CC: ${{ matrix.compiler == 'clang' && 'clang' || 'gcc' }}
+          CXX: ${{ matrix.compiler == 'clang' && 'clang++' || 'g++' }}
+        run: |
+          if [ "${{ matrix.buildtype }}" = release ]; then
+            meson setup bdir/build --buildtype=release -Dc_std=c2x -Db_lto=true -Db_lto_mode=full
+          else
+            meson setup bdir/build --buildtype=debug -Dc_std=c2x
+          fi
+
+      - name: Build
+        run: ninja -C bdir/build
 
       - name: Test
-        run: meson test -C bdir/debug --print-errorlogs
+        run: meson test -C bdir/build --print-errorlogs
 
-      - name: Release build (gcc)
-        if: matrix.compiler == 'gcc'
-        run: |
-          meson setup bdir/release --buildtype=release -Dc_std=c2x -Db_lto=true -Db_lto_mode=full
-          ninja -C bdir/release
+      - name: Upload Meson test logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: meson-logs-${{ matrix.compiler }}-${{ matrix.buildtype }}
+          path: bdir/build/meson-logs/
+          if-no-files-found: ignore
