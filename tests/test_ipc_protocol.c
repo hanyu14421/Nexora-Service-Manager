@@ -1,0 +1,101 @@
+#include <string.h>
+
+#include <nx/ipc.h>
+
+#include "test_util.h"
+
+static void test_request_roundtrip(void)
+{
+    nx_ipc_request req = {.op = NX_IPC_OP_START, .unit = "demo", .timeout_ms = 15000};
+    char line[NX_IPC_MAX_LINE];
+    const int written = nx_ipc_format_request(&req, line, sizeof(line));
+    NX_CHECK(written > 0);
+    NX_CHECK_STR(line, "NXIP/1 start demo 15000\n");
+
+    nx_ipc_request parsed;
+    NX_CHECK(nx_ipc_parse_request(line, (size_t)written, &parsed) == NX_IPC_OK);
+    NX_CHECK(parsed.op == NX_IPC_OP_START);
+    NX_CHECK_STR(parsed.unit, "demo");
+    NX_CHECK(parsed.timeout_ms == 15000);
+    NX_CHECK(nx_ipc_parse_request("\n", 1, &parsed) == NX_IPC_ERR_BAD_REQUEST);
+    NX_CHECK(nx_ipc_parse_request("NXIP/1 ping - 1\n", strlen("NXIP/1 ping - 1\n"), &parsed) == NX_IPC_OK);
+    NX_CHECK(parsed.unit[0] == '\0');
+}
+
+static void test_request_rejects(void)
+{
+    nx_ipc_request parsed;
+    const char *cases[] = {
+        "NXIP/0 start demo 10\n",
+        "NXIP/1 unknown demo 10\n",
+        "NXIP/1 start - 10\n",
+        "NXIP/1 start demo -1\n",
+        "NXIP/1 start demo 60001\n",
+        "NXIP/1 start demo ten\n",
+        "NXIP/1 status demo 10 extra\n",
+        "NXIP/1 status ../demo 10\n",
+        "NXIP/1 status demo 10\n",
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        const size_t length = strlen(cases[i]);
+        const nx_ipc_code code = nx_ipc_parse_request(cases[i], length, &parsed);
+        if (i == 8) {
+            NX_CHECK(code == NX_IPC_OK);
+        } else {
+            NX_CHECK(code == NX_IPC_ERR_BAD_REQUEST);
+        }
+    }
+
+    char large[NX_IPC_MAX_LINE + 1];
+    memset(large, 'a', sizeof(large));
+    NX_CHECK(nx_ipc_parse_request(large, sizeof(large), &parsed) == NX_IPC_ERR_BAD_REQUEST);
+    NX_CHECK(nx_ipc_format_request(nullptr, large, sizeof(large)) == -1);
+}
+
+static void test_response_roundtrip(void)
+{
+    nx_ipc_response resp = {.code = NX_IPC_OK, .payload = "name=demo state=RUNNING"};
+    char line[NX_IPC_MAX_LINE];
+    const int written = nx_ipc_format_response(&resp, line, sizeof(line));
+    NX_CHECK(written > 0);
+    NX_CHECK_STR(line, "NXIP/1 OK name=demo state=RUNNING\n");
+
+    nx_ipc_response parsed;
+    NX_CHECK(nx_ipc_parse_response(line, (size_t)written, &parsed) == NX_IPC_OK);
+    NX_CHECK(parsed.code == NX_IPC_OK);
+    NX_CHECK_STR(parsed.payload, "name=demo state=RUNNING");
+    NX_CHECK(parsed.message[0] == '\0');
+
+    resp.code = NX_IPC_ERR_MANAGER;
+    (void)strcpy(resp.message, "start failed");
+    const int error_written = nx_ipc_format_response(&resp, line, sizeof(line));
+    NX_CHECK(nx_ipc_parse_response(line, (size_t)error_written, &parsed) == NX_IPC_OK);
+    NX_CHECK(parsed.code == NX_IPC_ERR_MANAGER);
+    NX_CHECK_STR(parsed.message, "start failed");
+    NX_CHECK(parsed.payload[0] == '\0');
+}
+
+static void test_response_rejects(void)
+{
+    nx_ipc_response parsed;
+    NX_CHECK(nx_ipc_parse_response("NXIP/1 WHAT\n", strlen("NXIP/1 WHAT\n"), &parsed) == NX_IPC_ERR_PROTOCOL);
+    NX_CHECK(nx_ipc_parse_response("NXIP/1 OK\n", strlen("NXIP/1 OK\n"), &parsed) == NX_IPC_OK);
+    NX_CHECK(nx_ipc_parse_response("NXIP/1 ERR message\n", strlen("NXIP/1 ERR message\n"), &parsed) == NX_IPC_ERR_PROTOCOL);
+    NX_CHECK(nx_ipc_parse_response("", 0, &parsed) == NX_IPC_ERR_PROTOCOL);
+}
+
+static void test_names(void)
+{
+    NX_CHECK_STR(nx_ipc_op_name(NX_IPC_OP_DAEMON_RELOAD), "daemon-reload");
+    NX_CHECK_STR(nx_ipc_code_name(NX_IPC_ERR_TIMEOUT), "TIMEOUT");
+}
+
+int main(void)
+{
+    test_request_roundtrip();
+    test_request_rejects();
+    test_response_roundtrip();
+    test_response_rejects();
+    test_names();
+    return nx_test_result();
+}

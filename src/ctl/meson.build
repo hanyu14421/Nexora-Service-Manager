@@ -1,4 +1,4 @@
-executable(
+nx_ctl = executable(
   'nx-ctl',
   'main.c',
   dependencies: [nx_common_dep, nx_ipc_dep],

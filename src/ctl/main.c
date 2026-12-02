@@ -286,6 +286,15 @@ int main(int argc, char **argv)
             index++;
             continue;
         }
+        if (strcmp(arg, "--socket") == 0) {
+            if (index + 1 >= argc) {
+                print_usage(stderr);
+                return NX_CTL_EXIT_USAGE;
+            }
+            socket_path = argv[index + 1];
+            index += 2;
+            continue;
+        }
         if (strcmp(arg, "-s") == 0) {
             if (index + 1 >= argc) {
                 print_usage(stderr);
@@ -295,14 +304,22 @@ int main(int argc, char **argv)
             index += 2;
             continue;
         }
-        if (strncmp(arg, "--timeout=", 10) == 0) {
-            const int parsed = atoi(arg + 10);
+        if (strncmp(arg, "--timeout=", 10) == 0 || strcmp(arg, "--timeout") == 0) {
+            const char *value = arg + 10;
+            if (strcmp(arg, "--timeout") == 0) {
+                if (index + 1 >= argc) {
+                    print_usage(stderr);
+                    return NX_CTL_EXIT_USAGE;
+                }
+                value = argv[index + 1];
+            }
+            const int parsed = atoi(value);
             if (parsed <= 0 || parsed > 60000) {
                 fputs("nx-ctl: invalid timeout\n", stderr);
                 return NX_CTL_EXIT_USAGE;
             }
             timeout_ms = parsed;
-            index++;
+            index += strcmp(arg, "--timeout") == 0 ? 2 : 1;
             continue;
         }
 

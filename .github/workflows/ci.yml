@@ -31,6 +31,9 @@ jobs:
           meson setup bdir/debug --buildtype=debug -Dc_std=c2x
           ninja -C bdir/debug
 
+      - name: Test
+        run: meson test -C bdir/debug --print-errorlogs
+
       - name: Release build (gcc)
         if: matrix.compiler == 'gcc'
         run: |

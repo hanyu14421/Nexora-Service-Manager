@@ -8,8 +8,8 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 实现与缺陷记录见 [Issue #2](https://github.com/hanyu14421/Nexora-Service-Manager/issues/2)。
 当前实现的完整生命周期契约见 [`docs/semantics.md`](docs/semantics.md)。
 
-> 当前是可运行的实现，不是生产级 PID 1。已实现能力与未实现清单都写在下面，
-> 没有经过正式 Test Suite / Fuzz / CI 验收，自测结论仅代表实现方手工验证。
+> 当前是可运行的实现，不是生产级 PID 1。已实现能力与未实现清单都写在下面。
+> 仓库带有确定性单元测试与 IPC 集成测试，CI 在 Ubuntu 24.04 上构建并执行。
 
 ## 已实现
 
@@ -40,6 +40,8 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
   `StartLimitIntervalSec=0` 表示不做限流（会无限重启，慎用）。
 - **环境**：`Environment=KEY=VALUE ...`（最多 8 条），仅对服务主进程生效。
 - **原子加载**：目录内任一 `*.service` 非法则整批拒绝，不留下半加载注册表。
+- **测试**：状态机全转换矩阵、IPC 编码/解码与非法帧、Unit 解析与整目录原子拒绝、
+  Manager + `nx-ctl` 的启停/依赖/失败重置/daemon-reload/enable 集成测试。
 - **IPC 控制面**：Unix domain `SOCK_STREAM`，单连接单请求，`SO_PEERCRED` 校验 uid，
   请求受理即返回；START/STOP 由 Manager 事件循环推进，`nx-ctl` 轮询 `pending` 到稳定态，
   socket 权限 `0600`，未知操作/半帧/断连都不会改变 Manager 状态；`capabilities` 查询内核能力与
@@ -74,7 +76,7 @@ notify socket，`NX_NOTIFY_DIR` 指定 notify 目录（不可写则回落），`
 - 二进制 Journal 格式、审计回放、转换历史、operation ID。
 - `PartOf/BindsTo`、Timer/Socket Unit。
 - `daemon-reload` 的增量 diff 输出、Unit 改名/依赖重排后的运行中实例迁移。
-- 正式 Test Suite、Fuzz、musl / 多架构 / sanitizer 验证。
+- Fuzz、musl / 多架构 / sanitizer 验证。
 
 ## 构建
 

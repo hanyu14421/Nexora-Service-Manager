@@ -1,4 +1,4 @@
-executable(
+nx_manager = executable(
   'nx-manager',
   'main.c',
   'control.c',
