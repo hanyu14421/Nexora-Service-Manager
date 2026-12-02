@@ -1,6 +1,8 @@
 # 构建（P0 骨架）
 
-工具链：Meson >= 1.3、Ninja、GCC 或 Clang（C23 支持）、支持 Full LTO 的链接器。
+工具链：Meson >= 1.3、Ninja、GCC 或 Clang（支持 C23）、支持 Full LTO 的链接器。
+
+C 标准固定为 C23。部分旧工具链（如 GCC 11/12）尚未把 C23 作为 `c_std` 可选值，本地验证可临时用 `-Dc_std=c2x`（C23 早期草案名）代替，语义目标不变；正式构建基线为 GCC 14+/Clang 18+。
 
 ## Debug（-O0，保留断言）
 
@@ -9,12 +11,14 @@ meson setup bdir/debug-gcc --buildtype=debug
 ninja -C bdir/debug-gcc
 ```
 
-## Release（-O2 + Full LTO，缺 LTO 配置会直接报错）
+## Release（-O2 + Full LTO）
 
 ```sh
 meson setup bdir/release-clang --buildtype=release -Db_lto=true -Db_lto_mode=full
 ninja -C bdir/release-clang
 ```
+
+Release 未启用 `-Db_lto=true` 会在 configure 阶段直接报错。
 
 ## 自检
 
@@ -27,4 +31,5 @@ ninja -C bdir/release-clang
 
 - 单文件 <= 650 行；项目自身代码 `-Werror`，第三方代码警告隔离。
 - `b_ndebug=false`，Release 也不靠 `NDEBUG` 删除安全检查。
-- C++17 仅用于必要时模块；跨 C/C++ 边界只走稳定 C ABI，异常不得穿越 ABI。
+- C++17 仅用于必要时模块；跳 C/C++ 边界只走稳定 C ABI，异常不得穿越 ABI。
+- 本仓库当前仅有 P0 构建骨架：`nx-manager`、`nx-ctl` 均为占位入口，未实现任何 Service 管理能力。

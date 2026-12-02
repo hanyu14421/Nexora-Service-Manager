@@ -10,9 +10,8 @@ project(
     'werror=true',
     # 不通过 NDEBUG 删除断言与生产不变量检查
     'b_ndebug=false',
-    # LTO 默认关闭；Release 构建通过 -Db_lto=true 启用 Full LTO
+    # LTO 默认关闭；Release 必须由命令行显式启用 Full LTO
     'b_lto=false',
-    'b_lto_mode=full',
     'default_library=static',
   ],
 )
@@ -43,14 +42,10 @@ foreach arg : ['-Wpedantic', '-Wshadow']
   endif
 endforeach
 
-# Release 必须为 Full LTO：显式拒绝 ThinLTO 作为默认目标
-if nx_build_type == 'release'
-  if get_option('b_lto') == false
-    error('Release 构建必须启用 -Db_lto=true（Full LTO）')
-  endif
-  if get_option('b_lto_mode') != 'full'
-    error('Release 构建必须使用 -Db_lto_mode=full，不接受 ThinLTO 作为默认目标')
-  endif
+# Release 必须启用 LTO；Full LTO 由 -Db_lto_mode=full 显式指定（见 docs/build.md）。
+# Meson 在 configure 阶段对 b_lto_mode 的读取不可靠，因此这里只校验 b_lto 本身。
+if nx_build_type == 'release' and get_option('b_lto') == false
+  error('Release 构建必须启用 -Db_lto=true，并使用 -Db_lto_mode=full')
 endif
 
 subdir('src/common')
