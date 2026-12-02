@@ -70,8 +70,14 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 - 启动：先按 `Requires ∪ Wants` 闭包 + `After` 拓扑顺序启动依赖；`Requires` 失败即整体失败，
   `Wants` 失败只记录不阻断。`Requires` 环在加载期整批拒绝，`After` 环在启动期拒绝。
 - 停止：按反向 `Requires` 先停依赖者，再停被依赖者。也就是说“依赖者不能比依赖活得久”。
-- 停止信号按 `KillMode`：`control-group`（默认）对整组 TERM→KILL 并等组消失；`process` 只处理主进程，
-  刻意保留的子进程不属于本 Unit 的清理责任，因此不影响 `STOPPED` 判定。
+- 停止信号按 `KillMode`：
+  - `control-group`（默认）：整组 TERM→KILL，等组消失才算停止完成。
+  - `mixed`：TERM 只发主进程，超过 `TimeoutStopSec` 后 KILL 整组。
+  - `process`：TERM/KILL 都只针对主进程，刻意保留的子进程不属于本 Unit 的清理责任。
+  - `none`：不发任何信号；只有进程在 `TimeoutStopSec` 内自行退出才算 `STOPPED`，否则停止超时进入
+    `FAILED(STOP_CLEANUP)`，Manager 不会替它决定生死。
+- `User`/`Group` 在加载期解析为数字身份并拒绝未知账号；root 下先 `initgroups` 再 `setgid`、`setuid`，
+  非 root 仅允许切换到当前身份，否则子进程 exec 前失败并回报 `START_FAILED`。
 - 显式启动依赖不会因为启动者停止而自动停止；但停止被依赖者会先停所有未停止的依赖者。
 - `After`/`Before` 只表达启动顺序，不隐含启动需求；`Before` 与 `After` 共同参与依赖闭包内的拓扑排序。
 - 不实现 `PartOf`/`BindsTo`/激活引用计数/多激活来源。需要共享依赖时，各依赖者各自持有
@@ -120,8 +126,7 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 
 ## 10. 明确不做（当前版本）
 
-- 不做 systemd 全量兼容：无 `PartOf/BindsTo`、Condition/Assert、`User/Group`、
-  socket activation、Timer/Path Unit。
+- 不做 systemd 全量兼容：无 `PartOf/BindsTo`、Condition/Assert、socket activation、Timer/Path Unit。
 - 有 `EnvironmentFile`、`KillMode=control-group|process`、`Before` 和开机启动清单；
   但开机清单是“按名字拉起已加载 Unit”，没有 Target 依赖树、没有 enable 掩码/别名。
 - 不是 PID 1：不接管全系统 reaper、不做关机/重启协调与服务会话初始化。

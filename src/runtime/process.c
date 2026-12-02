@@ -1,7 +1,11 @@
-#define _POSIX_C_SOURCE 200809L
+#undef _POSIX_C_SOURCE
+#undef _DEFAULT_SOURCE
+#define _GNU_SOURCE
+#define _DEFAULT_SOURCE
 
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -112,6 +116,29 @@ nx_status nx_runtime_spawn(const nx_spawn_config *cfg, uint64_t generation,
         if (cfg->working_dir != NULL && chdir(cfg->working_dir) != 0) {
             nx_write_int(fds[1], errno);
             _exit(127);
+        }
+        if (cfg->target_gid >= 0 || cfg->target_uid >= 0) {
+            const gid_t gid = cfg->target_gid >= 0 ? (gid_t)cfg->target_gid : getgid();
+            const uid_t uid = cfg->target_uid >= 0 ? (uid_t)cfg->target_uid : getuid();
+            if (geteuid() == 0 && cfg->target_user != NULL) {
+                if (initgroups(cfg->target_user, gid) != 0) {
+                    nx_write_int(fds[1], errno);
+                    _exit(127);
+                }
+            } else if (geteuid() == 0) {
+                if (setgroups(0, NULL) != 0) {
+                    nx_write_int(fds[1], errno);
+                    _exit(127);
+                }
+            }
+            if (setgid(gid) != 0) {
+                nx_write_int(fds[1], errno);
+                _exit(127);
+            }
+            if (setuid(uid) != 0) {
+                nx_write_int(fds[1], errno);
+                _exit(127);
+            }
         }
         execve(cfg->argv[0], (char *const *)cfg->argv,
                (char *const *)(cfg->envp != NULL ? cfg->envp : (const char *const *)environ));

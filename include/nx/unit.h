@@ -20,11 +20,6 @@
 #define NX_UNIT_DEFAULT_START_LIMIT_INTERVAL_MS 10000
 
 typedef enum {
-    NX_KILL_CONTROL_GROUP = 0,
-    NX_KILL_PROCESS
-} nx_kill_mode;
-
-typedef enum {
     NX_RESTART_NONE = 0,
     NX_RESTART_ON_FAILURE,
     NX_RESTART_ALWAYS
@@ -41,6 +36,10 @@ typedef struct {
     char description[NX_UNIT_DESC_MAX];
     char working_dir[NX_UNIT_ARG_MAX];
     char environment_file[NX_UNIT_ARG_MAX];
+    char user[NX_UNIT_NAME_MAX];
+    char group[NX_UNIT_NAME_MAX];
+    int target_uid;
+    int target_gid;
 
     nx_service_type type;
     bool remain_after_exit;

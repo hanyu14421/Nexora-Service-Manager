@@ -36,6 +36,9 @@ static void nx_fill_config(const nx_unit_command *command, const nx_unit_definit
     cfg->envp = definition->envc > 0 ? definition->envp : NULL;
     cfg->working_dir = definition->working_dir[0] != '\0' ? definition->working_dir : NULL;
     cfg->new_process_group = true;
+    cfg->target_uid = definition->target_uid;
+    cfg->target_gid = definition->target_gid;
+    cfg->target_user = definition->user[0] != '\0' ? definition->user : NULL;
 }
 
 nx_status nx_manager_cleanup_if_idle(nx_unit *unit)
@@ -141,7 +144,7 @@ static nx_status nx_start_self(nx_unit *unit)
         params.exec_start_post = &post_cfg;
     }
     params.pid_file = unit->definition.pid_file[0] != '\0' ? unit->definition.pid_file : NULL;
-    params.kill_group = unit->definition.kill_mode == NX_KILL_CONTROL_GROUP;
+    params.kill_mode = unit->definition.kill_mode;
     params.notify_fd = unit->notify_fd;
     params.ready_timeout_ms = unit->definition.ready_timeout_ms;
 
@@ -208,6 +211,7 @@ static nx_status nx_stop_self(nx_unit *unit)
     memset(&params, 0, sizeof params);
     params.stop_timeout_ms = unit->definition.stop_timeout_ms;
     params.kill_signal = unit->definition.kill_signal;
+    params.kill_mode = unit->definition.kill_mode;
     nx_spawn_config stop_cfg;
     if (unit->definition.exec_stop.argc > 0) {
         nx_fill_config(&unit->definition.exec_stop, &unit->definition, &stop_cfg);

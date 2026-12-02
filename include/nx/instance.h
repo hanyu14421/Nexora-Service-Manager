@@ -9,6 +9,13 @@
 #include <nx/service.h>
 
 typedef enum {
+    NX_KILL_CONTROL_GROUP = 0,
+    NX_KILL_MIXED,
+    NX_KILL_PROCESS,
+    NX_KILL_NONE
+} nx_kill_mode;
+
+typedef enum {
     NX_SVC_TYPE_SIMPLE = 0,
     NX_SVC_TYPE_EXEC,
     NX_SVC_TYPE_ONESHOT,
@@ -26,13 +33,14 @@ typedef struct {
     const char *pid_file;
     int notify_fd;
     int ready_timeout_ms;
-    bool kill_group;
+    nx_kill_mode kill_mode;
 } nx_start_params;
 
 typedef struct {
     const nx_spawn_config *exec_stop;
     int stop_timeout_ms;
     int kill_signal;
+    nx_kill_mode kill_mode;
 } nx_stop_params;
 
 typedef struct {
@@ -41,7 +49,7 @@ typedef struct {
     nx_process_handle process;
     uint64_t generation_counter;
     int pgid;
-    bool kill_group;
+    nx_kill_mode kill_mode;
     bool has_process;
 } nx_service_instance;
 

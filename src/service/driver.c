@@ -188,7 +188,8 @@ static nx_status nx_finish_oneshot(nx_service_instance *instance,
     if (status != NX_STATUS_OK) {
         return status;
     }
-    if (instance->has_process && instance->kill_group && instance->pgid > 0) {
+    if (instance->has_process && instance->kill_mode == NX_KILL_CONTROL_GROUP &&
+        instance->pgid > 0) {
         const int signal_number = stop_params != NULL && stop_params->kill_signal > 0
                                       ? stop_params->kill_signal
                                       : SIGTERM;
@@ -278,8 +279,12 @@ nx_status nx_service_instance_start(nx_service_instance *instance,
         return nx_fail_start(instance, NX_EVENT_START_FAILED, child_errno, status);
     }
     instance->has_process = true;
-    instance->kill_group = params->kill_group && params->type != NX_SVC_TYPE_FORKING;
-    instance->pgid = instance->kill_group ? instance->process.pid : 0;
+    instance->kill_mode = params->type == NX_SVC_TYPE_FORKING ? NX_KILL_PROCESS
+                                                              : params->kill_mode;
+    instance->pgid = instance->kill_mode == NX_KILL_CONTROL_GROUP ||
+                             instance->kill_mode == NX_KILL_MIXED
+                         ? instance->process.pid
+                         : 0;
 
     status = nx_step(instance, NX_PHASE_WAIT_READY);
     if (status != NX_STATUS_OK) {
@@ -435,9 +440,14 @@ nx_status nx_service_instance_stop(nx_service_instance *instance,
         const int signal_number = params != NULL && params->kill_signal > 0
                                       ? params->kill_signal
                                       : SIGTERM;
-        status = instance->kill_group && instance->pgid > 0
-                     ? nx_runtime_kill_group(instance->pgid, signal_number)
-                     : nx_runtime_signal(&instance->process, signal_number);
+        if (params != NULL && params->kill_mode == NX_KILL_NONE) {
+            status = NX_STATUS_OK;
+        } else if ((params == NULL || params->kill_mode == NX_KILL_CONTROL_GROUP) &&
+                   instance->pgid > 0) {
+            status = nx_runtime_kill_group(instance->pgid, signal_number);
+        } else {
+            status = nx_runtime_signal(&instance->process, signal_number);
+        }
         if (status == NX_ERR_NO_SUCH_PROCESS || status == NX_ERR_STALE_INSTANCE) {
             status = NX_STATUS_OK;
         }
@@ -463,8 +473,13 @@ nx_status nx_service_instance_stop(nx_service_instance *instance,
     if (status != NX_STATUS_OK) {
         return status;
     }
-    if (instance->has_process && instance->kill_group && instance->pgid > 0 &&
-        !nx_group_gone(instance)) {
+    const nx_kill_mode mode = params != NULL ? params->kill_mode : NX_KILL_CONTROL_GROUP;
+    if (mode == NX_KILL_NONE) {
+        /* stop is caller-visible only if the process exits by itself */
+    } else if (mode == NX_KILL_CONTROL_GROUP && instance->pgid > 0 &&
+               !nx_group_gone(instance)) {
+        (void)nx_runtime_kill_group(instance->pgid, SIGKILL);
+    } else if (mode == NX_KILL_MIXED && instance->pgid > 0) {
         (void)nx_runtime_kill_group(instance->pgid, SIGKILL);
     } else if (instance->has_process && nx_runtime_is_alive(&instance->process)) {
         (void)nx_runtime_signal(&instance->process, SIGKILL);
@@ -477,7 +492,8 @@ nx_status nx_service_instance_stop(nx_service_instance *instance,
     if (!gone) {
         (void)nx_wait_exit(instance, 500, &result, &code);
     }
-    if (instance->has_process || (instance->kill_group && !nx_group_gone(instance))) {
+    if (instance->has_process ||
+        (mode == NX_KILL_CONTROL_GROUP && !nx_group_gone(instance))) {
         (void)nx_operation_fail(&instance->operation);
         (void)nx_service_apply(instance->service, NX_EVENT_CLEANUP_FAILED,
                                (int32_t)NX_ERR_TIMEOUT);

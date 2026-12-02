@@ -137,9 +137,10 @@ RestartSec=1s
 | | `WorkingDirectory` | 绝对路径 |
 | | `Environment` | `KEY=VALUE`，空格分隔，最多 8 条 |
 | | `EnvironmentFile` | 绝对路径；文件内 `KEY=VALUE` 覆盖同名 `Environment` |
+| | `User` / `Group` | 名称；加载期解析，未知账号拒绝；root 下 `initgroups`+`setgid`+`setuid`，非 root 只能切到自身身份 |
 | | `TimeoutStartSec` | `0..60s`；`0` 表示 simple/exec 不等待就绪，非 0 时等待该窗口确认没有立即退出（超窗仍存活即启动成功） |
 | | `TimeoutStopSec` | `1..60s`，默认 `2s` |
-| | `KillMode` | `control-group`（默认）/ `process`（只停主进程，残留子进程不清理） |
+| | `KillMode` | `control-group`（默认，整组 TERM→KILL）/ `mixed`（主进程 TERM，超时后整组 KILL）/ `process`（只处理主进程）/ `none`（不发信号，等进程自行退出） |
 | | `KillSignal` | `TERM`（默认）/ `INT` / `QUIT` / `HUP` / `KILL` / `USR1` / `USR2`，可带 `SIG` 前缀 |
 | | `Restart` | `none` / `on-failure` / `always` |
 | | `RestartSec` | `1..60s`，默认 `1s` |

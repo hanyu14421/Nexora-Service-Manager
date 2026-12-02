@@ -11,6 +11,9 @@ typedef struct {
     const char *const *envp;
     const char *working_dir;
     bool new_process_group;
+    int target_uid;
+    int target_gid;
+    const char *target_user;
 } nx_spawn_config;
 
 typedef struct {

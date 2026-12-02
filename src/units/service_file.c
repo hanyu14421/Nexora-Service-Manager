@@ -3,6 +3,8 @@
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
+#include <grp.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -473,6 +475,22 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
             }
         } else if (strcmp(line, "Environment") == 0) {
             status = nx_add_environment(&definition, value, detail, sizeof detail);
+        } else if (strcmp(line, "User") == 0) {
+            if (value[0] == '\0' || strlen(value) >= sizeof definition.user) {
+                (void)snprintf(detail, sizeof detail, "invalid User");
+                status = NX_ERR_INVALID_ARGUMENT;
+            } else {
+                memcpy(definition.user, value, strlen(value) + 1);
+                status = NX_STATUS_OK;
+            }
+        } else if (strcmp(line, "Group") == 0) {
+            if (value[0] == '\0' || strlen(value) >= sizeof definition.group) {
+                (void)snprintf(detail, sizeof detail, "invalid Group");
+                status = NX_ERR_INVALID_ARGUMENT;
+            } else {
+                memcpy(definition.group, value, strlen(value) + 1);
+                status = NX_STATUS_OK;
+            }
         } else if (strcmp(line, "EnvironmentFile") == 0) {
             if (value[0] != '/' || strlen(value) >= sizeof definition.environment_file) {
                 (void)snprintf(detail, sizeof detail, "EnvironmentFile must be an absolute path");
@@ -484,6 +502,12 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
         } else if (strcmp(line, "KillMode") == 0) {
             if (strcmp(value, "control-group") == 0) {
                 definition.kill_mode = NX_KILL_CONTROL_GROUP;
+                status = NX_STATUS_OK;
+            } else if (strcmp(value, "mixed") == 0) {
+                definition.kill_mode = NX_KILL_MIXED;
+                status = NX_STATUS_OK;
+            } else if (strcmp(value, "none") == 0) {
+                definition.kill_mode = NX_KILL_NONE;
                 status = NX_STATUS_OK;
             } else if (strcmp(value, "process") == 0) {
                 definition.kill_mode = NX_KILL_PROCESS;
@@ -559,6 +583,25 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
             (void)snprintf(error, error_cap, "%s", env_error);
             return NX_ERR_INVALID_ARGUMENT;
         }
+    }
+    definition.target_uid = -1;
+    definition.target_gid = -1;
+    if (definition.user[0] != '\0') {
+        struct passwd *account = getpwnam(definition.user);
+        if (account == NULL) {
+            (void)snprintf(error, error_cap, "%s: unknown User: %s", path, definition.user);
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+        definition.target_uid = (int)account->pw_uid;
+        definition.target_gid = (int)account->pw_gid;
+    }
+    if (definition.group[0] != '\0') {
+        struct group *account = getgrnam(definition.group);
+        if (account == NULL) {
+            (void)snprintf(error, error_cap, "%s: unknown Group: %s", path, definition.group);
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+        definition.target_gid = (int)account->gr_gid;
     }
     if (definition.exec_start.argc == 0) {
         (void)snprintf(error, error_cap, "%s: ExecStart is required", path);
