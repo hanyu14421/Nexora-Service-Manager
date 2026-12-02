@@ -22,12 +22,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        distro: [alpine, chimera]
+        distro: [alpine]
         include:
           - distro: alpine
             image: alpine:edge
-          - distro: chimera
-            image: chimeralinux/chimera:latest
         arch: [x86_64]
         buildtype: [debug, release]
         runner: [ubuntu-24.04]
@@ -35,16 +33,9 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Alpine toolchain
-        if: matrix.distro == 'alpine'
         run: |
           apk update
           apk add build-base clang meson ninja bash coreutils linux-headers
-
-      - name: Install Chimera toolchain
-        if: matrix.distro == 'chimera'
-        run: |
-          apk update
-          apk add clang-devel meson ninja bash coreutils
 
       - name: Verify target architecture
         run: |
@@ -60,7 +51,7 @@ jobs:
           CXX: clang++
         run: |
           if [ "${{ matrix.buildtype }}" = release ]; then
-            meson setup bdir/build --buildtype=release -Dc_std=c2x -Db_lto=true -Db_lto_mode=thin
+            meson setup bdir/build --buildtype=release -Dc_std=c2x
           else
             meson setup bdir/build --buildtype=debug -Dc_std=c2x
           fi

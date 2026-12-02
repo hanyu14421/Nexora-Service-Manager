@@ -656,10 +656,10 @@ nx_status nx_service_instance_stop_begin(nx_service_instance *instance,
     if (params->exec_stop != nullptr && instance->has_process) {
         status = nx_hook_begin(instance, params->exec_stop, params->stop_timeout_ms,
                                NX_JS_STOP_HOOK);
-        if (status != NX_STATUS_OK) {
-            return nx_operation_finish(instance, status, instance->job_code);
+        if (status == NX_STATUS_OK) {
+            return NX_STATUS_OK;
         }
-        return NX_STATUS_OK;
+        /* A missing or unexecutable ExecStop must not prevent the stop path. */
     }
     instance->job_stage = NX_JS_STOP_SIGNAL;
     return NX_STATUS_OK;
