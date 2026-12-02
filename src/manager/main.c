@@ -56,6 +56,8 @@ static int nx_run_server(void)
     action.sa_handler = nx_on_signal;
     (void)sigaction(SIGINT, &action, NULL);
     (void)sigaction(SIGTERM, &action, NULL);
+    /* 写端被对端关闭时，SIGPIPE 不得终止核心进程 */
+    (void)signal(SIGPIPE, SIG_IGN);
 
     printf("nx-manager: serving management IPC on %s\n", path);
     (void)fflush(stdout);

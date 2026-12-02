@@ -53,7 +53,7 @@ static bool nx_send_all(int fd, const char *data, size_t length, int64_t deadlin
 {
     size_t sent = 0;
     while (sent < length) {
-        const ssize_t written = send(fd, data + sent, length - sent, 0);
+        const ssize_t written = send(fd, data + sent, length - sent, MSG_NOSIGNAL);
         if (written > 0) {
             sent += (size_t)written;
             continue;
