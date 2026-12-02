@@ -68,6 +68,7 @@ nx_status nx_service_instance_start(nx_service_instance *instance,
         return NX_ERR_ILLEGAL_TRANSITION;
     }
 
+    /* begin() 已把相位置为 VALIDATE，因此这里不重复推进 */
     nx_status status = nx_operation_begin(&instance->operation, NX_OP_KIND_START,
                                           &instance->generation_counter);
     if (status != NX_STATUS_OK) {
@@ -75,10 +76,6 @@ nx_status nx_service_instance_start(nx_service_instance *instance,
     }
     const uint64_t generation = instance->operation.generation;
 
-    status = nx_step(instance, NX_PHASE_VALIDATE);
-    if (status != NX_STATUS_OK) {
-        return status;
-    }
     if (cfg->argv[0] == NULL) {
         (void)nx_operation_fail(&instance->operation);
         return NX_ERR_INVALID_ARGUMENT;
@@ -180,13 +177,9 @@ nx_status nx_service_instance_stop(nx_service_instance *instance, int term_timeo
         return NX_ERR_INVALID_ARGUMENT;
     }
 
+    /* begin() 已把相位置为 QUIESCE，因此这里不重复推进 */
     nx_status status = nx_operation_begin(&instance->operation, NX_OP_KIND_STOP,
                                           &instance->generation_counter);
-    if (status != NX_STATUS_OK) {
-        return status;
-    }
-
-    status = nx_step(instance, NX_PHASE_QUIESCE);
     if (status != NX_STATUS_OK) {
         return status;
     }
