@@ -55,6 +55,10 @@
 Start：`VALIDATE → WAIT_DEPS → PREPARE → EXEC_START → WAIT_READY → START_COMPLETE`。
 Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP → RELEASE → STOP_COMPLETE`。
 
+`ExecStopPost` 在目标进程组消失后、`RELEASE/STOP_COMPLETE` 之前执行；其退出码、超出
+`TimeoutStopSec` 或被信号杀死都只记录，不改变停止结果。Manager 收到 `SIGTERM/SIGINT`
+时先对所有活动 Unit 走同一停止流程，再释放 notify 与 cgroup。
+
 不适用阶段按 Type 跳过，但进入/退出条件固定：
 
 - `simple/exec`：进程创建成功即候选就绪；`TimeoutStartSec>0` 时等待该窗口确认没有立即退出，
@@ -140,6 +144,7 @@ Unit 状态行的 `degraded=` 记录具体原因：`cgroup-off`（无 v2 或根�
   `FAILED`，而是回 `STOPPED` 且保持 `desired=RUNNING`，由重启调度重新拉起；非 `always` 时干净退出
   按 inactive 处理并清空重启意图。非零退出或信号退出记 `FAILED/RUNTIME`。
 - 限流：`StartLimitBurst`（默认 5）在 `StartLimitIntervalSec`（默认 10s）内用完即放弃，
+  两个键均定义在 `[Service]` 段。
   置 `FAILED`、`desired=STOPPED`；窗口滑过计数归零；`0` 表示不限流（会无限重启）。
 - `reset-failed` 清失败、计数、窗口与重启意图，不改变代次（它不是一次生命周期操作）。
 

@@ -6,6 +6,10 @@
 
 #include <nx/service.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef struct {
     const char *const *argv;
     const char *const *envp;
@@ -49,5 +53,9 @@ void nx_notify_close(int fd, const char *path);
 
 bool nx_notify_wait_ready(int fd, int pid, int timeout_ms);
 bool nx_notify_poll_ready(int fd, int pid);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

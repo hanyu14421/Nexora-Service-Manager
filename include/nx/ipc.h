@@ -6,6 +6,10 @@
 #include <stdint.h>
 #include <sys/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define NX_IPC_VERSION_TOKEN "NXIP/1"
 #define NX_IPC_MAX_LINE 1024
 #define NX_IPC_UNIT_MAX 64
@@ -83,5 +87,9 @@ void nx_ipc_server_close(nx_ipc_server *server);
 
 nx_ipc_code nx_ipc_server_poll(nx_ipc_server *server, int timeout_ms, int max_connections,
                                nx_ipc_handler handler, void *context, int *handled);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

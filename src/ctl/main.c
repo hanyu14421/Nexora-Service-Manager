@@ -27,7 +27,7 @@ static void print_usage(FILE *out)
     fputs("  capabilities        print kernel feature levels and degradations\n", out);
     fputs("  status [UNIT]       query manager/unit status summary\n", out);
     fputs("  show UNIT           print one unit's full status line\n", out);
-    fputs("  list-units          list all units with their state\n", out);
+    fputs("  list-units          list all units with their state (alias: list)\n", out);
     fputs("  is-active UNIT      print state; exit 0 only when running\n", out);
     fputs("  start UNIT          request unit start (dependencies first)\n", out);
     fputs("  stop UNIT           request unit stop (dependents first)\n", out);
@@ -81,7 +81,7 @@ static bool nx_parse_op(const char *command, nx_ipc_op *op)
         *op = NX_IPC_OP_STATUS;
     } else if (strcmp(command, "show") == 0) {
         *op = NX_IPC_OP_INSPECT;
-    } else if (strcmp(command, "list-units") == 0) {
+    } else if (strcmp(command, "list-units") == 0 || strcmp(command, "list") == 0) {
         *op = NX_IPC_OP_LIST;
     } else if (strcmp(command, "is-active") == 0) {
         *op = NX_IPC_OP_STATUS;

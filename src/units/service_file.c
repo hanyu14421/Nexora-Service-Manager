@@ -375,22 +375,7 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
                 memcpy(definition.description, value, strlen(value) + 1);
                 continue;
             }
-            if (strcmp(line, "StartLimitBurst") == 0) {
-                errno = 0;
-                char *end = nullptr;
-                const long parsed = strtol(value, &end, 10);
-                if (errno != 0 || end == value || *end != '\0' || parsed < 1 || parsed > 50) {
-                    (void)snprintf(detail, sizeof detail, "StartLimitBurst must be 1..50");
-                    status = NX_ERR_INVALID_ARGUMENT;
-                } else {
-                    definition.start_limit_burst = (int)parsed;
-                    status = NX_STATUS_OK;
-                }
-            } else if (strcmp(line, "StartLimitIntervalSec") == 0) {
-                int interval_ms = 0;
-                status = nx_parse_seconds_ms(value, 0, 3600, &interval_ms, detail, sizeof detail);
-                definition.start_limit_interval_ms = interval_ms;
-            } else if (strcmp(line, "Before") == 0) {
+            if (strcmp(line, "Before") == 0) {
                 status = nx_add_dep(definition.before, &definition.before_count, value,
                                     detail, sizeof detail);
             } else if (strcmp(line, "After") == 0) {
@@ -414,7 +399,22 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
             continue;
         }
 
-        if (strcmp(line, "Type") == 0) {
+        if (strcmp(line, "StartLimitBurst") == 0) {
+            errno = 0;
+            char *end = nullptr;
+            const long parsed = strtol(value, &end, 10);
+            if (errno != 0 || end == value || *end != '\0' || parsed < 1 || parsed > 50) {
+                (void)snprintf(detail, sizeof detail, "StartLimitBurst must be 1..50");
+                status = NX_ERR_INVALID_ARGUMENT;
+            } else {
+                definition.start_limit_burst = (int)parsed;
+                status = NX_STATUS_OK;
+            }
+        } else if (strcmp(line, "StartLimitIntervalSec") == 0) {
+            int interval_ms = 0;
+            status = nx_parse_seconds_ms(value, 0, 3600, &interval_ms, detail, sizeof detail);
+            definition.start_limit_interval_ms = interval_ms;
+        } else if (strcmp(line, "Type") == 0) {
             if (type_set) {
                 (void)snprintf(detail, sizeof detail, "duplicate Type");
                 status = NX_ERR_INVALID_ARGUMENT;

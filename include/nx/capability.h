@@ -3,6 +3,10 @@
 
 #include <stdbool.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef enum {
     NX_FEATURE_NONE = 0,
     NX_FEATURE_PARTIAL,
@@ -21,5 +25,9 @@ typedef struct {
 
 const nx_capabilities *nx_capabilities_get(void);
 const char *nx_capabilities_cgroup_level(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

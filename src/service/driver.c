@@ -30,6 +30,7 @@ enum {
     NX_JS_STOP_WAIT,
     NX_JS_STOP_KILL,
     NX_JS_STOP_REAP,
+    NX_JS_STOP_POST,
     NX_JS_RELOAD
 };
 
@@ -239,11 +240,7 @@ static nx_status nx_operation_finish(nx_service_instance *instance, nx_status st
 
 static nx_status nx_launch_start(nx_service_instance *instance)
 {
-    nx_status status = nx_raise(instance, NX_EVENT_START_REQUESTED, 0);
-    if (status != NX_STATUS_OK) {
-        return nx_operation_finish(instance, status, 0);
-    }
-    status = nx_step(instance, NX_PHASE_EXEC_START);
+    nx_status status = nx_step(instance, NX_PHASE_EXEC_START);
     if (status != NX_STATUS_OK) {
         return nx_operation_finish(instance, status, 0);
     }
@@ -395,6 +392,10 @@ nx_status nx_service_instance_start_begin(nx_service_instance *instance,
         return nx_operation_finish(instance, status, 0);
     }
     status = nx_step(instance, NX_PHASE_PREPARE);
+    if (status != NX_STATUS_OK) {
+        return nx_operation_finish(instance, status, 0);
+    }
+    status = nx_raise(instance, NX_EVENT_START_REQUESTED, 0);
     if (status != NX_STATUS_OK) {
         return nx_operation_finish(instance, status, 0);
     }
@@ -729,12 +730,26 @@ bool nx_service_instance_stop_step(nx_service_instance *instance)
 
     if (instance->job_stage == NX_JS_STOP_REAP) {
         if (nx_stop_gone(instance)) {
+            if (instance->stop_params.exec_stop_post != nullptr &&
+                nx_hook_begin(instance, instance->stop_params.exec_stop_post,
+                              instance->stop_params.stop_timeout_ms, NX_JS_STOP_POST) ==
+                    NX_STATUS_OK) {
+                return false;
+            }
             return nx_stop_complete(instance);
         }
         if (nx_now_ms() < (int64_t)instance->job_deadline_ms) {
             return false;
         }
         return nx_stop_fail(instance, NX_ERR_TIMEOUT);
+    }
+
+    if (instance->job_stage == NX_JS_STOP_POST) {
+        nx_status ignored = NX_STATUS_OK;
+        if (instance->hook_active && !nx_hook_poll(instance, &ignored)) {
+            return false;
+        }
+        return nx_stop_complete(instance);
     }
     return false;
 }

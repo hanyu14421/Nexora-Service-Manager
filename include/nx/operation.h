@@ -6,6 +6,10 @@
 
 #include <nx/service.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef enum {
     NX_OP_KIND_NONE = 0,
     NX_OP_KIND_START,
@@ -53,5 +57,9 @@ bool nx_operation_is_terminal(const nx_operation *op);
 
 const char *nx_operation_kind_name(nx_operation_kind kind);
 const char *nx_operation_phase_name(nx_operation_phase phase);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

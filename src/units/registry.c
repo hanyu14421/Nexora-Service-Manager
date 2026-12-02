@@ -196,7 +196,8 @@ static nx_status nx_validate_definition(const nx_unit_definition *definition,
     }
     if (definition->requires_count < 0 || definition->requires_count > NX_UNIT_DEPS_MAX ||
         definition->wants_count < 0 || definition->wants_count > NX_UNIT_DEPS_MAX ||
-        definition->after_count < 0 || definition->after_count > NX_UNIT_DEPS_MAX) {
+        definition->after_count < 0 || definition->after_count > NX_UNIT_DEPS_MAX ||
+        definition->before_count < 0 || definition->before_count > NX_UNIT_DEPS_MAX) {
         (void)snprintf(error, error_cap, "too many dependency entries");
         return NX_ERR_INVALID_ARGUMENT;
     }

@@ -8,6 +8,10 @@
 #include <nx/runtime.h>
 #include <nx/service.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef enum {
     NX_KILL_CONTROL_GROUP = 0,
     NX_KILL_MIXED,
@@ -38,6 +42,7 @@ typedef struct {
 
 typedef struct {
     const nx_spawn_config *exec_stop;
+    const nx_spawn_config *exec_stop_post;
     int stop_timeout_ms;
     int kill_signal;
     nx_kill_mode kill_mode;
@@ -86,5 +91,9 @@ bool nx_service_instance_reload_step(nx_service_instance *instance);
 
 bool nx_service_instance_poll_exit(nx_service_instance *instance,
                                    nx_reap_result *result, int32_t *code);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

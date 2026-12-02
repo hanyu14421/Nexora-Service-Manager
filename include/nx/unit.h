@@ -8,6 +8,10 @@
 #include <nx/instance.h>
 #include <nx/service.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define NX_UNIT_MAX 16
 #define NX_UNIT_NAME_MAX 64
 #define NX_UNIT_DESC_MAX 96
@@ -82,6 +86,7 @@ typedef struct {
     nx_spawn_config pre_cfg;
     nx_spawn_config post_cfg;
     nx_spawn_config stop_cfg;
+    nx_spawn_config stop_post_cfg;
     const char *start_envp[NX_UNIT_ENV_MAX + 2];
     char notify_env[NX_UNIT_ARG_MAX];
     bool start_intent;
@@ -134,5 +139,9 @@ nx_status nx_unit_load_path(nx_unit_registry *registry, const char *path,
 
 nx_status nx_unit_load_file(nx_unit_registry *registry, const char *path,
                            char *error, size_t error_cap);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

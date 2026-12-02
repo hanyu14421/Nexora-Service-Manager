@@ -20,6 +20,7 @@
 
 #define NX_DEPS_DEPTH_MAX 8
 #define NX_RELOAD_TIMEOUT_MS 30000
+#define NX_SHUTDOWN_TIMEOUT_MS 10000
 
 static uint64_t nx_now_ms(void)
 {
@@ -145,6 +146,9 @@ static void nx_prepare_start_cfgs(nx_unit *unit)
     if (definition->exec_stop.argc > 0) {
         nx_fill_config(&definition->exec_stop, definition, &unit->stop_cfg);
     }
+    if (definition->exec_stop_post.argc > 0) {
+        nx_fill_config(&definition->exec_stop_post, definition, &unit->stop_post_cfg);
+    }
 
     if (definition->type == NX_SVC_TYPE_NOTIFY && unit->notify_path[0] != '\0') {
         int n = 0;
@@ -203,6 +207,8 @@ static nx_status nx_begin_stop(nx_unit *unit)
     params.kill_signal = unit->definition.kill_signal;
     params.kill_mode = unit->definition.kill_mode;
     params.exec_stop = unit->definition.exec_stop.argc > 0 ? &unit->stop_cfg : nullptr;
+    params.exec_stop_post =
+        unit->definition.exec_stop_post.argc > 0 ? &unit->stop_post_cfg : nullptr;
     return nx_service_instance_stop_begin(&unit->instance, &params);
 }
 
@@ -679,8 +685,56 @@ void nx_manager_shutdown(nx_manager_control *control)
     if (control == nullptr) {
         return;
     }
+
     for (unsigned i = 0; i < control->registry.count; ++i) {
         nx_unit *unit = &control->registry.units[i];
+        if (unit->service.current == NX_SERVICE_RUNNING ||
+            unit->service.current == NX_SERVICE_STARTING) {
+            (void)nx_begin_stop(unit);
+        }
+    }
+
+    const uint64_t deadline = nx_now_ms() + NX_SHUTDOWN_TIMEOUT_MS;
+    bool pending = true;
+    while (pending && (int64_t)nx_now_ms() < (int64_t)deadline) {
+        pending = false;
+        for (unsigned i = 0; i < control->registry.count; ++i) {
+            nx_unit *unit = &control->registry.units[i];
+            if (unit->service.current == NX_SERVICE_STOPPING ||
+                nx_service_instance_job_pending(&unit->instance)) {
+                (void)nx_service_instance_stop_step(&unit->instance);
+            }
+            if (unit->service.current == NX_SERVICE_STOPPING ||
+                nx_service_instance_job_pending(&unit->instance)) {
+                pending = true;
+            }
+        }
+        if (pending) {
+            const struct timespec pause = {0, 20 * 1000000L};
+            (void)nanosleep(&pause, nullptr);
+        }
+    }
+
+    for (unsigned i = 0; i < control->registry.count; ++i) {
+        nx_unit *unit = &control->registry.units[i];
+        if (unit->instance.has_process) {
+            if (unit->instance.pgid > 0) {
+                (void)nx_runtime_kill_group(unit->instance.pgid, SIGKILL);
+            } else {
+                (void)nx_runtime_signal(&unit->instance.process, SIGKILL);
+            }
+            nx_reap_result reap = NX_REAP_RUNNING;
+            int32_t code = 0;
+            for (int attempt = 0; attempt < 40 && reap == NX_REAP_RUNNING; ++attempt) {
+                if (nx_runtime_reap(&unit->instance.process, &reap, &code) != NX_STATUS_OK) {
+                    break;
+                }
+                if (reap == NX_REAP_RUNNING) {
+                    const struct timespec pause = {0, 5 * 1000000L};
+                    (void)nanosleep(&pause, nullptr);
+                }
+            }
+        }
         if (unit->notify_fd >= 0) {
             nx_notify_close(unit->notify_fd, unit->notify_path);
             unit->notify_fd = -1;

@@ -7,6 +7,10 @@
 #include <nx/ipc.h>
 #include <nx/unit.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef struct {
     nx_unit_registry registry;
     char unit_source[256];
@@ -38,5 +42,9 @@ nx_status nx_manager_daemon_reload(nx_manager_control *control, char *summary, s
 nx_status nx_manager_cleanup_if_idle(nx_unit *unit);
 
 nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *context);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

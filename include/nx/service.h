@@ -4,6 +4,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef enum {
     NX_SERVICE_STOPPED = 0,
     NX_SERVICE_STARTING,
@@ -83,6 +87,10 @@ const char *nx_service_desired_name(nx_desired_state state);
 const char *nx_service_failure_stage_name(nx_failure_stage stage);
 const char *nx_service_event_name(nx_service_event event);
 const char *nx_service_status_name(nx_status status);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
 

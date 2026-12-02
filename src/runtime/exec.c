@@ -3,6 +3,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,7 +37,7 @@ nx_status nx_runtime_read_pidfile(const char *path, int *pid)
     errno = 0;
     char *end = nullptr;
     const long parsed = strtol(buffer, &end, 10);
-    if (errno != 0 || end == buffer || parsed <= 0) {
+    if (errno != 0 || end == buffer || parsed <= 0 || parsed > INT_MAX) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     while (*end == '\n' || *end == '\r' || *end == ' ') {
@@ -136,6 +137,23 @@ static bool nx_notify_recv(int fd, int *sender_pid, char *text, size_t cap)
     return true;
 }
 
+static bool nx_notify_has_ready_field(const char *text)
+{
+    const char *line = text;
+    while (*line != '\0') {
+        const char *end = strchr(line, '\n');
+        const size_t length = end != nullptr ? (size_t)(end - line) : strlen(line);
+        if (length == sizeof("READY=1") - 1 && memcmp(line, "READY=1", length) == 0) {
+            return true;
+        }
+        if (end == nullptr) {
+            break;
+        }
+        line = end + 1;
+    }
+    return false;
+}
+
 bool nx_notify_poll_ready(int fd, int pid)
 {
     if (fd < 0 || pid <= 0) {
@@ -146,7 +164,7 @@ bool nx_notify_poll_ready(int fd, int pid)
     while (nx_notify_recv(fd, &sender, text, sizeof text)) {
         const bool trusted = sender == pid ||
                              (sender == 0 && !nx_capabilities_get()->peer_credentials);
-        if (trusted && strstr(text, "READY=1") != nullptr) {
+        if (trusted && nx_notify_has_ready_field(text)) {
             return true;
         }
     }

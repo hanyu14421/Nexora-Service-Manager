@@ -67,8 +67,8 @@ notify socket，`NX_NOTIFY_DIR` 指定 notify 目录（不可写则回落），`
 
 ## 未实现（不要当成可用）
 
-- 完整 PID 1 职责：作为 PID 1 运行时的会话/控制台初始化、关机与重启协调、`SIGTERM` 广播
-  顺序；当前只做子进程与孤儿回收，未做全系统 reaper 接管。
+- 完整 PID 1 职责：作为 PID 1 运行时的会话/控制台初始化、全系统 reaper 接管与重启协调；
+  当前 Manager 收到 `SIGTERM` 会按停止流程停掉已加载的活动 Unit，但不做全系统进程广播。
 - cgroup 资源记账与限制（`MemoryMax`、CPU 权重、`AllowedCPUs`）；当前只做归属与整组终止，
   且 attach 与进程退出存在竞态（见下方已知限制）。
 - Socket / Timer / Path 等其它 Unit 类型；`Type=notify-reload`；多条 `ExecStartPre`；
@@ -180,7 +180,7 @@ RestartSec=1s
 | | `KillSignal` | `TERM`（默认）/ `INT` / `QUIT` / `HUP` / `KILL` / `USR1` / `USR2`，可带 `SIG` 前缀 |
 | | `Restart` | `none` / `on-failure` / `always` |
 | | `RestartSec` | `1..60s`，默认 `1s` |
-| | `StartLimitBurst` | `1..32`，默认 `5` |
+| | `StartLimitBurst` | `1..50`，默认 `5` |
 | | `StartLimitIntervalSec` | `0..3600s`，默认 `10s`；`0` 关闭限流 |
 
 `Type=notify` 时 Manager 会建 `NOTIFY_SOCKET`（默认 `/run/nx-notify`，不可写时回落
@@ -205,7 +205,7 @@ nx-ctl [--socket PATH] [--timeout MS] COMMAND [UNIT]
 | `version` | 查询 Manager 版本与构建类型 |
 | `status [UNIT]` | 无参数返回 `units=N`；带 Unit 返回状态行 |
 | `show UNIT` | 单个 Unit 完整状态行 |
-| `list-units` | 列出全部 Unit 及状态 |
+| `list-units`（别名 `list`） | 列出全部 Unit 及状态 |
 | `is-active UNIT` | 打印状态词；仅 RUNNING 返回 0 |
 | `start UNIT` | 启动（先满足 Requires） |
 | `stop UNIT` | 停止（先停依赖方） |
