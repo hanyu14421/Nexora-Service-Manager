@@ -1,0 +1,41 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y meson ninja-build
+          if [ "${{ matrix.compiler }}" = clang ]; then
+            sudo apt-get install -y clang-18
+          fi
+
+      - name: Compiler version
+        run: |
+          if [ "${{ matrix.compiler }}" = clang ]; then clang-18 --version; else gcc --version; fi
+
+      - name: Debug build
+        env:
+          CC: ${{ matrix.compiler == 'clang' && 'clang-18' || 'gcc' }}
+          CXX: ${{ matrix.compiler == 'clang' && 'clang++-18' || 'g++' }}
+        run: |
+          meson setup bdir/debug --buildtype=debug -Dc_std=c2x
+          ninja -C bdir/debug
+
+      - name: Release build (gcc)
+        if: matrix.compiler == 'gcc'
+        run: |
+          meson setup bdir/release --buildtype=release -Dc_std=c2x -Db_lto=true -Db_lto_mode=full
+          ninja -C bdir/release
