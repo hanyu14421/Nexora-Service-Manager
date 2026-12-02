@@ -163,6 +163,9 @@ nx_status nx_unit_registry_add(nx_unit_registry *registry, const nx_unit_definit
     }
     unit->definition.argv[NX_UNIT_ARGV_MAX] = NULL;
 
+    if (unit->definition.restart_delay_ms == 0) {
+        unit->definition.restart_delay_ms = 1000;
+    }
     nx_service_init(&unit->service);
     nx_service_instance_init(&unit->instance, &unit->service);
     registry->count += 1;

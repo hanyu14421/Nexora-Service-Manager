@@ -2,7 +2,7 @@
 #define NX_UNIT_H
 
 /* Unit 注册表：持有单元定义、状态机和实例。
- * 仲裁规则（P3）：同一 Unit 同时只允许一个改变生命周期的操作；
+ * 仲裁规则：同一 Unit 同时只允许多个改变生命周期的操作排队，飞行中只一个；
  * 重复 START/STOP 走幂等路径，冲突请求返回 BUSY。
  *
  * Unit 源支持两种形式（同一目录可混合）：
@@ -12,6 +12,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include <nx/instance.h>
 #include <nx/service.h>
@@ -22,6 +23,13 @@
 #define NX_UNIT_ARGV_MAX 8
 #define NX_UNIT_ARG_MAX 128
 #define NX_UNIT_LINE_MAX 512
+#define NX_UNIT_MAX_AUTO_RESTARTS 5
+
+typedef enum {
+    NX_RESTART_NONE = 0,
+    NX_RESTART_ON_FAILURE,
+    NX_RESTART_ALWAYS
+} nx_restart_policy;
 
 typedef struct {
     char name[NX_UNIT_NAME_MAX];
@@ -32,6 +40,8 @@ typedef struct {
     int argc;
     int ready_timeout_ms; /* <=0 表示 simple 语义：exec 成功即就绪 */
     int stop_timeout_ms;  /* TERM 到 KILL 的宽限期，必须 >0 */
+    nx_restart_policy restart_policy; /* 自动重启策略，默认 none */
+    int restart_delay_ms;             /* 自动重启前的等待，默认 1000 */
 } nx_unit_definition;
 
 typedef struct {
@@ -39,6 +49,8 @@ typedef struct {
     nx_service service;
     nx_service_instance instance;
     bool busy;
+    unsigned auto_restarts;   /* 本轮连续自动重启次数，用户显式操作为 0 */
+    uint64_t restart_at_ms;   /* 0 表示未排程 */
 } nx_unit;
 
 typedef struct {
@@ -65,6 +77,9 @@ nx_status nx_unit_registry_add_line(nx_unit_registry *registry, const char *line
                                     char *error, size_t error_cap);
 
 nx_unit *nx_unit_find(nx_unit_registry *registry, const char *name);
+
+/* 自动重启排程与推进：由 Manager 主循环周期性调用。 */
+void nx_unit_supervise(nx_unit *unit, uint64_t now_ms);
 
 /* 解析单个 .service 文件（原子：失败不改变 registry）。 */
 nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *path,
