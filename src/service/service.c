@@ -33,7 +33,6 @@ bool nx_service_invariant_holds(const nx_service *svc)
         return false;
     }
 
-    /* FAILED 必须保留失败阶段；其它状态不得带失败阶段。 */
     if (svc->current == NX_SERVICE_FAILED) {
         if (svc->failure_stage == NX_FAILURE_NONE) {
             return false;
@@ -42,13 +41,11 @@ bool nx_service_invariant_holds(const nx_service *svc)
         return false;
     }
 
-    /* 活动态（STARTING/RUNNING）期望必须是 RUNNING。 */
     if ((svc->current == NX_SERVICE_STARTING || svc->current == NX_SERVICE_RUNNING) &&
         svc->desired != NX_DESIRED_RUNNING) {
         return false;
     }
 
-    /* 非 FAILED 状态不应带残留资源标记。 */
     if (svc->current != NX_SERVICE_FAILED && svc->cleanup_pending) {
         return false;
     }

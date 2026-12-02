@@ -100,7 +100,6 @@ static int nx_call(const char *socket_path, const nx_ipc_request *request, int t
     return NX_CTL_EXIT_OK;
 }
 
-/* 从 "name=.. state=RUNNING ..." 中取 state 值（不修改原串内容语义）。 */
 static bool nx_extract_state(const char *payload, char *out, size_t cap)
 {
     const char *key = strstr(payload, "state=");
@@ -227,7 +226,6 @@ int main(int argc, char **argv)
         return NX_CTL_EXIT_OK;
     }
 
-    /* list-units：先取名单，再逐个取状态，避免把多行塞进一个响应帧 */
     nx_ipc_request list = request;
     list.op = NX_IPC_OP_LIST;
     list.unit[0] = '\0';

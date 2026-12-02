@@ -46,7 +46,6 @@ nx_status nx_manager_cleanup_if_idle(nx_unit *unit)
     return nx_service_apply(&unit->service, NX_EVENT_CLEANUP_COMPLETED, 0);
 }
 
-/* notify 套接字按 Unit 懒建：路径固定、权限 0660，随 Manager 生命周期存在。 */
 static nx_status nx_notify_ensure(nx_unit *unit)
 {
     if (unit->definition.type != NX_SVC_TYPE_NOTIFY) {
@@ -56,7 +55,7 @@ static nx_status nx_notify_ensure(nx_unit *unit)
         return NX_STATUS_OK;
     }
     if (unit->notify_path[0] == '\0') {
-        /* 优先 /run，非特权运行环境回落到 /tmp，目录权限 0700 */
+
         const char *dirs[] = {NX_NOTIFY_DIR, "/tmp/nexora-notify"};
         const char *chosen = NULL;
         for (size_t i = 0; i < sizeof dirs / sizeof dirs[0]; ++i) {
@@ -102,7 +101,7 @@ static nx_status nx_start_self(nx_unit *unit)
     params.remain_after_exit = unit->definition.remain_after_exit;
     nx_spawn_config start_cfg;
     nx_fill_config(&unit->definition.exec_start, &unit->definition, &start_cfg);
-    /* notify 服务需要 NOTIFY_SOCKET；只对主进程生效，避免污染 ExecStartPre/ExecStop */
+
     char notify_entry[NX_UNIT_ARG_MAX];
     const char *envp_local[NX_UNIT_ENV_MAX + 2];
     if (unit->definition.type == NX_SVC_TYPE_NOTIFY && unit->notify_path[0] != '\0') {
@@ -186,7 +185,6 @@ static nx_status nx_stop_self(nx_unit *unit)
     return status;
 }
 
-/* 收集 Requires ∪ Wants，并按 After 关系排序：A After B 时 B 先启动。 */
 static int nx_collect_deps(nx_manager_control *control, const nx_unit *unit,
                            nx_unit *deps[2 * NX_UNIT_DEPS_MAX], bool required[2 * NX_UNIT_DEPS_MAX])
 {
@@ -220,7 +218,6 @@ static int nx_collect_deps(nx_manager_control *control, const nx_unit *unit,
         }
     }
 
-    /* 依据依赖自身声明的 After 做一次稳定冒泡排序（规模极小）。 */
     for (int pass = 0; pass < count; ++pass) {
         for (int i = 0; i + 1 < count; ++i) {
             nx_unit *later = deps[i];
@@ -246,7 +243,7 @@ static nx_status nx_start_recursive(nx_manager_control *control, nx_unit *unit, 
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (depth > NX_DEPS_DEPTH_MAX) {
-        return NX_ERR_ILLEGAL_TRANSITION; /* 依赖环或过深链 */
+        return NX_ERR_ILLEGAL_TRANSITION;
     }
 
     const nx_service_state state = unit->service.current;
@@ -284,7 +281,6 @@ static nx_status nx_stop_recursive(nx_manager_control *control, nx_unit *unit, i
         return NX_ERR_ILLEGAL_TRANSITION;
     }
 
-    /* 停止传播（反向 Requires）：依赖它的服务必须先停，避免半运行依赖。 */
     for (unsigned i = 0; i < control->registry.count; ++i) {
         nx_unit *other = &control->registry.units[i];
         if (other == unit) {
@@ -381,7 +377,7 @@ void nx_unit_supervise(nx_unit *unit, uint64_t now_ms)
         return;
     }
     if (unit->auto_restarts >= NX_UNIT_MAX_AUTO_RESTARTS) {
-        /* 连续失败达到上限：不再重启，但保留 FAILED 供人工检查 */
+
         unit->service.desired = NX_DESIRED_STOPPED;
         unit->restart_at_ms = 0;
         fprintf(stderr, "nx-manager: %s: giving up after %u auto restarts (stage=%s)\n",
@@ -403,7 +399,7 @@ void nx_unit_supervise(nx_unit *unit, uint64_t now_ms)
     if (nx_manager_cleanup_if_idle(unit) != NX_STATUS_OK) {
         return;
     }
-    /* 必须走 RESET 事件清除 FAILED，不允许直接改状态 */
+
     if (nx_service_apply(&unit->service, NX_EVENT_RESET_REQUESTED, 0) != NX_STATUS_OK) {
         fprintf(stderr, "nx-manager: %s: auto restart rejected by state machine\n",
                 unit->definition.name);
@@ -425,8 +421,6 @@ void nx_unit_supervise(nx_unit *unit, uint64_t now_ms)
     (void)fflush(stderr);
 }
 
-/* 运行中进程自然退出：从 RUNNING 进 FAILED（或按策略重启），
- * 这一步是 Restart=on-failure/always 真正生效的前提。 */
 static void nx_detect_exit(nx_unit *unit)
 {
     if (!unit->instance.has_process || unit->busy) {
@@ -452,8 +446,7 @@ static void nx_detect_exit(nx_unit *unit)
     }
     (void)fflush(stderr);
 
-    /* systemd 语义：干净退出且不是 Restart=always 时视为正常停止（inactive），
-     * 而不是失败；非零退出或信号才进入 FAILED 并交给重启策略。 */
+    /* 干净退出且非 Restart=always：按 inactive 处理，不消耗重启额度 */
     const bool clean = result == NX_REAP_EXITED && code == 0;
     if (clean && unit->definition.restart_policy != NX_RESTART_ALWAYS) {
         unit->run_since_ms = 0;

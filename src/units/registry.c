@@ -102,7 +102,6 @@ nx_status nx_unit_definition_set_command(nx_unit_command *command, const char *t
     return NX_STATUS_OK;
 }
 
-/* 复制一份 definition 后重新绑定内部指针（argv 指向自身 args、envp 指向自身 env）。 */
 static void nx_definition_rebind(nx_unit_definition *definition)
 {
     nx_unit_command *commands[] = {
@@ -241,9 +240,9 @@ nx_status nx_unit_registry_add(nx_unit_registry *registry, const nx_unit_definit
 
     nx_unit *unit = &registry->units[registry->count];
     memset(unit, 0, sizeof *unit);
+    /* argv/envp 必须重新指向自身数组，否则复制后成为悬垂指针 */
     memcpy(&unit->definition, definition, sizeof unit->definition);
-    /* argv/envp 是指向自身数组的指针：复制后必须重新绑定，
-     * 否则会持有调用方栈上临时定义的悬垂指针（曾实测捕获 exec ENOENT）。 */
+
     nx_definition_rebind(&unit->definition);
 
     if (unit->definition.restart_delay_ms == 0) {
@@ -266,7 +265,7 @@ nx_status nx_unit_registry_merge(nx_unit_registry *dst, const nx_unit_registry *
         (void)snprintf(error, error_cap, "registry full");
         return NX_ERR_INVALID_ARGUMENT;
     }
-    /* 先全部校验，再落盘，保证不会因中途重复而半合并。 */
+
     for (unsigned i = 0; i < src->count; ++i) {
         char detail[96];
         detail[0] = '\0';

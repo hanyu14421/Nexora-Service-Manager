@@ -63,7 +63,7 @@ static bool nx_has_service_suffix(const char *name)
 static nx_status nx_load_directory(nx_unit_registry *registry, const char *path,
                                    char *error, size_t error_cap)
 {
-    /* 目录加载是原子的：全部解析到暂存注册表，成功后一次合并。 */
+
     struct dirent **entries = NULL;
     const int count = scandir(path, &entries, NULL, alphasort);
     if (count < 0) {

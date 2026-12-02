@@ -20,7 +20,6 @@ static void nx_write_int(int fd, int value)
     (void)written;
 }
 
-/* 读 /proc/<pid>/stat 的第 22 个字段 starttime，用于区分 PID 复用。 */
 static bool nx_read_start_ticks(int pid, uint64_t *out)
 {
     char path[64];
@@ -40,7 +39,7 @@ static bool nx_read_start_ticks(int pid, uint64_t *out)
     }
     buffer[count] = '\0';
 
-    /* comm 字段可能含空格和括号，从最后一个 ')' 之后开始数第 3 个字段 */
+    /* comm 字段可能含空格与括号，从最后一个 ')' 之后开始数 */
     char *last_paren = strrchr(buffer, ')');
     if (last_paren == NULL) {
         return false;

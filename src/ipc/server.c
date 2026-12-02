@@ -45,8 +45,8 @@ nx_ipc_code nx_ipc_server_open(nx_ipc_server *server, const char *socket_path)
         return NX_IPC_ERR_IO;
     }
     (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
-    /* 监听 fd 必须非阻塞：poll 只保证“至少一个”连接就绪，
-     * 批量 accept 循环在无新连接时不能阻塞整个管理循环。 */
+
+    /* 监听 fd 必须非阻塞，否则 accept 可能卡死整个管理循环 */
     (void)fcntl(fd, F_SETFL, O_NONBLOCK);
 
     struct sockaddr_un addr;
@@ -85,7 +85,6 @@ void nx_ipc_server_close(nx_ipc_server *server)
     }
 }
 
-/* 只有收到完整帧（含换行）才算成功；中途 EOF 一律视为不完整请求。 */
 static bool nx_read_request(int fd, char *buffer, size_t cap, size_t *length)
 {
     const int64_t deadline = nx_now_ms() + NX_IPC_READ_DEADLINE_MS;
@@ -136,6 +135,7 @@ static void nx_write_response(int fd, const nx_ipc_response *resp)
     const int64_t deadline = nx_now_ms() + NX_IPC_WRITE_DEADLINE_MS;
     size_t sent = 0;
     while (sent < (size_t)length) {
+
         /* MSG_NOSIGNAL：客户端断连不得以 SIGPIPE 打断核心循环 */
         const ssize_t written = send(fd, line + sent, (size_t)length - sent, MSG_NOSIGNAL);
         if (written > 0) {
@@ -192,7 +192,6 @@ static void nx_serve_connection(int fd, nx_ipc_handler handler, void *context)
         return;
     }
 
-    /* 只有完整解析且校验通过的请求才会进入状态修改，断连不会触发任何转换 */
     const nx_ipc_response response = handler(&request, context);
     nx_write_response(fd, &response);
 }

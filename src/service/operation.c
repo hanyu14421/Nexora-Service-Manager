@@ -75,7 +75,6 @@ nx_status nx_operation_begin(nx_operation *op, nx_operation_kind kind, uint64_t 
         return NX_ERR_UNSUPPORTED;
     }
 
-    /* 代次必须来自可持久化/可重建的计数器，不能依赖对象内存中的临时值 */
     *generation_counter += 1;
     op->kind = kind;
     op->generation = *generation_counter;

@@ -1,14 +1,6 @@
 #ifndef NX_IPC_H
 #define NX_IPC_H
 
-/* 管理面 IPC：本机 Unix domain SOCK_STREAM，单连接单请求，严格文本帧。
- * 设计底线：
- * 1. IPC 只提交请求，不绕过状态转换与操作仲裁；
- * 2. 请求失败/客户端断连不改变 Manager 状态；
- * 3. 超时与取消由客户端与 deadline 共同约束，不用于推断服务状态；
- * 4. 权限与输入校验不可省略；
- * 5. IPC 故障不得影响核心管理逻辑（服务端只做有限工作、有界等待）。 */
-
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -47,8 +39,8 @@ typedef enum {
 
 typedef struct {
     nx_ipc_op op;
-    char unit[NX_IPC_UNIT_MAX];  /* 无 Unit 时为空字符串 */
-    int32_t timeout_ms;          /* 请求方可接受的处理上限 */
+    char unit[NX_IPC_UNIT_MAX];
+    int32_t timeout_ms;
 } nx_ipc_request;
 
 typedef struct {
@@ -66,7 +58,6 @@ nx_ipc_code nx_ipc_parse_response(const char *line, size_t length, nx_ipc_respon
 const char *nx_ipc_op_name(nx_ipc_op op);
 const char *nx_ipc_code_name(nx_ipc_code code);
 
-/* 同步调用：超时则关闭连接返回 NX_IPC_ERR_TIMEOUT，不重试（避免重复副作用）。 */
 nx_ipc_code nx_ipc_client_call(const char *socket_path, const nx_ipc_request *req,
                                nx_ipc_response *out, int timeout_ms);
 
@@ -80,8 +71,7 @@ typedef struct {
 nx_ipc_code nx_ipc_server_open(nx_ipc_server *server, const char *socket_path);
 void nx_ipc_server_close(nx_ipc_server *server);
 
-/* 处理至多 max_connections 个就绪连接后返回，使调用方能在循环间处理信号。 */
 nx_ipc_code nx_ipc_server_poll(nx_ipc_server *server, int timeout_ms, int max_connections,
                                nx_ipc_handler handler, void *context, int *handled);
 
-#endif /* NX_IPC_H */
+#endif

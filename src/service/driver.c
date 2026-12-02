@@ -60,7 +60,6 @@ void nx_service_instance_init(nx_service_instance *instance, nx_service *service
     instance->has_process = false;
 }
 
-/* 等待本代次进程退出；返回 true 表示已回收/已不存在。 */
 static bool nx_wait_exit(nx_service_instance *instance, int timeout_ms,
                          nx_reap_result *result, int32_t *code)
 {
@@ -97,7 +96,6 @@ static bool nx_wait_exit(nx_service_instance *instance, int timeout_ms,
     return !instance->has_process;
 }
 
-/* 终止并回收：TERM -> 等待 -> KILL -> 等待。用于启动失败/超时清理。 */
 static void nx_kill_and_reap(nx_service_instance *instance)
 {
     if (!instance->has_process) {
@@ -137,10 +135,10 @@ static nx_status nx_fail_start(nx_service_instance *instance, nx_service_event e
     return status;
 }
 
-/* oneshot 成功但未 RemainAfterExit：直接走一遍停止相位回到 STOPPED。 */
 static nx_status nx_finish_oneshot(nx_service_instance *instance,
                                   const nx_stop_params *stop_params)
 {
+    /* begin() 已把相位置为 QUIESCE */
     nx_status status = nx_operation_begin(&instance->operation, NX_OP_KIND_STOP,
                                           &instance->generation_counter);
     if (status != NX_STATUS_OK) {
@@ -204,7 +202,7 @@ nx_status nx_service_instance_start(nx_service_instance *instance,
         return NX_ERR_INVALID_ARGUMENT;
     }
 
-    /* begin() 已把相位置为 VALIDATE */
+    /* begin() 已把相位置为 VALIDATE，这里不重复推进 */
     nx_status status = nx_operation_begin(&instance->operation, NX_OP_KIND_START,
                                           &instance->generation_counter);
     if (status != NX_STATUS_OK) {
@@ -214,7 +212,6 @@ nx_status nx_service_instance_start(nx_service_instance *instance,
     const int hook_timeout = params->ready_timeout_ms > 0 ? params->ready_timeout_ms
                                                          : NX_DRIVER_DEFAULT_EXEC_TIMEOUT_MS;
 
-    /* 依赖由 Manager 在调用前完成编排，这里相位推进但无动作 */
     status = nx_step(instance, NX_PHASE_WAIT_DEPS);
     if (status != NX_STATUS_OK) {
         return status;
@@ -368,7 +365,6 @@ nx_status nx_service_instance_stop(nx_service_instance *instance,
         return NX_ERR_ILLEGAL_TRANSITION;
     }
 
-    /* begin() 已把相位置为 QUIESCE */
     nx_status status = nx_operation_begin(&instance->operation, NX_OP_KIND_STOP,
                                           &instance->generation_counter);
     if (status != NX_STATUS_OK) {
@@ -389,7 +385,7 @@ nx_status nx_service_instance_stop(nx_service_instance *instance,
         const int hook_timeout = params->stop_timeout_ms > 0 ? params->stop_timeout_ms
                                                              : NX_DRIVER_DEFAULT_EXEC_TIMEOUT_MS;
         const nx_status hook = nx_run_hook(instance, params->exec_stop, hook_timeout);
-        /* ExecStop 非零退出不阻塞后续 TERM；超时则视为清理失败 */
+
         if (hook == NX_ERR_TIMEOUT) {
             (void)nx_operation_fail(&instance->operation);
             (void)nx_service_apply(instance->service, NX_EVENT_CLEANUP_FAILED, (int32_t)hook);
@@ -465,7 +461,6 @@ bool nx_service_instance_poll_exit(nx_service_instance *instance,
         return false;
     }
 
-    /* 进程句柄必须属于当前操作代次，避免把上一代的退出记到本次操作上 */
     if (nx_operation_charge(&instance->operation, instance->process.generation) != NX_STATUS_OK) {
         instance->has_process = false;
         return false;
@@ -481,7 +476,8 @@ bool nx_service_instance_poll_exit(nx_service_instance *instance,
     if (reap_status != NX_STATUS_OK && reap_status != NX_ERR_NO_SUCH_PROCESS) {
         return false;
     }
-    /* ECHILD 且进程仍存活（收养进程）：没有僵尸可收，交给 waitpid 之外的存活探测 */
+
+    /* ECHILD 且仍存活：收养进程没有僵尸可收，只能靠 starttime 判断 */
     if (reap_status == NX_ERR_NO_SUCH_PROCESS && nx_runtime_is_alive(&instance->process)) {
         return false;
     }

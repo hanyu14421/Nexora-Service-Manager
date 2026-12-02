@@ -2,8 +2,6 @@
 
 #include <nx/service.h>
 
-/* 转换规则表：状态、事件、目标状态、前置条件。无匹配项即为非法转换。 */
-
 typedef enum {
     NX_GUARD_NONE = 0,
     NX_GUARD_NO_CLEANUP_PENDING,
@@ -17,25 +15,25 @@ typedef struct {
 } nx_rule;
 
 static const nx_rule nx_rules[] = {
-    /* 启动 */
+
     {NX_SERVICE_STOPPED, NX_EVENT_START_REQUESTED, NX_SERVICE_STARTING, NX_GUARD_NONE},
     {NX_SERVICE_STARTING, NX_EVENT_START_REQUESTED, NX_SERVICE_STARTING, NX_GUARD_NONE},
     {NX_SERVICE_STARTING, NX_EVENT_READY_CONFIRMED, NX_SERVICE_RUNNING, NX_GUARD_NONE},
     {NX_SERVICE_STARTING, NX_EVENT_START_FAILED, NX_SERVICE_FAILED, NX_GUARD_NONE},
     {NX_SERVICE_STARTING, NX_EVENT_START_TIMEOUT, NX_SERVICE_FAILED, NX_GUARD_NONE},
     {NX_SERVICE_STARTING, NX_EVENT_DEPENDENCY_FAILED, NX_SERVICE_FAILED, NX_GUARD_NONE},
-    /* 启动中被停止：走受控取消，不能直跳 STOPPED */
+
     {NX_SERVICE_STARTING, NX_EVENT_STOP_REQUESTED, NX_SERVICE_STOPPING, NX_GUARD_NONE},
-    /* 运行 */
+
     {NX_SERVICE_RUNNING, NX_EVENT_START_REQUESTED, NX_SERVICE_RUNNING, NX_GUARD_NONE},
     {NX_SERVICE_RUNNING, NX_EVENT_STOP_REQUESTED, NX_SERVICE_STOPPING, NX_GUARD_NONE},
     {NX_SERVICE_RUNNING, NX_EVENT_RUNTIME_EXIT, NX_SERVICE_FAILED, NX_GUARD_NONE},
-    /* 停止中：允许记录重新启动需求，但不允许跳到 STARTING/RUNNING */
+
     {NX_SERVICE_STOPPING, NX_EVENT_START_REQUESTED, NX_SERVICE_STOPPING, NX_GUARD_NONE},
     {NX_SERVICE_STOPPING, NX_EVENT_STOP_REQUESTED, NX_SERVICE_STOPPING, NX_GUARD_NONE},
     {NX_SERVICE_STOPPING, NX_EVENT_STOP_COMPLETED, NX_SERVICE_STOPPED, NX_GUARD_NONE},
     {NX_SERVICE_STOPPING, NX_EVENT_CLEANUP_FAILED, NX_SERVICE_FAILED, NX_GUARD_NONE},
-    /* FAILED：只能清除残留后重试或重置，不能被无关事件静默覆盖 */
+
     {NX_SERVICE_FAILED, NX_EVENT_CLEANUP_COMPLETED, NX_SERVICE_FAILED, NX_GUARD_NONE},
     {NX_SERVICE_FAILED, NX_EVENT_RETRY_REQUESTED, NX_SERVICE_STARTING, NX_GUARD_NO_CLEANUP_PENDING},
     {NX_SERVICE_FAILED, NX_EVENT_RESET_REQUESTED, NX_SERVICE_STOPPED, NX_GUARD_NO_CLEANUP_PENDING},
@@ -115,7 +113,7 @@ static void nx_apply_side_effects(nx_service *svc, const nx_rule *rule,
     if (nx_event_is_failure(event)) {
         svc->failure_stage = nx_failure_stage_for(event);
         svc->failure_code = error_code;
-        /* 失败后可能仍持有残留资源，需显式清理完成才能重试 */
+
         svc->cleanup_pending = true;
     }
 }
@@ -128,7 +126,7 @@ nx_status nx_service_apply(nx_service *svc, nx_service_event event, int32_t erro
     if ((int)svc->current < 0 || (int)svc->current >= NX_SERVICE_STATE_COUNT) {
         return NX_ERR_INVALID_ARGUMENT;
     }
-    /* 状态自检：拒绝在已不满足不变量（如 FAILED 缺失败阶段）的对象上继续转换 */
+
     if (!nx_service_invariant_holds(svc)) {
         return NX_ERR_INVALID_ARGUMENT;
     }

@@ -52,7 +52,6 @@ static bool nx_unit_name_from_path(const char *path, char *name, size_t cap)
     return true;
 }
 
-/* 解析秒数并直接换算为毫秒（调用方不再二次相乘）。 */
 static nx_status nx_parse_seconds_ms(const char *value, int min_s, int max_s, int *out_ms,
                                      char *error, size_t error_cap)
 {
@@ -64,7 +63,7 @@ static nx_status nx_parse_seconds_ms(const char *value, int min_s, int max_s, in
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (*end == 's' && end[1] == '\0') {
-        /* 允许 systemd 风格的 "10s" */
+
     } else if (*end != '\0') {
         (void)snprintf(error, error_cap, "invalid duration: %s", value);
         return NX_ERR_INVALID_ARGUMENT;

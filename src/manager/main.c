@@ -61,7 +61,7 @@ static int nx_run_server(nx_manager_control *control)
     action.sa_handler = nx_on_signal;
     (void)sigaction(SIGINT, &action, NULL);
     (void)sigaction(SIGTERM, &action, NULL);
-    /* 写端被对端关闭时，SIGPIPE 不得终止核心进程 */
+
     (void)signal(SIGPIPE, SIG_IGN);
 
     printf("nx-manager: serving management IPC on %s (%u unit(s))\n", path,
@@ -71,7 +71,7 @@ static int nx_run_server(nx_manager_control *control)
     while (nx_stop_requested == 0) {
         int handled = 0;
         nx_manager_tick(control);
-        /* IPC 故障只影响本次轮询，不得终止核心循环 */
+
         (void)nx_ipc_server_poll(&server, NX_MANAGER_SERVE_POLL_MS, 4,
                                  nx_manager_handle_request, control, &handled);
     }

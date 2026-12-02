@@ -62,7 +62,7 @@ nx_status nx_runtime_run_sync(const nx_spawn_config *cfg, uint64_t generation,
     for (;;) {
         const nx_status reaped = nx_runtime_reap(&handle, &result, &code);
         if (reaped == NX_ERR_NO_SUCH_PROCESS) {
-            /* 已被其他路径回收：视为结束，但不伪造退出码 */
+
             return NX_ERR_NO_SUCH_PROCESS;
         }
         if (reaped != NX_STATUS_OK) {
@@ -172,7 +172,6 @@ void nx_notify_close(int fd, const char *path)
     }
 }
 
-/* 读取一条 datagram，取出发送者 pid 与正文（含 SCM_CREDENTIALS）。 */
 static bool nx_notify_recv(int fd, int *sender_pid, char *text, size_t cap)
 {
     struct msghdr msg;
