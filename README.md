@@ -1,0 +1,200 @@
+# Nexora Service Manager
+
+一个从零实现的 C23 系统级服务管理器（init / service manager）：单一常驻 `nx-manager`
+持有全部服务状态，`nx-ctl` 通过本机 IPC 提交管理请求。
+
+设计基线见 [Issue #1](https://github.com/hanyu14421/Nexora-Service-Manager/issues/1)：
+Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，控制面为 `nx-ctl`。
+实现与缺陷记录见 [Issue #2](https://github.com/hanyu14421/Nexora-Service-Manager/issues/2)。
+
+> 当前是可运行的实现，不是生产级 PID 1。已实现能力与未实现清单都写在下面，
+> 没有经过正式 Test Suite / Fuzz / CI 验收，自测结论仅代表实现方手工验证。
+
+## 已实现
+
+- **五态生命周期**：`STOPPED / STARTING / RUNNING / STOPPING / FAILED`，17 条显式转换规则，
+  非法转换一律拒绝并保留现场（不做"看起来成功"的兜底）。
+- **Service 类型**：`Type=simple / exec / oneshot / forking / notify`。
+- **Exec 钩子**：`ExecStartPre`、`ExecStartPost`、`ExecStop`、`ExecReload`（各自独立超时）。
+- **进程身份**：`pid + /proc/<pid>/stat starttime`，防 PID 复用；forking 的目标进程用
+  `PIDFile` 收养，不建立错误父子关系。
+- **依赖**：`Requires` / `Wants` / `After`，启动按依赖递归并尊重 After 顺序；停止按反向
+  Requires 传播（先停依赖方）。
+- **运行期退出检测**：管理循环用 `waitpid(WNOHANG)` + starttime 存活校验发现主进程退出；
+  干净退出回 `STOPPED`，非零退出/信号进 `FAILED`。
+- **重启策略**：`Restart=none / on-failure / always`，`RestartSec`，连续 5 次失败后放弃并保留
+  `FAILED`；稳定运行 60 秒后计数复位。
+- **环境**：`Environment=KEY=VALUE ...`（最多 8 条），仅对服务主进程生效。
+- **原子加载**：目录内任一 `*.service` 非法则整批拒绝，不留下半加载注册表。
+- **IPC 控制面**：Unix domain `SOCK_STREAM`，单连接单请求，`SO_PEERCRED` 校验 uid，
+  socket 权限 `0600`，未知操作/半帧/断连都不会改变 Manager 状态。
+
+## 未实现（不要当成可用）
+
+- PID 1 职责：孤儿收养、全系统僵尸回收、关机/重启协调、控制台与环境初始化。
+- cgroup 归属与资源记账（`MemoryMax`、CPU 权重、服务 cgroup 生命周期）。
+- Socket / Timer / Path 等其它 Unit 类型；`Type=notify-reload`；`EnvironmentFile`；
+  `User=` / `Group=`；多条 `ExecStartPre`；`Wants` 失败的结构化回执。
+- 二进制 Journal 格式、审计回放、operation ID 异步完成查询。
+- 正式 Test Suite、Fuzz、CI、Clang / musl / 多架构 / sanitizer 验证。
+
+## 构建
+
+依赖：Meson >= 1.3、Ninja、支持 C23 的 GCC 或 Clang（Release 还需 Full LTO 支持）。
+
+```sh
+# Debug
+meson setup bdir/debug --buildtype=debug -Dc_std=c2x
+ninja -C bdir/debug
+
+# Release（-O2 + Full LTO，未开 LTO 会在 configure 阶段报错）
+meson setup bdir/release --buildtype=release -Dc_std=c2x -Db_lto=true -Db_lto_mode=full
+ninja -C bdir/release
+```
+
+GCC 11/12 尚未把 `c23` 暴露为 `c_std` 取值，需用 `c2x` 兜底；正式基线是 GCC 14+ / Clang 18+。
+
+产物：
+
+- `bdir/debug/src/manager/nx-manager`
+- `bdir/debug/src/ctl/nx-ctl`
+
+工程约束：源码单文件 ≤ 650 行，项目自身代码 `-Werror`，`b_ndebug=false`（Release 也不靠
+`NDEBUG` 删除安全检查）。
+
+## 运行
+
+```sh
+# 单元目录（目录、单个 .service 或旧式 name=/abs/path 行文件均接受）
+export NX_UNIT_FILE=/etc/nexora/units
+export NX_SOCKET_PATH=/run/nexora/control.sock   # 默认值即此路径
+
+./nx-manager --serve
+```
+
+`socket` 目录需可写；作为 PID 1 或 root 运行时使用默认路径，非特权环境请显式改
+`NX_SOCKET_PATH`，并把 `NX_UNIT_FILE` 指向可读目录。
+
+## Unit 文件
+
+`*.service`，`[Unit]` / `[Service]` 两个段，未知键直接拒绝（大小写敏感，不支持行尾注释）。
+
+```ini
+[Unit]
+Description=example worker
+Requires=base
+Wants=metrics
+After=base
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/example --serve
+ExecStartPre=/usr/bin/example --check
+ExecStartPost=/usr/bin/true
+ExecStop=/usr/bin/example --shutdown
+ExecReload=/bin/kill -HUP $MAINPID
+WorkingDirectory=/var/lib/example
+Environment=MODE=prod LOG_LEVEL=info
+TimeoutStartSec=5s
+TimeoutStopSec=3s
+Restart=on-failure
+RestartSec=1s
+```
+
+支持键：
+
+| 段 | 键 | 说明 |
+|---|---|---|
+| `[Unit]` | `Description` | 最长 95 字符 |
+| | `Requires` / `Wants` / `After` | 空格分隔，各最多 4 个；被引用 Unit 必须存在 |
+| `[Service]` | `Type` | `simple`（默认）/ `exec` / `oneshot` / `forking` / `notify` |
+| | `ExecStart` | 必填，首个 token 必须绝对路径，最多 8 个参数 |
+| | `ExecStartPre` / `ExecStartPost` / `ExecStop` / `ExecReload` | 可选，各一条 |
+| | `RemainAfterExit` | 仅 `oneshot`：成功退出后保持 RUNNING（无进程） |
+| | `PIDFile` | 仅 `forking`：绝对路径，读单个 PID |
+| | `WorkingDirectory` | 绝对路径 |
+| | `Environment` | `KEY=VALUE`，空格分隔，最多 8 条 |
+| | `TimeoutStartSec` | `0..60s`；`0` 表示 simple/exec 不等待就绪 |
+| | `TimeoutStopSec` | `1..60s`，默认 `2s` |
+| | `Restart` | `none` / `on-failure` / `always` |
+| | `RestartSec` | `1..60s`，默认 `1s` |
+
+`Type=notify` 时 Manager 会建 `NOTIFY_SOCKET`（默认 `/run/nx-notify`，不可写时回落
+`/tmp/nexora-notify`，目录 0700），并把该路径注入服务主进程环境；只接受来自服务主进程
+pid 的 `READY=1`。
+
+限制：不支持引号与转义（命令按空格切分），不支持 `$MAINPID` 展开、`%` 说明符、行尾注释。
+
+## nx-ctl
+
+```sh
+nx-ctl [--socket PATH] [--timeout MS] COMMAND [UNIT]
+```
+
+| 命令 | 说明 |
+|---|---|
+| `ping` | 探活 |
+| `version` | 查询 Manager 版本与构建类型 |
+| `status [UNIT]` | 无参数返回 `units=N`；带 Unit 返回状态行 |
+| `show UNIT` | 单个 Unit 完整状态行 |
+| `list-units` | 列出全部 Unit 及状态 |
+| `is-active UNIT` | 打印状态词；仅 RUNNING 返回 0 |
+| `start UNIT` | 启动（先满足 Requires） |
+| `stop UNIT` | 停止（先停依赖方） |
+| `restart UNIT` | STOP→START，代次各推进一次 |
+| `reload UNIT` | 执行 `ExecReload`，状态与代次不变 |
+
+状态行示例：
+
+```
+name=demo state=RUNNING desired=RUNNING gen=3 type=simple policy=on-failure restarts=0
+```
+
+失败时额外带 `stage=`（`START` / `RUNTIME` / `STOP` / `CLEANUP`）。
+
+退出码：`0` 成功、`1` 失败、`2` 用法错误、`3` 超时或 is-active 非运行、`4` 权限拒绝、
+`5` 不支持。
+
+## IPC 协议
+
+- 传输：Unix domain `SOCK_STREAM`，单连接单请求，服务端处理完即关闭连接。
+- 请求帧：`NXIP/1 <op> <unit|-> <timeout_ms>\n`，行上限 256 字节。
+- 响应帧：成功 `NXIP/1 OK <payload>\n`，失败 `NXIP/1 ERR <code> <message>\n`，单行，
+  缓冲上限 1024 字节。
+- 操作：`ping / version / status / start / stop / restart / reload / list`。
+- 错误码：`OK / BAD_REQUEST / UNSUPPORTED / TIMEOUT / PERMISSION / MANAGER / CONNECT /
+  PROTOCOL / IO / BUSY`。
+- 权限：`SO_PEERCRED` 取 uid，仅允许与 Manager 同 uid 或 uid 0；socket 文件 `0600`。
+- 状态一致性：请求只经 `nx_manager_handle_request` → 编排层 → 状态机/驱动，任何路径都
+  不能直接写 `nx_service`；请求失败、半帧断连不会触发状态转换。
+
+## 目录结构
+
+```
+include/nx/   公开头文件（version/service/operation/runtime/instance/ipc/control/unit）
+src/common/   版本信息
+src/service/  状态机、转换规则、操作相位、同步驱动（driver.c）
+src/runtime/  进程派生/身份校验/信号/回收（process.c），同步执行与 notify（exec.c）
+src/units/    .service 解析、注册表、目录原子加载
+src/manager/  IPC 请求处理（control.c）、依赖编排/监督/退出检测（orchestrate.c）、入口
+src/ctl/      命令行客户端
+docs/build.md 构建细节
+```
+
+## 生命周期
+
+| 状态 | 含义 |
+|---|---|
+| `STOPPED` | 未运行，可接受 START |
+| `STARTING` | 启动操作进行中 |
+| `RUNNING` | 就绪并持有进程（oneshot+Remain 可无进程） |
+| `STOPPING` | 停止操作进行中 |
+| `FAILED` | 启动/运行/清理失败，保留失败阶段与错误码，需清理后重试 |
+
+关键规则：`STARTING + STOP` → `STOPPING` 并在停止后执行重启意图；`STOPPING + START` →
+继续停止并置 `restart_after_stop`；失败置 `cleanup_pending`，未清理完成不允许重新进入
+`STARTING`；`FAILED` 不会被普通事件覆盖，只能经 `CLEANUP_COMPLETED` → `RESET` 清除。
+
+## License
+
+尚未添加许可证文件；在补齐前请按仓库所有者的默认版权处理。

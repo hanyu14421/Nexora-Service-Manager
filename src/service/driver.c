@@ -465,6 +465,12 @@ bool nx_service_instance_poll_exit(nx_service_instance *instance,
         return false;
     }
 
+    /* 进程句柄必须属于当前操作代次，避免把上一代的退出记到本次操作上 */
+    if (nx_operation_charge(&instance->operation, instance->process.generation) != NX_STATUS_OK) {
+        instance->has_process = false;
+        return false;
+    }
+
     nx_reap_result local_result = NX_REAP_RUNNING;
     int32_t local_code = 0;
 

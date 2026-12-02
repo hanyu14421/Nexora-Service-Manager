@@ -128,6 +128,10 @@ nx_status nx_service_apply(nx_service *svc, nx_service_event event, int32_t erro
     if ((int)svc->current < 0 || (int)svc->current >= NX_SERVICE_STATE_COUNT) {
         return NX_ERR_INVALID_ARGUMENT;
     }
+    /* 状态自检：拒绝在已不满足不变量（如 FAILED 缺失败阶段）的对象上继续转换 */
+    if (!nx_service_invariant_holds(svc)) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
 
     const nx_rule *rule = nx_find_rule(svc->current, event);
     if (rule == NULL) {

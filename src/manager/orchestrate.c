@@ -475,6 +475,21 @@ static void nx_detect_exit(nx_unit *unit)
     (void)nx_manager_cleanup_if_idle(unit);
 }
 
+void nx_manager_shutdown(nx_manager_control *control)
+{
+    if (control == NULL) {
+        return;
+    }
+    for (unsigned i = 0; i < control->registry.count; ++i) {
+        nx_unit *unit = &control->registry.units[i];
+        if (unit->notify_fd >= 0) {
+            nx_notify_close(unit->notify_fd, unit->notify_path);
+            unit->notify_fd = -1;
+            unit->notify_path[0] = '\0';
+        }
+    }
+}
+
 void nx_manager_tick(nx_manager_control *control)
 {
     if (control == NULL) {

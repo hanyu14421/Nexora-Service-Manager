@@ -77,6 +77,7 @@ static int nx_run_server(nx_manager_control *control)
     }
 
     nx_ipc_server_close(&server);
+    nx_manager_shutdown(control);
     return NX_MANAGER_EXIT_OK;
 }
 
@@ -104,7 +105,7 @@ int main(int argc, char **argv)
 
     if (!serve) {
         print_version();
-        fputs("nx-manager: scaffold entry point, no service management implemented\n", stderr);
+        fputs("nx-manager: not serving; run with --serve to start the management loop\n", stderr);
         return NX_MANAGER_EXIT_NOT_IMPLEMENTED;
     }
 

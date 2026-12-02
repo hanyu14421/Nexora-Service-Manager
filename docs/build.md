@@ -32,4 +32,5 @@ Release 未启用 `-Db_lto=true` 会在 configure 阶段直接报错。
 - 单文件 <= 650 行；项目自身代码 `-Werror`，第三方代码警告隔离。
 - `b_ndebug=false`，Release 也不靠 `NDEBUG` 删除安全检查。
 - C++17 仅用于必要时模块；跳 C/C++ 边界只走稳定 C ABI，异常不得穿越 ABI。
-- 本仓库当前仅有 P0 构建骨架：`nx-manager`、`nx-ctl` 均为占位入口，未实现任何 Service 管理能力。
+- 当前实现包含五态生命周期、Service 类型与 Exec 钩子、依赖编排、运行期退出检测与
+  自动重启、IPC 控制面；未实现 PID 1 职责、cgroup、Socket/Timer Unit 等，详见 README。
