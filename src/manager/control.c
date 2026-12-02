@@ -223,6 +223,41 @@ static nx_ipc_response nx_operation_result(const nx_unit *unit, nx_status status
     }
 }
 
+static nx_status nx_dependency_group(char (*items)[NX_UNIT_NAME_MAX], int count,
+                                    const char *label, char *payload, size_t cap, size_t *used)
+{
+    int written = snprintf(payload + *used, cap - *used, "%s%s=%s", *used == 0 ? "" : " ",
+                           label, count == 0 ? "-" : "");
+    if (written < 0 || (size_t)written >= cap - *used) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    *used += (size_t)written;
+    for (int i = 0; i < count; ++i) {
+        written = snprintf(payload + *used, cap - *used, "%s%s", i == 0 ? "" : ",", items[i]);
+        if (written < 0 || (size_t)written >= cap - *used) {
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+        *used += (size_t)written;
+    }
+    return NX_STATUS_OK;
+}
+
+static nx_status nx_dependency_payload(nx_unit *unit, char *payload, size_t cap, size_t *used)
+{
+    nx_unit_definition *definition = &unit->definition;
+    if (nx_dependency_group(definition->requires, definition->requires_count, "requires",
+                            payload, cap, used) != NX_STATUS_OK ||
+        nx_dependency_group(definition->wants, definition->wants_count, "wants", payload, cap,
+                            used) != NX_STATUS_OK ||
+        nx_dependency_group(definition->after, definition->after_count, "after", payload, cap,
+                            used) != NX_STATUS_OK ||
+        nx_dependency_group(definition->before, definition->before_count, "before", payload,
+                            cap, used) != NX_STATUS_OK) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    return NX_STATUS_OK;
+}
+
 nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *context)
 {
     if (request == NULL) {
@@ -257,6 +292,65 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
         char payload[NX_IPC_PAYLOAD_MAX];
         nx_status_payload(unit, payload, sizeof payload);
         return nx_ok(payload);
+    }
+
+    case NX_IPC_OP_DEPENDENCIES: {
+        if (control == NULL) {
+            return nx_err(NX_IPC_ERR_MANAGER, "no control context");
+        }
+        if (request->unit[0] == '\0') {
+            return nx_err(NX_IPC_ERR_BAD_REQUEST, "unit name is required");
+        }
+        nx_unit *unit = nx_unit_find(&control->registry, request->unit);
+        if (unit == NULL) {
+            return nx_err(NX_IPC_ERR_MANAGER, "unknown unit");
+        }
+        char payload[NX_IPC_PAYLOAD_MAX];
+        size_t used = 0;
+        payload[0] = '\0';
+        const nx_status build = nx_dependency_payload(unit, payload, sizeof payload, &used);
+        if (build != NX_STATUS_OK) {
+            return nx_err(NX_IPC_ERR_MANAGER, "dependency list too long");
+        }
+        return nx_ok(payload);
+    }
+
+    case NX_IPC_OP_ENABLE:
+    case NX_IPC_OP_DISABLE: {
+        if (control == NULL) {
+            return nx_err(NX_IPC_ERR_MANAGER, "no control context");
+        }
+        if (request->unit[0] == '\0') {
+            return nx_err(NX_IPC_ERR_BAD_REQUEST, "unit name is required");
+        }
+        nx_unit *unit = nx_unit_find(&control->registry, request->unit);
+        if (unit == NULL) {
+            return nx_err(NX_IPC_ERR_MANAGER, "unknown unit");
+        }
+        const bool enable = request->op == NX_IPC_OP_ENABLE;
+        char detail[NX_IPC_MESSAGE_MAX];
+        detail[0] = '\0';
+        const nx_status status = nx_manager_set_enabled(control, unit, enable, detail,
+                                                        sizeof detail);
+        if (status != NX_STATUS_OK) {
+            char message[NX_IPC_MESSAGE_MAX];
+            (void)snprintf(message, sizeof message, "%s failed: %s",
+                           enable ? "enable" : "disable",
+                           detail[0] != '\0' ? detail : nx_service_status_name(status));
+            return nx_err(NX_IPC_ERR_MANAGER, message);
+        }
+        return nx_ok(enable ? "enabled" : "disabled");
+    }
+
+    case NX_IPC_OP_IS_ENABLED: {
+        if (control == NULL) {
+            return nx_err(NX_IPC_ERR_MANAGER, "no control context");
+        }
+        nx_unit *unit = nx_unit_find(&control->registry, request->unit);
+        if (unit == NULL) {
+            return nx_err(NX_IPC_ERR_MANAGER, "unknown unit");
+        }
+        return nx_ok(nx_manager_is_enabled(unit) ? "enabled" : "disabled");
     }
 
     case NX_IPC_OP_INSPECT: {

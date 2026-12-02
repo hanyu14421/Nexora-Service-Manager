@@ -26,6 +26,7 @@ typedef struct {
     const char *pid_file;
     int notify_fd;
     int ready_timeout_ms;
+    bool kill_group;
 } nx_start_params;
 
 typedef struct {
@@ -40,6 +41,7 @@ typedef struct {
     nx_process_handle process;
     uint64_t generation_counter;
     int pgid;
+    bool kill_group;
     bool has_process;
 } nx_service_instance;
 

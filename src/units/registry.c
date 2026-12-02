@@ -333,6 +333,13 @@ nx_status nx_unit_registry_validate_deps(nx_unit_registry *registry,
                 return NX_ERR_INVALID_ARGUMENT;
             }
         }
+        for (int d = 0; d < definition->before_count; ++d) {
+            if (nx_unit_find(registry, definition->before[d]) == NULL) {
+                (void)snprintf(error, error_cap, "%s: Before unknown unit: %s",
+                               definition->name, definition->before[d]);
+                return NX_ERR_INVALID_ARGUMENT;
+            }
+        }
         for (int d = 0; d < definition->after_count; ++d) {
             if (nx_unit_find(registry, definition->after[d]) == NULL) {
                 (void)snprintf(error, error_cap, "%s: After unknown unit: %s",

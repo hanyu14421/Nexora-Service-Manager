@@ -27,6 +27,11 @@ nx_status nx_manager_stop_unit(nx_manager_control *control, nx_unit *unit);
 nx_status nx_manager_restart_unit(nx_manager_control *control, nx_unit *unit);
 nx_status nx_manager_reload_unit(nx_manager_control *control, nx_unit *unit);
 nx_status nx_manager_reset_failed(nx_manager_control *control, nx_unit *unit);
+nx_status nx_manager_set_enabled(nx_manager_control *control, nx_unit *unit, bool enabled,
+                                 char *error, size_t error_cap);
+bool nx_manager_is_enabled(const nx_unit *unit);
+nx_status nx_manager_start_enabled(nx_manager_control *control, char *error, size_t error_cap);
+
 nx_status nx_manager_daemon_reload(nx_manager_control *control, char *summary, size_t summary_cap,
                                   char *error, size_t error_cap);
 

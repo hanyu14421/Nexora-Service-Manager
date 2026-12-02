@@ -4,6 +4,7 @@ executable(
   'control.c',
   'orchestrate.c',
   'reload.c',
+  'boot.c',
   link_language: 'cpp',
   dependencies: [nx_common_dep, nx_ipc_dep, nx_units_dep],
   install: true,

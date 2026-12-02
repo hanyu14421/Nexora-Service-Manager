@@ -46,7 +46,8 @@ nx_status nx_manager_cleanup_if_idle(nx_unit *unit)
     if (unit->instance.has_process || !unit->service.cleanup_pending) {
         return NX_STATUS_OK;
     }
-    if (unit->instance.pgid > 1 && nx_runtime_group_alive(unit->instance.pgid)) {
+    if (unit->definition.kill_mode == NX_KILL_CONTROL_GROUP && unit->instance.pgid > 1 &&
+        nx_runtime_group_alive(unit->instance.pgid)) {
         return NX_STATUS_OK;
     }
     if (unit->cgroup_path[0] != '\0' && !nx_cgroup_empty(unit->cgroup_path)) {
@@ -140,6 +141,7 @@ static nx_status nx_start_self(nx_unit *unit)
         params.exec_start_post = &post_cfg;
     }
     params.pid_file = unit->definition.pid_file[0] != '\0' ? unit->definition.pid_file : NULL;
+    params.kill_group = unit->definition.kill_mode == NX_KILL_CONTROL_GROUP;
     params.notify_fd = unit->notify_fd;
     params.ready_timeout_ms = unit->definition.ready_timeout_ms;
 
@@ -483,7 +485,8 @@ static void nx_detect_exit(nx_unit *unit)
         return;
     }
 
-    if (unit->instance.pgid > 1 && nx_runtime_group_alive(unit->instance.pgid)) {
+    if (unit->definition.kill_mode == NX_KILL_CONTROL_GROUP && unit->instance.pgid > 1 &&
+        nx_runtime_group_alive(unit->instance.pgid)) {
         (void)nx_runtime_kill_group(unit->instance.pgid, SIGTERM);
         for (int i = 0; i < 20 && nx_runtime_group_alive(unit->instance.pgid); ++i) {
             struct timespec pause;

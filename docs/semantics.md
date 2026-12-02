@@ -70,7 +70,10 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 - 启动：先按 `Requires ∪ Wants` 闭包 + `After` 拓扑顺序启动依赖；`Requires` 失败即整体失败，
   `Wants` 失败只记录不阻断。`Requires` 环在加载期整批拒绝，`After` 环在启动期拒绝。
 - 停止：按反向 `Requires` 先停依赖者，再停被依赖者。也就是说“依赖者不能比依赖活得久”。
+- 停止信号按 `KillMode`：`control-group`（默认）对整组 TERM→KILL 并等组消失；`process` 只处理主进程，
+  刻意保留的子进程不属于本 Unit 的清理责任，因此不影响 `STOPPED` 判定。
 - 显式启动依赖不会因为启动者停止而自动停止；但停止被依赖者会先停所有未停止的依赖者。
+- `After`/`Before` 只表达启动顺序，不隐含启动需求；`Before` 与 `After` 共同参与依赖闭包内的拓扑排序。
 - 不实现 `PartOf`/`BindsTo`/激活引用计数/多激活来源。需要共享依赖时，各依赖者各自持有
   强包含关系，停止共享依赖会停掉全部依赖者，这是本模型的明确取舍。
 
@@ -118,13 +121,16 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 ## 10. 明确不做（当前版本）
 
 - 不做 systemd 全量兼容：无 `PartOf/BindsTo`、Condition/Assert、`User/Group`、
-  `EnvironmentFile`、`KillMode`、socket activation、Timer/Path Unit、`enable/disable`。
+  socket activation、Timer/Path Unit。
+- 有 `EnvironmentFile`、`KillMode=control-group|process`、`Before` 和开机启动清单；
+  但开机清单是“按名字拉起已加载 Unit”，没有 Target 依赖树、没有 enable 掩码/别名。
 - 不是 PID 1：不接管全系统 reaper、不做关机/重启协调与服务会话初始化。
 - 无资源记账（`MemoryMax` 等）与资源账本持久化。
 - **控制面是同步的**：一次 START/STOP 在 Manager 线程内执行到终态（含钩子与就绪等待），
   期间不推进其它 Unit 的 tick。Issue #1 的异步事件队列/转换队列尚未实现；这是当前
   语义的已知边界，不是“已经具备”的能力。
 - 无转换历史、操作审计、请求 ID、Fuzz/正式测试套件。
+- 开机启动清单由 Manager 在启动时同步拉起；拉起过程仍受第 10 节的同步控制面限制。
 
 ## 11. 诊断命令
 
@@ -133,3 +139,6 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
   pid/pgid、清理标志、失败阶段/码、cgroup/notify 路径、派生视图。
 - `nx-ctl failures`：列出全部 `FAILED` Unit 及阶段/码/代次。
 - `nx-ctl try-restart UNIT`：仅 RUNNING 时重启，否则幂等空操作。
+- `nx-ctl list-dependencies UNIT`：requires/wants/after/before。
+- `nx-ctl show UNIT`：完整属性行（与 inspect 同一份事实）。
+- `nx-ctl enable/disable/is-enabled`：开机启动清单的增删与查询。

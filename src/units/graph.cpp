@@ -141,6 +141,16 @@ nx_status nx_graph_order_deps(const nx_unit_registry *registry, const nx_unit *u
 
     for (unsigned i = 0; i < n; ++i) {
         const auto &definition = members[i]->definition;
+        for (int b = 0; b < definition.before_count; ++b) {
+            const std::string before = definition.before[b];
+            for (unsigned j = 0; j < n; ++j) {
+                if (j != i && before == members[j]->definition.name) {
+                    edges[i].push_back(j);
+                    indegree[j] += 1;
+                    break;
+                }
+            }
+        }
         for (int a = 0; a < definition.after_count; ++a) {
             const std::string after = definition.after[a];
             for (unsigned j = 0; j < n; ++j) {
@@ -186,7 +196,7 @@ nx_status nx_graph_order_deps(const nx_unit_registry *registry, const nx_unit *u
                 stuck += std::string(members[i]->definition.name) + " ";
             }
         }
-        return fail(error, error_cap, "After ordering is cyclic among dependencies: " + stuck);
+        return fail(error, error_cap, "Ordering is cyclic among dependencies: " + stuck);
     }
 
     for (unsigned i = 0; i < n; ++i) {

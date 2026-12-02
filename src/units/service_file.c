@@ -206,6 +206,71 @@ static nx_status nx_parse_type(const char *value, nx_service_type *type,
     return NX_STATUS_OK;
 }
 
+static nx_status nx_env_assign(nx_unit_definition *definition, const char *token,
+                               char *error, size_t error_cap)
+{
+    const char *equals = strchr(token, '=');
+    if (equals == NULL || equals == token) {
+        (void)snprintf(error, error_cap, "EnvironmentFile entry must be KEY=VALUE: %s", token);
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    const size_t key_length = (size_t)(equals - token);
+    for (int i = 0; i < definition->envc; ++i) {
+        if (strncmp(definition->env[i], token, key_length) == 0 &&
+            definition->env[i][key_length] == '=') {
+            if (strlen(token) >= NX_UNIT_ARG_MAX) {
+                (void)snprintf(error, error_cap, "Environment entry too long");
+                return NX_ERR_INVALID_ARGUMENT;
+            }
+            memcpy(definition->env[i], token, strlen(token) + 1);
+            return NX_STATUS_OK;
+        }
+    }
+    if (definition->envc >= NX_UNIT_ENV_MAX) {
+        (void)snprintf(error, error_cap, "too many Environment entries (max %d)",
+                       NX_UNIT_ENV_MAX);
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (strlen(token) >= NX_UNIT_ARG_MAX) {
+        (void)snprintf(error, error_cap, "Environment entry too long");
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    memcpy(definition->env[definition->envc], token, strlen(token) + 1);
+    definition->envc += 1;
+    return NX_STATUS_OK;
+}
+
+static nx_status nx_load_environment_file(nx_unit_definition *definition, const char *path,
+                                          char *error, size_t error_cap)
+{
+    FILE *file = fopen(path, "r");
+    if (file == NULL) {
+        (void)snprintf(error, error_cap, "cannot open EnvironmentFile %s: %s", path,
+                       strerror(errno));
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    char *line = NULL;
+    size_t capacity = 0;
+    ssize_t length = 0;
+    nx_status status = NX_STATUS_OK;
+    while ((length = getline(&line, &capacity, file)) >= 0) {
+        while (length > 0 && (line[length - 1] == '\n' || line[length - 1] == '\r')) {
+            line[--length] = '\0';
+        }
+        nx_trim(line);
+        if (line[0] == '\0' || line[0] == '#' || line[0] == ';') {
+            continue;
+        }
+        status = nx_env_assign(definition, line, error, error_cap);
+        if (status != NX_STATUS_OK) {
+            break;
+        }
+    }
+    free(line);
+    (void)fclose(file);
+    return status;
+}
+
 nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *path,
                                     char *error, size_t error_cap)
 {
@@ -323,6 +388,9 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
                 int interval_ms = 0;
                 status = nx_parse_seconds_ms(value, 0, 3600, &interval_ms, detail, sizeof detail);
                 definition.start_limit_interval_ms = interval_ms;
+            } else if (strcmp(line, "Before") == 0) {
+                status = nx_add_dep(definition.before, &definition.before_count, value,
+                                    detail, sizeof detail);
             } else if (strcmp(line, "After") == 0) {
                 status = nx_add_dep(definition.after, &definition.after_count, value,
                                     detail, sizeof detail);
@@ -405,6 +473,25 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
             }
         } else if (strcmp(line, "Environment") == 0) {
             status = nx_add_environment(&definition, value, detail, sizeof detail);
+        } else if (strcmp(line, "EnvironmentFile") == 0) {
+            if (value[0] != '/' || strlen(value) >= sizeof definition.environment_file) {
+                (void)snprintf(detail, sizeof detail, "EnvironmentFile must be an absolute path");
+                status = NX_ERR_INVALID_ARGUMENT;
+            } else {
+                memcpy(definition.environment_file, value, strlen(value) + 1);
+                status = NX_STATUS_OK;
+            }
+        } else if (strcmp(line, "KillMode") == 0) {
+            if (strcmp(value, "control-group") == 0) {
+                definition.kill_mode = NX_KILL_CONTROL_GROUP;
+                status = NX_STATUS_OK;
+            } else if (strcmp(value, "process") == 0) {
+                definition.kill_mode = NX_KILL_PROCESS;
+                status = NX_STATUS_OK;
+            } else {
+                (void)snprintf(detail, sizeof detail, "unsupported KillMode: %s", value);
+                status = NX_ERR_UNSUPPORTED;
+            }
         } else if (strcmp(line, "TimeoutStartSec") == 0) {
             if (value[0] == '0' && value[1] == '\0') {
                 ready_seconds = 0;
@@ -463,6 +550,15 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
 
     if (status != NX_STATUS_OK) {
         return status;
+    }
+    if (definition.environment_file[0] != '\0') {
+        char env_error[128];
+        env_error[0] = '\0';
+        if (nx_load_environment_file(&definition, definition.environment_file,
+                                     env_error, sizeof env_error) != NX_STATUS_OK) {
+            (void)snprintf(error, error_cap, "%s", env_error);
+            return NX_ERR_INVALID_ARGUMENT;
+        }
     }
     if (definition.exec_start.argc == 0) {
         (void)snprintf(error, error_cap, "%s: ExecStart is required", path);

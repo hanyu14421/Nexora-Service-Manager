@@ -35,7 +35,11 @@ static void print_usage(FILE *out)
     fputs("  daemon-reload       re-read unit source and swap definitions atomically\n", out);
     fputs("  try-restart UNIT    restart only when currently RUNNING, otherwise no-op\n", out);
     fputs("  inspect UNIT        print lifecycle, phase, resources and restart budget\n", out);
-    fputs("  failures            list units currently FAILED with stage/code\n\n", out);
+    fputs("  failures            list units currently FAILED with stage/code\n", out);
+    fputs("  list-dependencies UNIT  print requires/wants/after/before\n", out);
+    fputs("  enable UNIT         add unit to the boot activation list\n", out);
+    fputs("  disable UNIT        remove unit from the boot activation list\n", out);
+    fputs("  is-enabled UNIT     print enabled/disabled; exit 0 only when enabled\n\n", out);
     fputs("Options:\n", out);
     fputs("  -s, --socket PATH   management socket path\n", out);
     fputs("  --timeout MS        client deadline (1..60000, default 15000)\n", out);
@@ -93,6 +97,14 @@ static bool nx_parse_op(const char *command, nx_ipc_op *op)
         *op = NX_IPC_OP_FAILURES;
     } else if (strcmp(command, "try-restart") == 0) {
         *op = NX_IPC_OP_TRY_RESTART;
+    } else if (strcmp(command, "list-dependencies") == 0) {
+        *op = NX_IPC_OP_DEPENDENCIES;
+    } else if (strcmp(command, "enable") == 0) {
+        *op = NX_IPC_OP_ENABLE;
+    } else if (strcmp(command, "disable") == 0) {
+        *op = NX_IPC_OP_DISABLE;
+    } else if (strcmp(command, "is-enabled") == 0) {
+        *op = NX_IPC_OP_IS_ENABLED;
     } else {
         return false;
     }
@@ -216,7 +228,9 @@ int main(int argc, char **argv)
                               op == NX_IPC_OP_RESTART || op == NX_IPC_OP_RELOAD ||
                               strcmp(command, "show") == 0 ||
                               strcmp(command, "is-active") == 0 || op == NX_IPC_OP_RESET ||
-                              op == NX_IPC_OP_INSPECT || op == NX_IPC_OP_TRY_RESTART;
+                              op == NX_IPC_OP_INSPECT || op == NX_IPC_OP_TRY_RESTART ||
+                              op == NX_IPC_OP_DEPENDENCIES || op == NX_IPC_OP_ENABLE ||
+                              op == NX_IPC_OP_DISABLE || op == NX_IPC_OP_IS_ENABLED;
     if (unit_required && request.unit[0] == '\0') {
         fputs("nx-ctl: unit name required\n", stderr);
         return NX_CTL_EXIT_USAGE;
@@ -232,6 +246,11 @@ int main(int argc, char **argv)
         const int code = nx_call(socket_path, &request, timeout_ms, &response);
         if (code != NX_CTL_EXIT_OK) {
             return code;
+        }
+        if (strcmp(command, "is-enabled") == 0) {
+            printf("%s\n", response.payload);
+            return strcmp(response.payload, "enabled") == 0 ? NX_CTL_EXIT_OK
+                                                            : NX_CTL_EXIT_FAILURE;
         }
         if (strcmp(command, "is-active") == 0) {
             char state[32];

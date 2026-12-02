@@ -124,5 +124,12 @@ int main(int argc, char **argv)
         }
     }
 
+    char boot_error[160];
+    boot_error[0] = '\0';
+    if (nx_manager_start_enabled(&control, boot_error, sizeof boot_error) != NX_STATUS_OK) {
+        fprintf(stderr, "nx-manager: enabled units not started: %s\n",
+                boot_error[0] != '\0' ? boot_error : "boot directory error");
+    }
+
     return nx_run_server(&control);
 }

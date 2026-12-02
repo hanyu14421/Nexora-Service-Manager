@@ -52,6 +52,7 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
   `User=` / `Group=`；多条 `ExecStartPre`；`Wants` 失败的结构化回执。
 - 二进制 Journal 格式、审计回放、转换历史、operation ID 异步完成查询。
 - 异步事件/转换队列：当前 START/STOP 在 Manager 线程内同步执行到终态。
+- `User=` / `Group=`、`KillMode=mixed/none`、`PartOf/BindsTo`、Timer/Socket Unit。
 - `daemon-reload` 的增量 diff 输出、Unit 改名/依赖重排后的运行中实例迁移。
 - 正式 Test Suite、Fuzz、CI、Clang / musl / 多架构 / sanitizer 验证。
 
@@ -81,6 +82,9 @@ GCC 11/12 尚未把 `c23` 暴露为 `c_std` 取值，需用 `c2x` 兜底；正�
 `NDEBUG` 删除安全检查）。
 
 ## 运行
+
+开机启动清单：`NX_BOOT_DIR`（默认 `/etc/nexora/boot`）中的文件名即 Unit 名，Manager 启动时逐个拉起；
+`nx-ctl enable/disable` 增删该文件，不改变当前运行状态。
 
 ```sh
 # 单元目录（目录、单个 .service 或旧式 name=/abs/path 行文件均接受）
@@ -124,7 +128,7 @@ RestartSec=1s
 | 段 | 键 | 说明 |
 |---|---|---|
 | `[Unit]` | `Description` | 最长 95 字符 |
-| | `Requires` / `Wants` / `After` | 空格分隔，各最多 4 个；被引用 Unit 必须存在 |
+| | `Requires` / `Wants` / `After` / `Before` | 空格分隔，各最多 4 个；被引用 Unit 必须存在；`Before` 参与启动排序 |
 | `[Service]` | `Type` | `simple`（默认）/ `exec` / `oneshot` / `forking` / `notify` |
 | | `ExecStart` | 必填，首个 token 必须绝对路径，最多 8 个参数 |
 | | `ExecStartPre` / `ExecStartPost` / `ExecStop` / `ExecStopPost` / `ExecReload` | 可选，各一条 |
@@ -132,8 +136,10 @@ RestartSec=1s
 | | `PIDFile` | 仅 `forking`：绝对路径，读单个 PID |
 | | `WorkingDirectory` | 绝对路径 |
 | | `Environment` | `KEY=VALUE`，空格分隔，最多 8 条 |
+| | `EnvironmentFile` | 绝对路径；文件内 `KEY=VALUE` 覆盖同名 `Environment` |
 | | `TimeoutStartSec` | `0..60s`；`0` 表示 simple/exec 不等待就绪，非 0 时等待该窗口确认没有立即退出（超窗仍存活即启动成功） |
 | | `TimeoutStopSec` | `1..60s`，默认 `2s` |
+| | `KillMode` | `control-group`（默认）/ `process`（只停主进程，残留子进程不清理） |
 | | `KillSignal` | `TERM`（默认）/ `INT` / `QUIT` / `HUP` / `KILL` / `USR1` / `USR2`，可带 `SIG` 前缀 |
 | | `Restart` | `none` / `on-failure` / `always` |
 | | `RestartSec` | `1..60s`，默认 `1s` |
@@ -173,6 +179,9 @@ nx-ctl [--socket PATH] [--timeout MS] COMMAND [UNIT]
 | `try-restart UNIT` | 仅 RUNNING 时重启，否则幂等空操作 |
 | `inspect UNIT` | 生命周期、操作/相位、资源与重启预算的结构化一行 |
 | `failures` | 列出全部 FAILED Unit 及阶段/错误码/代次 |
+| `list-dependencies UNIT` | 输出 requires/wants/after/before |
+| `enable UNIT` / `disable UNIT` | 维护开机启动清单（`NX_BOOT_DIR`，默认 `/etc/nexora/boot`） |
+| `is-enabled UNIT` | 打印 enabled/disabled，仅 enabled 返回 0 |
 
 状态行示例：
 
