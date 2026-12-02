@@ -125,6 +125,10 @@ static bool nx_notify_recv(int fd, int *sender_pid, char *text, size_t cap)
     text[got] = '\0';
 
     *sender_pid = 0;
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wsign-compare"
+#endif
     for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg); cmsg != nullptr;
          cmsg = CMSG_NXTHDR(&msg, cmsg)) {
         if (cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_CREDENTIALS) {
@@ -134,6 +138,9 @@ static bool nx_notify_recv(int fd, int *sender_pid, char *text, size_t cap)
             break;
         }
     }
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
     return true;
 }
 
