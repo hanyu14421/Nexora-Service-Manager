@@ -1,0 +1,135 @@
+# Nexora 服务生命周期契约（基础版）
+
+本文是 Nexora Service Manager 当前实现的**事实契约**。它描述“代码现在保证什么”，
+不是 systemd 兼容清单；与 systemd 同名并不代表行为等价。设计沿革见 Issue #1，
+实现与缺陷见 Issue #2。
+
+## 1. 三层模型
+
+- **主状态（Current State）**：`STOPPED / STARTING / RUNNING / STOPPING / FAILED`，
+  由状态机唯一持有，任何时刻只有一个值。
+- **期望状态（Desired State）**：`STOPPED / RUNNING`，表达调度意图，不等于事实。
+- **操作（Operation）与相位（Phase）**：`START / STOP / RESTART / RELOAD / NONE` 与
+  `VALIDATE … STOP_COMPLETE`。相位只描述当前操作进度，不参与主状态判定。
+
+对外展示的 `active= / sub= / result=` 是派生视图，不是第二套状态。派生规则见第 6 节。
+
+## 2. 主状态转换表（唯一合法集合）
+
+| 当前 | 事件 | 结果 | 守卫 |
+|---|---|---|---|
+| STOPPED | START_REQUESTED | STARTING | — |
+| STARTING | START_REQUESTED | STARTING（幂等） | — |
+| STARTING | READY_CONFIRMED | RUNNING | — |
+| STARTING | START_FAILED / START_TIMEOUT / DEPENDENCY_FAILED | FAILED | — |
+| STARTING | STOP_REQUESTED | STOPPING | — |
+| RUNNING | START_REQUESTED | RUNNING（幂等） | — |
+| RUNNING | STOP_REQUESTED | STOPPING | — |
+| RUNNING | RUNTIME_EXIT | FAILED | — |
+| RUNNING | CLEAN_EXIT（exit 0 且 `Restart=always`） | STOPPED（`desired` 保持 RUNNING） | — |
+| STOPPING | START_REQUESTED | STOPPING，置 `restart_after_stop` | — |
+| STOPPING | STOP_REQUESTED | STOPPING（幂等） | — |
+| STOPPING | STOP_COMPLETED | STOPPED | — |
+| STOPPING | CLEANUP_FAILED | FAILED | — |
+| FAILED | CLEANUP_COMPLETED | FAILED（只清 `cleanup_pending`） | — |
+| FAILED | RETRY_REQUESTED | STARTING | 无清理待办 |
+| FAILED | RESET_REQUESTED | STOPPED | 无清理待办 |
+
+表外组合一律 `NX_ERR_ILLEGAL_TRANSITION`，不静默兜底、不“看起来成功”。
+
+副作用：START 置 `desired=RUNNING`；STOP 置 `desired=STOPPED`；从 STOPPING 收到的 START
+只记录重启意图；STOP_COMPLETED 清失败信息与 `cleanup_pending`；失败事件写
+`failure_stage`/`failure_code` 并置 `cleanup_pending`。
+
+## 3. 操作仲裁
+
+- 同一 Unit 同一时刻只有一个操作在跑（`busy`），由 Manager 串行执行，不存在并发交错。
+- 每次操作 `generation+1`；退出、清理、钩子结果都带代次校验，旧代次只被丢弃。
+- 重复 START/RUNNING、重复 STOP/STOPPING 是幂等；冲突请求（STARTING 收到 STOP、
+  STOPPING 收到 START）按第 2 节表处理，不新开第二个操作。
+- 请求失败、客户端断连、响应超时只影响该次 IPC 交互；Unit 状态只由状态机事件推进。
+- `restart` 不是第三套启停实现：先完成 STOP 子操作，再执行 START 子操作。
+
+## 4. 启动/停止相位
+
+Start：`VALIDATE → WAIT_DEPS → PREPARE → EXEC_START → WAIT_READY → START_COMPLETE`。
+Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP → RELEASE → STOP_COMPLETE`。
+
+不适用阶段按 Type 跳过，但进入/退出条件固定：
+
+- `simple/exec`：进程创建成功即候选就绪；`TimeoutStartSec>0` 时等待该窗口确认没有立即退出，
+  超窗仍存活视为成功。
+- `oneshot`：退出码 0 且 `RemainAfterExit=yes` → RUNNING（无进程）；否则走完整停止相位回 STOPPED。
+- `forking`：父进程退出 0 后读 `PIDFile` 收养目标进程，目标进程不是 Manager 子进程。
+- `notify`：只接受主进程 pid 的 `READY=1`；超时或来源不符 → FAILED。
+
+## 5. 依赖模型（Nexora 自己的选择）
+
+当前采用**强包含模型**，而不是 Dinit 式激活引用计数：
+
+- 启动：先按 `Requires ∪ Wants` 闭包 + `After` 拓扑顺序启动依赖；`Requires` 失败即整体失败，
+  `Wants` 失败只记录不阻断。`Requires` 环在加载期整批拒绝，`After` 环在启动期拒绝。
+- 停止：按反向 `Requires` 先停依赖者，再停被依赖者。也就是说“依赖者不能比依赖活得久”。
+- 显式启动依赖不会因为启动者停止而自动停止；但停止被依赖者会先停所有未停止的依赖者。
+- 不实现 `PartOf`/`BindsTo`/激活引用计数/多激活来源。需要共享依赖时，各依赖者各自持有
+  强包含关系，停止共享依赖会停掉全部依赖者，这是本模型的明确取舍。
+
+## 6. 外部视图映射
+
+`active`：`active`（RUNNING）、`activating`（STARTING）、`deactivating`（STOPPING）、
+`failed`（FAILED）、`inactive`（STOPPED）。
+
+`sub`：`dead`、`start-pre`、`start`、`start-post`、`running`、`exited`（oneshot+Remain）、
+`stop`、`stop-sigterm`、`stop-sigkill`、`final-sigterm`、`failed`。由主状态 + 相位 + 是否有进程派生。
+
+`result`：`success / start / exit / dependency / cleanup`，由 `failure_stage` 派生，附 `failure_code`。
+
+视图只读，不参与任何转换判断；`state=` 始终是内部事实。
+
+## 7. 进程、资源与清理
+
+- 进程身份 = `pid + /proc/<pid>/stat starttime`，防 PID 复用。
+- 非 forking 服务独立进程组，停止按组 TERM（`KillSignal`，默认 TERM）→ KILL；
+  forking 收养进程只对单 PID 发信号，按 starttime 存活状态等待。
+- 可选 cgroup v2 归属（`NX_CGROUP_ROOT` 可覆盖），不能创建/attach 时回退进程组语义。
+- 清理屏障：`has_process=false`、进程组消失、cgroup 为空，三者同时成立才允许
+  `CLEANUP_COMPLETED`；否则 `cleanup_pending` 阻止重新 START。
+- 停止成功后关闭 notify fd 并 unlink socket 路径；Manager 退出时销毁自建 cgroup。
+- 运行期退出由每轮 `waitpid(-1)` 回收；本 Unit 主进程退出暂存后按代次消费，其它孤儿直接回收。
+
+## 8. 失败、重试与限流
+
+- 失败阶段：`START / RUNTIME / DEPENDENCY / STOP_CLEANUP`；`FAILED` 保留阶段、错误码与代次。
+- `FAILED` 不会被 START/STOP 静默覆盖；`reset-failed` 与 RESTART 的 RETRY 路径必须先满足
+  “无进程、无清理待办”。
+- 重启策略：`none / on-failure / always` + `RestartSec`。干净退出（exit 0）在 `always` 下不记
+  `FAILED`，而是回 `STOPPED` 且保持 `desired=RUNNING`，由重启调度重新拉起；非 `always` 时干净退出
+  按 inactive 处理并清空重启意图。非零退出或信号退出记 `FAILED/RUNTIME`。
+- 限流：`StartLimitBurst`（默认 5）在 `StartLimitIntervalSec`（默认 10s）内用完即放弃，
+  置 `FAILED`、`desired=STOPPED`；窗口滑过计数归零；`0` 表示不限流（会无限重启）。
+- `reset-failed` 清失败、计数、窗口与重启意图，不改变代次（它不是一次生命周期操作）。
+
+## 9. 配置重载
+
+`daemon-reload` 先把来源解析到临时注册表并整批校验依赖，再合并；失败整批拒绝。
+同名只换定义，目录来源支持增删，运行中 Unit 不允许改 `Type`，操作中 Unit 不允许替换。
+替换定义只影响后续操作（下一次 ExecStart、后续 ExecStop/TimeoutStopSec），不重启当前实例。
+
+## 10. 明确不做（当前版本）
+
+- 不做 systemd 全量兼容：无 `PartOf/BindsTo`、Condition/Assert、`User/Group`、
+  `EnvironmentFile`、`KillMode`、socket activation、Timer/Path Unit、`enable/disable`。
+- 不是 PID 1：不接管全系统 reaper、不做关机/重启协调与服务会话初始化。
+- 无资源记账（`MemoryMax` 等）与资源账本持久化。
+- **控制面是同步的**：一次 START/STOP 在 Manager 线程内执行到终态（含钩子与就绪等待），
+  期间不推进其它 Unit 的 tick。Issue #1 的异步事件队列/转换队列尚未实现；这是当前
+  语义的已知边界，不是“已经具备”的能力。
+- 无转换历史、操作审计、请求 ID、Fuzz/正式测试套件。
+
+## 11. 诊断命令
+
+- `nx-ctl status/show`：一行事实（含派生视图）。
+- `nx-ctl inspect UNIT`：状态、期望态、代次、操作/相位、类型、策略、重启预算、
+  pid/pgid、清理标志、失败阶段/码、cgroup/notify 路径、派生视图。
+- `nx-ctl failures`：列出全部 `FAILED` Unit 及阶段/码/代次。
+- `nx-ctl try-restart UNIT`：仅 RUNNING 时重启，否则幂等空操作。

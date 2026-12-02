@@ -107,7 +107,7 @@ void nx_unit_definition_rebind(nx_unit_definition *definition)
 {
     nx_unit_command *commands[] = {
         &definition->exec_start, &definition->exec_start_pre, &definition->exec_start_post,
-        &definition->exec_stop, &definition->exec_reload,
+        &definition->exec_stop, &definition->exec_stop_post, &definition->exec_reload,
     };
     for (size_t c = 0; c < sizeof commands / sizeof commands[0]; ++c) {
         nx_unit_command *command = commands[c];

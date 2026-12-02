@@ -31,6 +31,7 @@ typedef struct {
 typedef struct {
     const nx_spawn_config *exec_stop;
     int stop_timeout_ms;
+    int kill_signal;
 } nx_stop_params;
 
 typedef struct {

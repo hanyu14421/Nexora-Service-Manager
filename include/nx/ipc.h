@@ -23,7 +23,10 @@ typedef enum {
     NX_IPC_OP_RELOAD,
     NX_IPC_OP_LIST,
     NX_IPC_OP_RESET,
-    NX_IPC_OP_DAEMON_RELOAD
+    NX_IPC_OP_DAEMON_RELOAD,
+    NX_IPC_OP_INSPECT,
+    NX_IPC_OP_FAILURES,
+    NX_IPC_OP_TRY_RESTART
 } nx_ipc_op;
 
 typedef enum {

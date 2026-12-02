@@ -6,6 +6,7 @@
 设计基线见 [Issue #1](https://github.com/hanyu14421/Nexora-Service-Manager/issues/1)：
 Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，控制面为 `nx-ctl`。
 实现与缺陷记录见 [Issue #2](https://github.com/hanyu14421/Nexora-Service-Manager/issues/2)。
+当前实现的完整生命周期契约见 [`docs/semantics.md`](docs/semantics.md)。
 
 > 当前是可运行的实现，不是生产级 PID 1。已实现能力与未实现清单都写在下面，
 > 没有经过正式 Test Suite / Fuzz / CI 验收，自测结论仅代表实现方手工验证。
@@ -15,7 +16,8 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 - **五态生命周期**：`STOPPED / STARTING / RUNNING / STOPPING / FAILED`，17 条显式转换规则，
   非法转换一律拒绝并保留现场（不做"看起来成功"的兜底）。
 - **Service 类型**：`Type=simple / exec / oneshot / forking / notify`。
-- **Exec 钩子**：`ExecStartPre`、`ExecStartPost`、`ExecStop`、`ExecReload`（各自独立超时）。
+- **Exec 钩子**：`ExecStartPre`、`ExecStartPost`、`ExecStop`、`ExecStopPost`、`ExecReload`
+  （各自独立超时；ExecStopPost 在停止完成后执行，失败只记录不改变停止结果）。
 - **进程身份**：`pid + /proc/<pid>/stat starttime`，防 PID 复用；forking 的目标进程用
   `PIDFile` 收养，不建立错误父子关系。
 - **依赖**：`Requires` / `Wants` / `After`。依赖闭包用 C++17 图模块做拓扑排序（After 边），
@@ -25,7 +27,7 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
   按代次消费，非本管理器子进程的孤儿直接回收并记录），再用 starttime 存活校验补收养进程
   （forking 的 PIDFile 目标不是本管理器的子进程）。干净退出回 `STOPPED`，非零退出/信号进 `FAILED`。
 - **进程树清理**：`Type` 非 forking 的服务以 `setpgid` 建立独立进程组，停止时对整组
-  TERM→KILL，并等组内全部进程消失才算 `STOP_COMPLETE`；forking 收养进程只对单 PID 发信号
+  按 `KillSignal`（默认 TERM）→KILL，并等组内全部进程消失才算 `STOP_COMPLETE`；forking 收养进程只对单 PID 发信号
   （不会误杀同组无关进程），按实际存活状态等待退出。运行期主进程退出后，残留组员先被清理，
   再进入重启/失败判定。
 - **cgroup 归属（可选）**：cgroup v2 根（默认 `/sys/fs/cgroup`，可用 `NX_CGROUP_ROOT` 覆盖）
@@ -48,7 +50,8 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
   且 attach 与进程退出存在竞态（见下方已知限制）。
 - Socket / Timer / Path 等其它 Unit 类型；`Type=notify-reload`；`EnvironmentFile`；
   `User=` / `Group=`；多条 `ExecStartPre`；`Wants` 失败的结构化回执。
-- 二进制 Journal 格式、审计回放、operation ID 异步完成查询。
+- 二进制 Journal 格式、审计回放、转换历史、operation ID 异步完成查询。
+- 异步事件/转换队列：当前 START/STOP 在 Manager 线程内同步执行到终态。
 - `daemon-reload` 的增量 diff 输出、Unit 改名/依赖重排后的运行中实例迁移。
 - 正式 Test Suite、Fuzz、CI、Clang / musl / 多架构 / sanitizer 验证。
 
@@ -124,13 +127,14 @@ RestartSec=1s
 | | `Requires` / `Wants` / `After` | 空格分隔，各最多 4 个；被引用 Unit 必须存在 |
 | `[Service]` | `Type` | `simple`（默认）/ `exec` / `oneshot` / `forking` / `notify` |
 | | `ExecStart` | 必填，首个 token 必须绝对路径，最多 8 个参数 |
-| | `ExecStartPre` / `ExecStartPost` / `ExecStop` / `ExecReload` | 可选，各一条 |
+| | `ExecStartPre` / `ExecStartPost` / `ExecStop` / `ExecStopPost` / `ExecReload` | 可选，各一条 |
 | | `RemainAfterExit` | 仅 `oneshot`：成功退出后保持 RUNNING（无进程） |
 | | `PIDFile` | 仅 `forking`：绝对路径，读单个 PID |
 | | `WorkingDirectory` | 绝对路径 |
 | | `Environment` | `KEY=VALUE`，空格分隔，最多 8 条 |
 | | `TimeoutStartSec` | `0..60s`；`0` 表示 simple/exec 不等待就绪，非 0 时等待该窗口确认没有立即退出（超窗仍存活即启动成功） |
 | | `TimeoutStopSec` | `1..60s`，默认 `2s` |
+| | `KillSignal` | `TERM`（默认）/ `INT` / `QUIT` / `HUP` / `KILL` / `USR1` / `USR2`，可带 `SIG` 前缀 |
 | | `Restart` | `none` / `on-failure` / `always` |
 | | `RestartSec` | `1..60s`，默认 `1s` |
 | | `StartLimitBurst` | `1..32`，默认 `5` |
@@ -166,12 +170,17 @@ nx-ctl [--socket PATH] [--timeout MS] COMMAND [UNIT]
 | `reload UNIT` | 执行 `ExecReload`，状态与代次不变 |
 | `reset-failed UNIT` | 清理完成后清除 `FAILED` 与限流计数，回到 `STOPPED` |
 | `daemon-reload` | 重新读取单元来源并原子替换定义（不重启任何服务） |
+| `try-restart UNIT` | 仅 RUNNING 时重启，否则幂等空操作 |
+| `inspect UNIT` | 生命周期、操作/相位、资源与重启预算的结构化一行 |
+| `failures` | 列出全部 FAILED Unit 及阶段/错误码/代次 |
 
 状态行示例：
 
 ```
-name=demo state=RUNNING desired=RUNNING gen=3 type=simple policy=on-failure restarts=0
+name=demo state=RUNNING desired=RUNNING gen=3 type=simple policy=on-failure restarts=0 active=active sub=running result=success
 ```
+
+`active= / sub= / result=` 是派生展示视图（映射规则见 `docs/semantics.md`），不参与状态机判定。
 
 失败时额外带 `stage=`（`START` / `RUNTIME` / `STOP` / `CLEANUP`）。
 

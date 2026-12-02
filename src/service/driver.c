@@ -188,6 +188,9 @@ static nx_status nx_finish_oneshot(nx_service_instance *instance,
     if (status != NX_STATUS_OK) {
         return status;
     }
+    if (stop_params != NULL && stop_params->kill_signal > 0 && instance->pgid > 0) {
+        (void)nx_runtime_kill_group(instance->pgid, stop_params->kill_signal);
+    }
     status = nx_step(instance, NX_PHASE_WAIT_EXIT);
     if (status != NX_STATUS_OK) {
         return status;
@@ -423,8 +426,11 @@ nx_status nx_service_instance_stop(nx_service_instance *instance,
     }
 
     if (instance->has_process && nx_runtime_is_alive(&instance->process)) {
-        status = instance->pgid > 0 ? nx_runtime_kill_group(instance->pgid, SIGTERM)
-                                    : nx_runtime_signal(&instance->process, SIGTERM);
+        const int signal_number = params != NULL && params->kill_signal > 0
+                                      ? params->kill_signal
+                                      : SIGTERM;
+        status = instance->pgid > 0 ? nx_runtime_kill_group(instance->pgid, signal_number)
+                                    : nx_runtime_signal(&instance->process, signal_number);
         if (status == NX_ERR_NO_SUCH_PROCESS || status == NX_ERR_STALE_INSTANCE) {
             status = NX_STATUS_OK;
         }

@@ -32,7 +32,10 @@ static void print_usage(FILE *out)
     fputs("  restart UNIT        stop (if needed) then start\n", out);
     fputs("  reload UNIT         run ExecReload without restarting\n", out);
     fputs("  reset-failed UNIT   clear FAILED state after cleanup is complete\n", out);
-    fputs("  daemon-reload       re-read unit source and swap definitions atomically\n\n", out);
+    fputs("  daemon-reload       re-read unit source and swap definitions atomically\n", out);
+    fputs("  try-restart UNIT    restart only when currently RUNNING, otherwise no-op\n", out);
+    fputs("  inspect UNIT        print lifecycle, phase, resources and restart budget\n", out);
+    fputs("  failures            list units currently FAILED with stage/code\n\n", out);
     fputs("Options:\n", out);
     fputs("  -s, --socket PATH   management socket path\n", out);
     fputs("  --timeout MS        client deadline (1..60000, default 15000)\n", out);
@@ -84,6 +87,12 @@ static bool nx_parse_op(const char *command, nx_ipc_op *op)
         *op = NX_IPC_OP_RESET;
     } else if (strcmp(command, "daemon-reload") == 0) {
         *op = NX_IPC_OP_DAEMON_RELOAD;
+    } else if (strcmp(command, "inspect") == 0) {
+        *op = NX_IPC_OP_INSPECT;
+    } else if (strcmp(command, "failures") == 0) {
+        *op = NX_IPC_OP_FAILURES;
+    } else if (strcmp(command, "try-restart") == 0) {
+        *op = NX_IPC_OP_TRY_RESTART;
     } else {
         return false;
     }
@@ -206,7 +215,8 @@ int main(int argc, char **argv)
     const bool unit_required = op == NX_IPC_OP_START || op == NX_IPC_OP_STOP ||
                               op == NX_IPC_OP_RESTART || op == NX_IPC_OP_RELOAD ||
                               strcmp(command, "show") == 0 ||
-                              strcmp(command, "is-active") == 0 || op == NX_IPC_OP_RESET;
+                              strcmp(command, "is-active") == 0 || op == NX_IPC_OP_RESET ||
+                              op == NX_IPC_OP_INSPECT || op == NX_IPC_OP_TRY_RESTART;
     if (unit_required && request.unit[0] == '\0') {
         fputs("nx-ctl: unit name required\n", stderr);
         return NX_CTL_EXIT_USAGE;

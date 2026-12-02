@@ -164,6 +164,28 @@ static nx_status nx_add_environment(nx_unit_definition *definition, const char *
     return NX_STATUS_OK;
 }
 
+static nx_status nx_parse_signal(const char *value, int *out, char *detail, size_t detail_cap)
+{
+    static const struct {
+        const char *name;
+        int signal;
+    } signals[] = {
+        {"HUP", 1}, {"INT", 2}, {"QUIT", 3}, {"TERM", 15}, {"KILL", 9}, {"USR1", 10}, {"USR2", 12},
+    };
+    const char *name = value;
+    if (strncmp(name, "SIG", 3) == 0) {
+        name += 3;
+    }
+    for (size_t i = 0; i < sizeof signals / sizeof signals[0]; ++i) {
+        if (strcmp(name, signals[i].name) == 0) {
+            *out = signals[i].signal;
+            return NX_STATUS_OK;
+        }
+    }
+    (void)snprintf(detail, detail_cap, "unsupported KillSignal: %s", value);
+    return NX_ERR_INVALID_ARGUMENT;
+}
+
 static nx_status nx_parse_type(const char *value, nx_service_type *type,
                                char *error, size_t error_cap)
 {
@@ -194,6 +216,7 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
     nx_unit_definition definition;
     memset(&definition, 0, sizeof definition);
     definition.stop_timeout_ms = 2000;
+    definition.kill_signal = 15;
     definition.start_limit_burst = NX_UNIT_DEFAULT_START_LIMIT_BURST;
     definition.start_limit_interval_ms = NX_UNIT_DEFAULT_START_LIMIT_INTERVAL_MS;
     definition.type = NX_SVC_TYPE_SIMPLE;
@@ -333,6 +356,7 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
                    strcmp(line, "ExecStartPre") == 0 ||
                    strcmp(line, "ExecStartPost") == 0 ||
                    strcmp(line, "ExecStop") == 0 ||
+                   strcmp(line, "ExecStopPost") == 0 ||
                    strcmp(line, "ExecReload") == 0) {
             nx_unit_command *target = &definition.exec_start;
             const char *label = "ExecStart";
@@ -345,6 +369,9 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
             } else if (strcmp(line, "ExecStop") == 0) {
                 target = &definition.exec_stop;
                 label = "ExecStop";
+            } else if (strcmp(line, "ExecStopPost") == 0) {
+                target = &definition.exec_stop_post;
+                label = "ExecStopPost";
             } else if (strcmp(line, "ExecReload") == 0) {
                 target = &definition.exec_reload;
                 label = "ExecReload";
@@ -391,6 +418,8 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
             int stop_ms = 0;
             status = nx_parse_seconds_ms(value, 1, 60, &stop_ms, detail, sizeof detail);
             stop_seconds = stop_ms / 1000;
+        } else if (strcmp(line, "KillSignal") == 0) {
+            status = nx_parse_signal(value, &definition.kill_signal, detail, sizeof detail);
         } else if (strcmp(line, "Restart") == 0) {
             if (strcmp(value, "none") == 0) {
                 restart = NX_RESTART_NONE;

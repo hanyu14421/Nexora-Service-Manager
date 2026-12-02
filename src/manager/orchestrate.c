@@ -205,6 +205,7 @@ static nx_status nx_stop_self(nx_unit *unit)
     nx_stop_params params;
     memset(&params, 0, sizeof params);
     params.stop_timeout_ms = unit->definition.stop_timeout_ms;
+    params.kill_signal = unit->definition.kill_signal;
     nx_spawn_config stop_cfg;
     if (unit->definition.exec_stop.argc > 0) {
         nx_fill_config(&unit->definition.exec_stop, &unit->definition, &stop_cfg);
@@ -223,6 +224,19 @@ static nx_status nx_stop_self(nx_unit *unit)
         nx_cgroup_kill(unit->cgroup_path);
         nx_cgroup_destroy(unit->cgroup_path);
         unit->cgroup_path[0] = '\0';
+    }
+    if (status == NX_STATUS_OK && unit->definition.exec_stop_post.argc > 0 &&
+        unit->service.current == NX_SERVICE_STOPPED) {
+        nx_spawn_config cfg;
+        nx_fill_config(&unit->definition.exec_stop_post, &unit->definition, &cfg);
+        int32_t hook_code = 0;
+        const nx_status hook = nx_runtime_run_sync(&cfg, unit->instance.operation.generation,
+                                                  unit->definition.stop_timeout_ms, &hook_code);
+        if (hook != NX_STATUS_OK || hook_code != 0) {
+            fprintf(stderr, "nx-manager: %s: ExecStopPost failed (%s code=%d)\n",
+                    unit->definition.name, nx_service_status_name(hook), (int)hook_code);
+            (void)fflush(stderr);
+        }
     }
     nx_notify_release(unit);
     return status;
@@ -382,7 +396,10 @@ void nx_unit_supervise(nx_unit *unit, uint64_t now_ms)
         unit->restart_at_ms = 0;
         return;
     }
-    if (unit->service.current != NX_SERVICE_FAILED) {
+    const bool resumable = unit->service.current == NX_SERVICE_FAILED ||
+                           (unit->service.current == NX_SERVICE_STOPPED &&
+                            unit->service.desired == NX_DESIRED_RUNNING);
+    if (!resumable) {
         unit->restart_at_ms = 0;
         return;
     }
@@ -423,7 +440,8 @@ void nx_unit_supervise(nx_unit *unit, uint64_t now_ms)
         return;
     }
 
-    if (nx_service_apply(&unit->service, NX_EVENT_RESET_REQUESTED, 0) != NX_STATUS_OK) {
+    if (unit->service.current == NX_SERVICE_FAILED &&
+        nx_service_apply(&unit->service, NX_EVENT_RESET_REQUESTED, 0) != NX_STATUS_OK) {
         fprintf(stderr, "nx-manager: %s: auto restart rejected by state machine\n",
                 unit->definition.name);
         (void)fflush(stderr);
@@ -491,8 +509,16 @@ static void nx_detect_exit(nx_unit *unit)
     }
     (void)fflush(stderr);
 
-    /* 干净退出且非 Restart=always：按 inactive 处理，不消耗重启额度 */
     const bool clean = result == NX_REAP_EXITED && code == 0;
+    if (clean && unit->definition.restart_policy == NX_RESTART_ALWAYS) {
+        unit->run_since_ms = 0;
+        if (nx_service_apply(&unit->service, NX_EVENT_CLEAN_EXIT, code) != NX_STATUS_OK) {
+            fprintf(stderr, "nx-manager: %s: clean exit rejected by state machine\n",
+                    unit->definition.name);
+            (void)fflush(stderr);
+        }
+        return;
+    }
     if (clean && unit->definition.restart_policy != NX_RESTART_ALWAYS) {
         unit->run_since_ms = 0;
         unit->restart_at_ms = 0;

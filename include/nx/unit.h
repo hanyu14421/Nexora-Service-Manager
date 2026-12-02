@@ -41,6 +41,7 @@ typedef struct {
     char pid_file[NX_UNIT_ARG_MAX];
     int ready_timeout_ms;
     int stop_timeout_ms;
+    int kill_signal;
     nx_restart_policy restart_policy;
     int restart_delay_ms;
     int start_limit_burst;
@@ -50,6 +51,7 @@ typedef struct {
     nx_unit_command exec_start_pre;
     nx_unit_command exec_start_post;
     nx_unit_command exec_stop;
+    nx_unit_command exec_stop_post;
     nx_unit_command exec_reload;
 
     char env[NX_UNIT_ENV_MAX][NX_UNIT_ARG_MAX];

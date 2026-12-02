@@ -6,6 +6,7 @@
 #include <nx/control.h>
 #include <nx/ipc.h>
 #include <nx/service.h>
+#include <nx/operation.h>
 #include <nx/unit.h>
 #include <nx/version.h>
 
@@ -89,11 +90,82 @@ static nx_ipc_response nx_err(nx_ipc_code code, const char *message)
     return response;
 }
 
+static const char *nx_active_view(const nx_unit *unit)
+{
+    switch (unit->service.current) {
+    case NX_SERVICE_STARTING:
+        return "activating";
+    case NX_SERVICE_RUNNING:
+        return "active";
+    case NX_SERVICE_STOPPING:
+        return "deactivating";
+    case NX_SERVICE_FAILED:
+        return "failed";
+    case NX_SERVICE_STOPPED:
+    default:
+        return "inactive";
+    }
+}
+
+static const char *nx_sub_view(const nx_unit *unit)
+{
+    switch (unit->service.current) {
+    case NX_SERVICE_STARTING:
+        switch (unit->instance.operation.phase) {
+        case NX_PHASE_EXEC_START:
+            return "start";
+        case NX_PHASE_START_COMPLETE:
+            return "start-post";
+        default:
+            return "start-pre";
+        }
+    case NX_SERVICE_RUNNING:
+        return unit->instance.has_process ? "running" : "exited";
+    case NX_SERVICE_STOPPING:
+        switch (unit->instance.operation.phase) {
+        case NX_PHASE_SEND_TERM:
+        case NX_PHASE_WAIT_EXIT:
+            return "stop-sigterm";
+        case NX_PHASE_SEND_KILL:
+        case NX_PHASE_REAP:
+            return "stop-sigkill";
+        case NX_PHASE_RELEASE:
+        case NX_PHASE_STOP_COMPLETE:
+            return "final-sigterm";
+        default:
+            return "stop";
+        }
+    case NX_SERVICE_FAILED:
+        return "failed";
+    case NX_SERVICE_STOPPED:
+    default:
+        return "dead";
+    }
+}
+
+static const char *nx_result_view(const nx_unit *unit)
+{
+    switch (unit->service.failure_stage) {
+    case NX_FAILURE_START:
+        return "start";
+    case NX_FAILURE_RUNTIME:
+        return "exit";
+    case NX_FAILURE_DEPENDENCY:
+        return "dependency";
+    case NX_FAILURE_STOP_CLEANUP:
+        return "cleanup";
+    case NX_FAILURE_NONE:
+    default:
+        return "success";
+    }
+}
+
 static void nx_status_payload(const nx_unit *unit, char *payload, size_t cap)
 {
     if (unit->service.current == NX_SERVICE_FAILED) {
         (void)snprintf(payload, cap,
-                       "name=%s state=%s desired=%s stage=%s gen=%llu type=%s policy=%s restarts=%u",
+                       "name=%s state=%s desired=%s stage=%s gen=%llu type=%s policy=%s restarts=%u"
+                       " active=%s sub=%s result=%s",
                        unit->definition.name,
                        nx_service_state_name(unit->service.current),
                        nx_service_desired_name(unit->service.desired),
@@ -101,18 +173,21 @@ static void nx_status_payload(const nx_unit *unit, char *payload, size_t cap)
                        (unsigned long long)unit->instance.operation.generation,
                        nx_type_name(unit->definition.type),
                        nx_restart_policy_name(unit->definition.restart_policy),
-                       unit->auto_restarts);
+                       unit->auto_restarts,
+                       nx_active_view(unit), nx_sub_view(unit), nx_result_view(unit));
         return;
     }
     (void)snprintf(payload, cap,
-                   "name=%s state=%s desired=%s gen=%llu type=%s policy=%s restarts=%u",
+                   "name=%s state=%s desired=%s gen=%llu type=%s policy=%s restarts=%u"
+                   " active=%s sub=%s result=%s",
                    unit->definition.name,
                    nx_service_state_name(unit->service.current),
                    nx_service_desired_name(unit->service.desired),
                    (unsigned long long)unit->instance.operation.generation,
                    nx_type_name(unit->definition.type),
                    nx_restart_policy_name(unit->definition.restart_policy),
-                   unit->auto_restarts);
+                   unit->auto_restarts,
+                   nx_active_view(unit), nx_sub_view(unit), nx_result_view(unit));
 }
 
 static nx_ipc_response nx_operation_result(const nx_unit *unit, nx_status status,
@@ -184,6 +259,72 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
         return nx_ok(payload);
     }
 
+    case NX_IPC_OP_INSPECT: {
+        if (control == NULL) {
+            return nx_err(NX_IPC_ERR_MANAGER, "no control context");
+        }
+        if (request->unit[0] == '\0') {
+            return nx_err(NX_IPC_ERR_BAD_REQUEST, "unit name is required");
+        }
+        nx_unit *unit = nx_unit_find(&control->registry, request->unit);
+        if (unit == NULL) {
+            return nx_err(NX_IPC_ERR_MANAGER, "unknown unit");
+        }
+        char payload[NX_IPC_PAYLOAD_MAX];
+        (void)snprintf(payload, sizeof payload,
+                       "name=%s state=%s desired=%s gen=%llu op=%s phase=%s type=%s "
+                       "policy=%s restarts=%u/%d pid=%d pgid=%d hasproc=%d "
+                       "cleanup=%d stage=%s code=%d cgroup=%s notify=%s active=%s sub=%s result=%s",
+                       unit->definition.name, nx_service_state_name(unit->service.current),
+                       nx_service_desired_name(unit->service.desired),
+                       (unsigned long long)unit->instance.operation.generation,
+                       nx_operation_kind_name(unit->instance.operation.kind),
+                       nx_operation_phase_name(unit->instance.operation.phase),
+                       nx_type_name(unit->definition.type),
+                       nx_restart_policy_name(unit->definition.restart_policy),
+                       unit->auto_restarts, unit->definition.start_limit_burst,
+                       unit->instance.has_process ? (int)unit->instance.process.pid : 0,
+                       unit->instance.pgid, unit->instance.has_process ? 1 : 0,
+                       unit->service.cleanup_pending ? 1 : 0,
+                       nx_service_failure_stage_name(unit->service.failure_stage),
+                       (int)unit->service.failure_code,
+                       unit->cgroup_path[0] != '\0' ? unit->cgroup_path : "-",
+                       unit->notify_path[0] != '\0' ? unit->notify_path : "-",
+                       nx_active_view(unit), nx_sub_view(unit), nx_result_view(unit));
+        return nx_ok(payload);
+    }
+
+    case NX_IPC_OP_FAILURES: {
+        if (control == NULL) {
+            return nx_err(NX_IPC_ERR_MANAGER, "no control context");
+        }
+        char payload[NX_IPC_PAYLOAD_MAX];
+        size_t used = 0;
+        unsigned failed = 0;
+        payload[0] = '\0';
+        for (unsigned i = 0; i < control->registry.count; ++i) {
+            const nx_unit *unit = &control->registry.units[i];
+            if (unit->service.current != NX_SERVICE_FAILED) {
+                continue;
+            }
+            const int written = snprintf(payload + used, sizeof payload - used,
+                                         "%s%s(%s/%d/gen=%llu)", failed == 0 ? "failed=" : ",",
+                                         unit->definition.name,
+                                         nx_service_failure_stage_name(unit->service.failure_stage),
+                                         (int)unit->service.failure_code,
+                                         (unsigned long long)unit->instance.operation.generation);
+            if (written < 0 || (size_t)written >= sizeof payload - used) {
+                return nx_err(NX_IPC_ERR_MANAGER, "failure list too long");
+            }
+            used += (size_t)written;
+            failed += 1;
+        }
+        if (failed == 0) {
+            return nx_ok("failed=0");
+        }
+        return nx_ok(payload);
+    }
+
     case NX_IPC_OP_LIST: {
         if (control == NULL) {
             return nx_err(NX_IPC_ERR_MANAGER, "no control context");
@@ -227,7 +368,8 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
     case NX_IPC_OP_STOP:
     case NX_IPC_OP_RESTART:
     case NX_IPC_OP_RELOAD:
-    case NX_IPC_OP_RESET: {
+    case NX_IPC_OP_RESET:
+    case NX_IPC_OP_TRY_RESTART: {
         if (control == NULL) {
             return nx_err(NX_IPC_ERR_MANAGER, "no control context");
         }
@@ -262,9 +404,15 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
             action = "reload";
             break;
         case NX_IPC_OP_RESET:
-        default:
             status = nx_manager_reset_failed(control, unit);
             action = "reset-failed";
+            break;
+        case NX_IPC_OP_TRY_RESTART:
+        default:
+            if (unit->service.current == NX_SERVICE_RUNNING) {
+                status = nx_manager_restart_unit(control, unit);
+            }
+            action = "try-restart";
             break;
         }
         return nx_operation_result(unit, status, action);
