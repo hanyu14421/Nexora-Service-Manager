@@ -119,6 +119,9 @@ jobs:
                   apk add clang lld build-base meson ninja bash coreutils linux-headers
                   export CC=clang
                   export CXX=clang++
+                  export AR=llvm-ar
+                  export RANLIB=llvm-ranlib
+                  export LDFLAGS=-fuse-ld=lld
                 fi
               else
                 apk add base-devel llvm-clang llvm-clang-devel llvm-lld llvm-runtimes-devel meson ninja bash pkgconf
