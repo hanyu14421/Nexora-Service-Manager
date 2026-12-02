@@ -104,9 +104,9 @@ jobs:
           ARCH: ${{ matrix.arch }}
           BUILD_TYPE: ${{ matrix.buildtype }}
         run: |
-          docker run --rm \\
-            -e DISTRO -e COMPILER -e ARCH -e BUILD_TYPE \\
-            -v "$GITHUB_WORKSPACE:/work" -w /work \\
+          docker run --rm \
+            -e DISTRO -e COMPILER -e ARCH -e BUILD_TYPE \
+            -v "$GITHUB_WORKSPACE:/work" -w /work \
             "$IMAGE" sh -eu -c '
               apk update
 
