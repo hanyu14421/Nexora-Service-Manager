@@ -1,0 +1,216 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <nx/runtime.h>
+
+extern char **environ;
+
+/* 读 /proc/<pid>/stat 的第 22 个字段 starttime，用于区分 PID 复用。 */
+static bool nx_read_start_ticks(int pid, uint64_t *out)
+{
+    char path[64];
+    if (snprintf(path, sizeof path, "/proc/%d/stat", pid) < 0) {
+        return false;
+    }
+
+    FILE *file = fopen(path, "r");
+    if (file == NULL) {
+        return false;
+    }
+    char buffer[1024];
+    size_t count = fread(buffer, 1, sizeof buffer - 1, file);
+    (void)fclose(file);
+    if (count == 0) {
+        return false;
+    }
+    buffer[count] = '\0';
+
+    /* comm 字段可能含空格和括号，从最后一个 ')' 之后开始数第 3 个字段 */
+    char *last_paren = strrchr(buffer, ')');
+    if (last_paren == NULL) {
+        return false;
+    }
+
+    const char *cursor = last_paren + 1;
+    int field = 3;
+    int value_field = 22;
+    while (field <= value_field) {
+        while (*cursor == ' ' || *cursor == '\t') {
+            cursor++;
+        }
+        if (*cursor == '\0' || *cursor == '\n') {
+            return false;
+        }
+        const char *token = cursor;
+        while (*cursor != ' ' && *cursor != '\t' && *cursor != '\n' && *cursor != '\0') {
+            cursor++;
+        }
+        if (field == value_field) {
+            char *end = NULL;
+            unsigned long long value = strtoull(token, &end, 10);
+            if (end == token) {
+                return false;
+            }
+            *out = (uint64_t)value;
+            return true;
+        }
+        field++;
+    }
+    return false;
+}
+
+nx_status nx_runtime_spawn(const nx_spawn_config *cfg, uint64_t generation,
+                           nx_process_handle *out, int32_t *child_errno)
+{
+    if (cfg == NULL || cfg->argv == NULL || cfg->argv[0] == NULL || out == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (generation == 0) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (child_errno != NULL) {
+        *child_errno = 0;
+    }
+
+    int fds[2];
+    if (pipe(fds) != 0) {
+        return NX_ERR_SPAWN_FAILED;
+    }
+    if (fcntl(fds[1], F_SETFD, FD_CLOEXEC) != 0) {
+        (void)close(fds[0]);
+        (void)close(fds[1]);
+        return NX_ERR_SPAWN_FAILED;
+    }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        (void)close(fds[0]);
+        (void)close(fds[1]);
+        return NX_ERR_SPAWN_FAILED;
+    }
+
+    if (pid == 0) {
+        (void)close(fds[0]);
+        if (cfg->new_process_group && setpgid(0, 0) != 0) {
+            int err = errno;
+            (void)write(fds[1], &err, sizeof err);
+            _exit(127);
+        }
+        if (cfg->working_dir != NULL && chdir(cfg->working_dir) != 0) {
+            int err = errno;
+            (void)write(fds[1], &err, sizeof err);
+            _exit(127);
+        }
+        execve(cfg->argv[0], (char *const *)cfg->argv,
+               (char *const *)(cfg->envp != NULL ? cfg->envp : (const char *const *)environ));
+        int err = errno;
+        (void)write(fds[1], &err, sizeof err);
+        _exit(127);
+    }
+
+    (void)close(fds[1]);
+
+    int32_t exec_error = 0;
+    ssize_t got = 0;
+    do {
+        got = read(fds[0], &exec_error, sizeof exec_error);
+    } while (got < 0 && errno == EINTR);
+    (void)close(fds[0]);
+
+    if (got > 0) {
+        int status = 0;
+        (void)waitpid(pid, &status, 0);
+        if (child_errno != NULL) {
+            *child_errno = exec_error;
+        }
+        return NX_ERR_EXEC_FAILED;
+    }
+
+    uint64_t start_ticks = 0;
+    if (!nx_read_start_ticks((int)pid, &start_ticks)) {
+        (void)kill(pid, SIGKILL);
+        int status = 0;
+        (void)waitpid(pid, &status, 0);
+        return NX_ERR_SPAWN_FAILED;
+    }
+
+    out->pid = (int)pid;
+    out->start_ticks = start_ticks;
+    out->generation = generation;
+    return NX_STATUS_OK;
+}
+
+bool nx_runtime_is_alive(const nx_process_handle *handle)
+{
+    if (handle == NULL || handle->pid <= 0 || handle->start_ticks == 0) {
+        return false;
+    }
+    uint64_t current = 0;
+    if (!nx_read_start_ticks(handle->pid, &current)) {
+        return false;
+    }
+    return current == handle->start_ticks;
+}
+
+nx_status nx_runtime_signal(const nx_process_handle *handle, int sig)
+{
+    if (handle == NULL || handle->pid <= 0 || handle->start_ticks == 0) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+
+    uint64_t current = 0;
+    if (!nx_read_start_ticks(handle->pid, &current)) {
+        return NX_ERR_NO_SUCH_PROCESS;
+    }
+    if (current != handle->start_ticks) {
+        return NX_ERR_STALE_INSTANCE;
+    }
+
+    if (kill(handle->pid, sig) != 0) {
+        return errno == ESRCH ? NX_ERR_NO_SUCH_PROCESS : NX_ERR_SIGNAL_FAILED;
+    }
+    return NX_STATUS_OK;
+}
+
+nx_status nx_runtime_reap(const nx_process_handle *handle, nx_reap_result *result, int32_t *exit_code)
+{
+    if (handle == NULL || result == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+
+    int status = 0;
+    pid_t reaped = waitpid(handle->pid, &status, WNOHANG);
+    if (reaped == 0) {
+        *result = NX_REAP_RUNNING;
+        return NX_STATUS_OK;
+    }
+    if (reaped < 0) {
+        return errno == ECHILD ? NX_ERR_NO_SUCH_PROCESS : NX_ERR_REAP_FAILED;
+    }
+
+    if (WIFEXITED(status)) {
+        *result = NX_REAP_EXITED;
+        if (exit_code != NULL) {
+            *exit_code = WEXITSTATUS(status);
+        }
+        return NX_STATUS_OK;
+    }
+    if (WIFSIGNALED(status)) {
+        *result = NX_REAP_SIGNALED;
+        if (exit_code != NULL) {
+            *exit_code = WTERMSIG(status);
+        }
+        return NX_STATUS_OK;
+    }
+
+    *result = NX_REAP_RUNNING;
+    return NX_STATUS_OK;
+}
