@@ -1,0 +1,78 @@
+name: static-analysis
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: static-analysis-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gcc-analyzer:
+    name: GCC -fanalyzer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc g++ meson ninja-build
+
+      - name: Configure with GCC analyzer
+        env:
+          CC: gcc
+          CXX: g++
+          CFLAGS: -fanalyzer
+          CXXFLAGS: -fanalyzer
+        run: meson setup bdir/gcc-analyzer --buildtype=debug -Dc_std=c2x
+
+      - name: Build
+        run: ninja -C bdir/gcc-analyzer
+
+      - name: Test
+        run: meson test -C bdir/gcc-analyzer --print-errorlogs
+
+  clang-analysis:
+    name: Clang Static Analyzer and clang-tidy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang clang-tools clang-tidy meson ninja-build
+
+      - name: Configure
+        env:
+          CC: clang
+          CXX: clang++
+        run: meson setup bdir/clang-analysis --buildtype=debug -Dc_std=c2x
+
+      - name: Clang Static Analyzer
+        run: |
+          scan-build --status-bugs --keep-going ninja -C bdir/clang-analysis
+
+      - name: clang-tidy
+        run: |
+          mapfile -t sources < <(git ls-files '*.c' '*.cpp')
+          clang-tidy -p bdir/clang-analysis -warnings-as-errors='*' "${sources[@]}"
+
+      - name: Test
+        run: meson test -C bdir/clang-analysis --print-errorlogs
+
+      - name: Upload analyzer logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clang-analysis-logs
+          path: bdir/clang-analysis/meson-logs/
+          if-no-files-found: ignore
