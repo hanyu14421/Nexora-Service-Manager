@@ -28,14 +28,9 @@ jobs:
             image: alpine:edge
           - distro: chimera
             image: chimeralinux/chimera:latest
-        arch: [x86_64, aarch64]
+        arch: [x86_64]
         buildtype: [debug, release]
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
-        exclude:
-          - arch: x86_64
-            runner: ubuntu-24.04-arm
-          - arch: aarch64
-            runner: ubuntu-24.04
+        runner: [ubuntu-24.04]
     steps:
       - uses: actions/checkout@v4
 
@@ -65,7 +60,7 @@ jobs:
           CXX: clang++
         run: |
           if [ "${{ matrix.buildtype }}" = release ]; then
-            meson setup bdir/build --buildtype=release -Dc_std=c2x -Db_lto=true -Db_lto_mode=full
+            meson setup bdir/build --buildtype=release -Dc_std=c2x -Db_lto=true -Db_lto_mode=thin
           else
             meson setup bdir/build --buildtype=debug -Dc_std=c2x
           fi

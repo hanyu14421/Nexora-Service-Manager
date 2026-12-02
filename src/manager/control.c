@@ -540,7 +540,7 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
         }
 
         nx_status status = NX_STATUS_OK;
-        const char *action = "start";
+        const char *action;
         switch (request->op) {
         case NX_IPC_OP_START:
             status = nx_manager_start_unit(control, unit);

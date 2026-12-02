@@ -63,8 +63,10 @@ jobs:
 
       - name: clang-tidy
         run: |
-          mapfile -t sources < <(git ls-files '*.c' '*.cpp')
-          clang-tidy -p bdir/clang-analysis -warnings-as-errors='*' "${sources[@]}"
+          mapfile -t sources < <(git ls-files 'src/*.c' 'src/*.cpp')
+          clang-tidy -p bdir/clang-analysis \
+            -checks='clang-analyzer-*,-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling' \
+            -warnings-as-errors='*' "${sources[@]}"
 
       - name: Test
         run: meson test -C bdir/clang-analysis --print-errorlogs

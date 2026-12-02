@@ -82,6 +82,9 @@ void nx_service_instance_init(nx_service_instance *instance, nx_service *service
     instance->job_deadline_ms = 0;
     instance->job_status = NX_STATUS_OK;
     instance->job_code = 0;
+    instance->start_params = (nx_start_params){0};
+    instance->stop_params = (nx_stop_params){0};
+    instance->reload_params = (nx_reload_params){0};
     instance->reload_result = 0;
 }
 
