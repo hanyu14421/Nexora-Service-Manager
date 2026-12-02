@@ -8,4 +8,5 @@ nx_service_lib = static_library(
 nx_service_dep = declare_dependency(
   link_with: nx_service_lib,
   include_directories: nx_inc,
+  dependencies: [nx_runtime_dep],
 )

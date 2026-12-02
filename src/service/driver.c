@@ -43,8 +43,6 @@ static nx_status nx_raise(nx_service_instance *instance, nx_service_event event,
     return status;
 }
 
-static void nx_signal_ignoring_gone(const nx_client_unused_dummy *unused);
-
 void nx_service_instance_init(nx_service_instance *instance, nx_service *service)
 {
     if (instance == NULL) {
