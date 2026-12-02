@@ -57,7 +57,13 @@ void nx_service_instance_init(nx_service_instance *instance, nx_service *service
     instance->process.start_ticks = 0;
     instance->process.generation = 0;
     instance->generation_counter = 0;
+    instance->pgid = 0;
     instance->has_process = false;
+}
+
+static bool nx_group_gone(const nx_service_instance *instance)
+{
+    return instance->pgid <= 0 || !nx_runtime_group_alive(instance->pgid);
 }
 
 static bool nx_wait_exit(nx_service_instance *instance, int timeout_ms,
@@ -71,8 +77,15 @@ static bool nx_wait_exit(nx_service_instance *instance, int timeout_ms,
     for (;;) {
         const nx_status reap_status = nx_runtime_reap(&instance->process, &local_result, &local_code);
         if (reap_status == NX_ERR_NO_SUCH_PROCESS) {
-            instance->has_process = false;
-            break;
+            if (!nx_runtime_is_alive(&instance->process)) {
+                instance->has_process = false;
+                break;
+            }
+            if (nx_now_ms() >= deadline) {
+                break;
+            }
+            nx_sleep_ms(3);
+            continue;
         }
         if (reap_status != NX_STATUS_OK) {
             break;
@@ -104,12 +117,26 @@ static void nx_kill_and_reap(nx_service_instance *instance)
     nx_reap_result result = NX_REAP_RUNNING;
     int32_t code = 0;
 
-    (void)nx_runtime_signal(&instance->process, SIGTERM);
-    if (nx_wait_exit(instance, 100, &result, &code)) {
+    if (instance->pgid > 0) {
+        (void)nx_runtime_kill_group(instance->pgid, SIGTERM);
+    } else if (nx_runtime_is_alive(&instance->process)) {
+        (void)nx_runtime_signal(&instance->process, SIGTERM);
+    }
+    if (nx_wait_exit(instance, 100, &result, &code) && nx_group_gone(instance)) {
         return;
     }
-    (void)nx_runtime_signal(&instance->process, SIGKILL);
+    if (instance->pgid > 0) {
+        if (!nx_group_gone(instance)) {
+            (void)nx_runtime_kill_group(instance->pgid, SIGKILL);
+        }
+    } else if (nx_runtime_is_alive(&instance->process)) {
+        (void)nx_runtime_signal(&instance->process, SIGKILL);
+    }
     (void)nx_wait_exit(instance, 500, &result, &code);
+    for (int i = 0; i < 100 && !nx_group_gone(instance); ++i) {
+        nx_sleep_ms(5);
+    }
+    instance->pgid = 0;
 }
 
 static nx_status nx_run_hook(nx_service_instance *instance,
@@ -243,6 +270,7 @@ nx_status nx_service_instance_start(nx_service_instance *instance,
         return nx_fail_start(instance, NX_EVENT_START_FAILED, child_errno, status);
     }
     instance->has_process = true;
+    instance->pgid = params->type == NX_SVC_TYPE_FORKING ? 0 : instance->process.pid;
 
     status = nx_step(instance, NX_PHASE_WAIT_READY);
     if (status != NX_STATUS_OK) {
@@ -399,7 +427,8 @@ nx_status nx_service_instance_stop(nx_service_instance *instance,
     }
 
     if (instance->has_process && nx_runtime_is_alive(&instance->process)) {
-        status = nx_runtime_signal(&instance->process, SIGTERM);
+        status = instance->pgid > 0 ? nx_runtime_kill_group(instance->pgid, SIGTERM)
+                                    : nx_runtime_signal(&instance->process, SIGTERM);
         if (status == NX_ERR_NO_SUCH_PROCESS || status == NX_ERR_STALE_INSTANCE) {
             status = NX_STATUS_OK;
         }
@@ -425,7 +454,10 @@ nx_status nx_service_instance_stop(nx_service_instance *instance,
     if (status != NX_STATUS_OK) {
         return status;
     }
-    if (!gone && nx_runtime_is_alive(&instance->process)) {
+    if (instance->has_process && instance->pgid > 0 && !nx_group_gone(instance)) {
+        (void)nx_runtime_kill_group(instance->pgid, SIGKILL);
+    } else if (instance->has_process && instance->pgid <= 0 &&
+               nx_runtime_is_alive(&instance->process)) {
         (void)nx_runtime_signal(&instance->process, SIGKILL);
     }
 
@@ -436,7 +468,7 @@ nx_status nx_service_instance_stop(nx_service_instance *instance,
     if (!gone) {
         (void)nx_wait_exit(instance, 500, &result, &code);
     }
-    if (instance->has_process) {
+    if (instance->has_process || !nx_group_gone(instance)) {
         (void)nx_operation_fail(&instance->operation);
         (void)nx_service_apply(instance->service, NX_EVENT_CLEANUP_FAILED,
                                (int32_t)NX_ERR_TIMEOUT);
@@ -451,6 +483,7 @@ nx_status nx_service_instance_stop(nx_service_instance *instance,
     if (status != NX_STATUS_OK) {
         return status;
     }
+    instance->pgid = 0;
     return nx_raise(instance, NX_EVENT_STOP_COMPLETED, 0);
 }
 
@@ -477,9 +510,12 @@ bool nx_service_instance_poll_exit(nx_service_instance *instance,
         return false;
     }
 
-    /* ECHILD 且仍存活：收养进程没有僵尸可收，只能靠 starttime 判断 */
     if (reap_status == NX_ERR_NO_SUCH_PROCESS && nx_runtime_is_alive(&instance->process)) {
         return false;
+    }
+    if (reap_status == NX_ERR_NO_SUCH_PROCESS) {
+        local_result = NX_REAP_EXITED;
+        local_code = 0;
     }
 
     instance->has_process = false;

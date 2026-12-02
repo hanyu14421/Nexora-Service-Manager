@@ -21,10 +21,20 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 - **依赖**：`Requires` / `Wants` / `After`。依赖闭包用 C++17 图模块做拓扑排序（After 边），
   启动按该顺序递归；停止按反向 Requires 传播（先停依赖方）。`Requires` 成环在加载期整批拒绝，
   `After` 环在启动期拒绝，不会靠递归深度"兜底"。
-- **运行期退出检测**：管理循环用 `waitpid(WNOHANG)` + starttime 存活校验发现主进程退出；
-  干净退出回 `STOPPED`，非零退出/信号进 `FAILED`。
-- **重启策略**：`Restart=none / on-failure / always`，`RestartSec`，连续 5 次失败后放弃并保留
-  `FAILED`；稳定运行 60 秒后计数复位。
+- **运行期退出检测**：管理循环每轮先做一次 `waitpid(-1, WNOHANG)` 全量回收（主进程退出暂存后
+  按代次消费，非本管理器子进程的孤儿直接回收并记录），再用 starttime 存活校验补收养进程
+  （forking 的 PIDFile 目标不是本管理器的子进程）。干净退出回 `STOPPED`，非零退出/信号进 `FAILED`。
+- **进程树清理**：`Type` 非 forking 的服务以 `setpgid` 建立独立进程组，停止时对整组
+  TERM→KILL，并等组内全部进程消失才算 `STOP_COMPLETE`；forking 收养进程只对单 PID 发信号
+  （不会误杀同组无关进程），按实际存活状态等待退出。运行期主进程退出后，残留组员先被清理，
+  再进入重启/失败判定。
+- **cgroup 归属（可选）**：cgroup v2 根（默认 `/sys/fs/cgroup`，可用 `NX_CGROUP_ROOT` 覆盖）
+  可写时为每个服务建 `nexora/<unit>` 并写入 `cgroup.procs`，停止/清理时用 `cgroup.kill` 收尾；
+  cgroup 不可用或 attach 失败则回收该 cgroup 并退回进程组语义，不影响服务本身。
+  Manager 退出时销毁自己创建的 cgroup。
+- **重启限流**：`StartLimitIntervalSec`（默认 10s）× `StartLimitBurst`（默认 5 次）。窗口内
+  达到 burst 即放弃重启、置 `FAILED` 且 `desired=STOPPED`；窗口滑过后计数归零。
+  `StartLimitIntervalSec=0` 表示不做限流（会无限重启，慎用）。
 - **环境**：`Environment=KEY=VALUE ...`（最多 8 条），仅对服务主进程生效。
 - **原子加载**：目录内任一 `*.service` 非法则整批拒绝，不留下半加载注册表。
 - **IPC 控制面**：Unix domain `SOCK_STREAM`，单连接单请求，`SO_PEERCRED` 校验 uid，
@@ -32,8 +42,10 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 
 ## 未实现（不要当成可用）
 
-- PID 1 职责：孤儿收养、全系统僵尸回收、关机/重启协调、控制台与环境初始化。
-- cgroup 归属与资源记账（`MemoryMax`、CPU 权重、服务 cgroup 生命周期）。
+- 完整 PID 1 职责：作为 PID 1 运行时的会话/控制台初始化、关机与重启协调、`SIGTERM` 广播
+  顺序；当前只做子进程与孤儿回收，未做全系统 reaper 接管。
+- cgroup 资源记账与限制（`MemoryMax`、CPU 权重、`AllowedCPUs`）；当前只做归属与整组终止，
+  且 attach 与进程退出存在竞态（见下方已知限制）。
 - Socket / Timer / Path 等其它 Unit 类型；`Type=notify-reload`；`EnvironmentFile`；
   `User=` / `Group=`；多条 `ExecStartPre`；`Wants` 失败的结构化回执。
 - 二进制 Journal 格式、审计回放、operation ID 异步完成查询。
@@ -120,12 +132,18 @@ RestartSec=1s
 | | `TimeoutStopSec` | `1..60s`，默认 `2s` |
 | | `Restart` | `none` / `on-failure` / `always` |
 | | `RestartSec` | `1..60s`，默认 `1s` |
+| | `StartLimitBurst` | `1..32`，默认 `5` |
+| | `StartLimitIntervalSec` | `0..3600s`，默认 `10s`；`0` 关闭限流 |
 
 `Type=notify` 时 Manager 会建 `NOTIFY_SOCKET`（默认 `/run/nx-notify`，不可写时回落
 `/tmp/nexora-notify`，目录 0700），并把该路径注入服务主进程环境；只接受来自服务主进程
 pid 的 `READY=1`。
 
 限制：不支持引号与转义（命令按空格切分），不支持 `$MAINPID` 展开、`%` 说明符、行尾注释。
+
+已知限制：cgroup 在非 root 运行时通常不可写，此时全部走进程组语义；`cgroup.procs` attach
+发生在 spawn 之后，服务若在 attach 前就 fork 出子孙，这些进程不会被纳入 cgroup（进程组语义
+仍覆盖它们）。
 
 ## nx-ctl
 

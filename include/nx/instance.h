@@ -38,6 +38,7 @@ typedef struct {
     nx_operation operation;
     nx_process_handle process;
     uint64_t generation_counter;
+    int pgid;
     bool has_process;
 } nx_service_instance;
 

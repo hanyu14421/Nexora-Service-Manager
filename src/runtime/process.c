@@ -183,6 +183,28 @@ nx_status nx_runtime_signal(const nx_process_handle *handle, int sig)
     return NX_STATUS_OK;
 }
 
+nx_status nx_runtime_kill_group(int pgid, int sig)
+{
+    if (pgid <= 1) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (kill(-pgid, sig) != 0) {
+        return errno == ESRCH ? NX_ERR_NO_SUCH_PROCESS : NX_ERR_SIGNAL_FAILED;
+    }
+    return NX_STATUS_OK;
+}
+
+bool nx_runtime_group_alive(int pgid)
+{
+    if (pgid <= 1) {
+        return false;
+    }
+    if (kill(-pgid, 0) == 0) {
+        return true;
+    }
+    return errno == EPERM;
+}
+
 nx_status nx_runtime_adopt(int pid, uint64_t generation, nx_process_handle *out)
 {
     if (out == NULL || pid <= 0 || generation == 0) {

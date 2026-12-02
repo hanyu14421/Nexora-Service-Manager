@@ -1,6 +1,6 @@
 nx_runtime_lib = static_library(
   'nx-runtime',
-  ['process.c', 'exec.c'],
+  ['process.c', 'exec.c', 'cgroup.c'],
   include_directories: nx_inc,
   install: false,
 )

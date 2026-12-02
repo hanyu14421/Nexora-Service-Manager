@@ -2,11 +2,14 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <errno.h>
+#include <signal.h>
+#include <sys/wait.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
 
+#include <nx/cgroup.h>
 #include <nx/control.h>
 #include <nx/graph.h>
 #include <nx/instance.h>
@@ -16,7 +19,6 @@
 
 #define NX_DEPS_DEPTH_MAX 8
 #define NX_NOTIFY_DIR "/run/nx-notify"
-#define NX_STABLE_RUN_MS 60000u
 #define NX_RELOAD_TIMEOUT_MS 30000
 
 static uint64_t nx_now_ms(void)
@@ -42,6 +44,12 @@ nx_status nx_manager_cleanup_if_idle(nx_unit *unit)
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (unit->instance.has_process || !unit->service.cleanup_pending) {
+        return NX_STATUS_OK;
+    }
+    if (unit->instance.pgid > 1 && nx_runtime_group_alive(unit->instance.pgid)) {
+        return NX_STATUS_OK;
+    }
+    if (unit->cgroup_path[0] != '\0' && !nx_cgroup_empty(unit->cgroup_path)) {
         return NX_STATUS_OK;
     }
     return nx_service_apply(&unit->service, NX_EVENT_CLEANUP_COMPLETED, 0);
@@ -135,12 +143,28 @@ static nx_status nx_start_self(nx_unit *unit)
     params.notify_fd = unit->notify_fd;
     params.ready_timeout_ms = unit->definition.ready_timeout_ms;
 
+    if (unit->cgroup_path[0] == '\0' && nx_cgroup_available()) {
+        (void)nx_cgroup_create(unit->definition.name, unit->cgroup_path,
+                               sizeof unit->cgroup_path);
+    }
+
     unit->busy = true;
     const nx_status status = nx_service_instance_start(&unit->instance, &params);
     unit->busy = false;
 
     if (status == NX_STATUS_OK) {
         unit->run_since_ms = nx_now_ms();
+        if (unit->cgroup_path[0] != '\0' && unit->instance.has_process) {
+            if (nx_cgroup_attach(unit->cgroup_path, unit->instance.process.pid) != NX_STATUS_OK) {
+                nx_cgroup_kill(unit->cgroup_path);
+                nx_cgroup_destroy(unit->cgroup_path);
+                unit->cgroup_path[0] = '\0';
+            }
+        }
+    } else if (unit->cgroup_path[0] != '\0') {
+        nx_cgroup_kill(unit->cgroup_path);
+        nx_cgroup_destroy(unit->cgroup_path);
+        unit->cgroup_path[0] = '\0';
     }
     return status;
 }
@@ -182,7 +206,13 @@ static nx_status nx_stop_self(nx_unit *unit)
 
     unit->restart_at_ms = 0;
     unit->auto_restarts = 0;
+    unit->limit_window_start_ms = 0;
     unit->run_since_ms = 0;
+    if (unit->cgroup_path[0] != '\0') {
+        nx_cgroup_kill(unit->cgroup_path);
+        nx_cgroup_destroy(unit->cgroup_path);
+        unit->cgroup_path[0] = '\0';
+    }
     return status;
 }
 
@@ -337,9 +367,6 @@ void nx_unit_supervise(nx_unit *unit, uint64_t now_ms)
         return;
     }
     if (unit->service.current == NX_SERVICE_RUNNING) {
-        if (unit->run_since_ms != 0 && now_ms - unit->run_since_ms > NX_STABLE_RUN_MS) {
-            unit->auto_restarts = 0;
-        }
         unit->restart_at_ms = 0;
         return;
     }
@@ -352,11 +379,19 @@ void nx_unit_supervise(nx_unit *unit, uint64_t now_ms)
         unit->restart_at_ms = 0;
         return;
     }
-    if (unit->auto_restarts >= NX_UNIT_MAX_AUTO_RESTARTS) {
-
+    if (unit->definition.start_limit_interval_ms > 0) {
+        if (unit->limit_window_start_ms == 0 ||
+            now_ms - unit->limit_window_start_ms >=
+                (uint64_t)unit->definition.start_limit_interval_ms) {
+            unit->limit_window_start_ms = now_ms;
+            unit->auto_restarts = 0;
+        }
+    }
+    if (unit->definition.start_limit_interval_ms > 0 &&
+        unit->auto_restarts >= (unsigned)unit->definition.start_limit_burst) {
         unit->service.desired = NX_DESIRED_STOPPED;
         unit->restart_at_ms = 0;
-        fprintf(stderr, "nx-manager: %s: giving up after %u auto restarts (stage=%s)\n",
+        fprintf(stderr, "nx-manager: %s: start limit reached after %u restarts (stage=%s)\n",
                 unit->definition.name, unit->auto_restarts,
                 nx_service_failure_stage_name(unit->service.failure_stage));
         (void)fflush(stderr);
@@ -387,19 +422,19 @@ void nx_unit_supervise(nx_unit *unit, uint64_t now_ms)
     const nx_status started = nx_start_self(unit);
     if (started == NX_STATUS_OK) {
         fprintf(stderr, "nx-manager: %s: auto restarted (%u/%u, gen=%llu)\n",
-                unit->definition.name, unit->auto_restarts, NX_UNIT_MAX_AUTO_RESTARTS,
+                unit->definition.name, unit->auto_restarts, unit->definition.start_limit_burst,
                 (unsigned long long)unit->instance.operation.generation);
     } else {
         fprintf(stderr, "nx-manager: %s: auto restart failed: %s (%u/%u)\n",
                 unit->definition.name, nx_service_status_name(started),
-                unit->auto_restarts, NX_UNIT_MAX_AUTO_RESTARTS);
+                unit->auto_restarts, unit->definition.start_limit_burst);
     }
     (void)fflush(stderr);
 }
 
 static void nx_detect_exit(nx_unit *unit)
 {
-    if (!unit->instance.has_process || unit->busy) {
+    if (unit->busy) {
         return;
     }
     if (unit->service.current != NX_SERVICE_RUNNING &&
@@ -409,8 +444,30 @@ static void nx_detect_exit(nx_unit *unit)
 
     nx_reap_result result = NX_REAP_RUNNING;
     int32_t code = 0;
-    if (!nx_service_instance_poll_exit(&unit->instance, &result, &code)) {
+    if (unit->exit_pending) {
+        unit->exit_pending = false;
+        result = unit->exit_result;
+        code = unit->exit_code;
+    } else if (!unit->instance.has_process ||
+               !nx_service_instance_poll_exit(&unit->instance, &result, &code)) {
         return;
+    }
+
+    if (unit->instance.pgid > 1 && nx_runtime_group_alive(unit->instance.pgid)) {
+        (void)nx_runtime_kill_group(unit->instance.pgid, SIGTERM);
+        for (int i = 0; i < 20 && nx_runtime_group_alive(unit->instance.pgid); ++i) {
+            struct timespec pause;
+            pause.tv_sec = 0;
+            pause.tv_nsec = 10 * 1000000L;
+            (void)nanosleep(&pause, NULL);
+        }
+        if (nx_runtime_group_alive(unit->instance.pgid)) {
+            (void)nx_runtime_kill_group(unit->instance.pgid, SIGKILL);
+        }
+    }
+    unit->instance.pgid = 0;
+    if (unit->cgroup_path[0] != '\0' && !nx_cgroup_empty(unit->cgroup_path)) {
+        (void)nx_cgroup_kill(unit->cgroup_path);
     }
 
     if (result == NX_REAP_EXITED || result == NX_REAP_SIGNALED) {
@@ -456,6 +513,35 @@ void nx_manager_shutdown(nx_manager_control *control)
             unit->notify_fd = -1;
             unit->notify_path[0] = '\0';
         }
+        if (unit->cgroup_path[0] != '\0') {
+            nx_cgroup_destroy(unit->cgroup_path);
+            unit->cgroup_path[0] = '\0';
+        }
+    }
+}
+
+static void nx_reap_children(nx_manager_control *control)
+{
+    int status = 0;
+    pid_t pid = 0;
+    while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
+        nx_unit *owner = NULL;
+        for (unsigned i = 0; i < control->registry.count; ++i) {
+            nx_unit *candidate = &control->registry.units[i];
+            if (candidate->instance.has_process && candidate->instance.process.pid == pid) {
+                owner = candidate;
+                break;
+            }
+        }
+        if (owner == NULL) {
+            fprintf(stderr, "nx-manager: reaped orphan pid=%d\n", (int)pid);
+            (void)fflush(stderr);
+            continue;
+        }
+        owner->exit_result = WIFSIGNALED(status) ? NX_REAP_SIGNALED : NX_REAP_EXITED;
+        owner->exit_code = WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status);
+        owner->exit_pending = true;
+        owner->instance.has_process = false;
     }
 }
 
@@ -464,6 +550,7 @@ void nx_manager_tick(nx_manager_control *control)
     if (control == NULL) {
         return;
     }
+    nx_reap_children(control);
     const uint64_t now = nx_now_ms();
     for (unsigned i = 0; i < control->registry.count; ++i) {
         nx_unit *unit = &control->registry.units[i];

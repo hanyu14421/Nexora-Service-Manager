@@ -16,7 +16,8 @@
 #define NX_UNIT_LINE_MAX 512
 #define NX_UNIT_ENV_MAX 8
 #define NX_UNIT_DEPS_MAX 4
-#define NX_UNIT_MAX_AUTO_RESTARTS 5
+#define NX_UNIT_DEFAULT_START_LIMIT_BURST 5
+#define NX_UNIT_DEFAULT_START_LIMIT_INTERVAL_MS 10000
 
 typedef enum {
     NX_RESTART_NONE = 0,
@@ -42,6 +43,8 @@ typedef struct {
     int stop_timeout_ms;
     nx_restart_policy restart_policy;
     int restart_delay_ms;
+    int start_limit_burst;
+    int start_limit_interval_ms;
 
     nx_unit_command exec_start;
     nx_unit_command exec_start_pre;
@@ -69,6 +72,11 @@ typedef struct {
     unsigned auto_restarts;
     uint64_t restart_at_ms;
     uint64_t run_since_ms;
+    uint64_t limit_window_start_ms;
+    bool exit_pending;
+    nx_reap_result exit_result;
+    int32_t exit_code;
+    char cgroup_path[NX_UNIT_ARG_MAX];
     char notify_path[NX_UNIT_ARG_MAX];
     int notify_fd;
 } nx_unit;
