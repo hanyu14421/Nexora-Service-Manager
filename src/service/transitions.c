@@ -1,0 +1,144 @@
+#include <stddef.h>
+
+#include <nx/service.h>
+
+/* 转换规则表：状态、事件、目标状态、前置条件。无匹配项即为非法转换。 */
+
+typedef enum {
+    NX_GUARD_NONE = 0,
+    NX_GUARD_NO_CLEANUP_PENDING,
+} nx_guard;
+
+typedef struct {
+    nx_service_state from;
+    nx_service_event event;
+    nx_service_state to;
+    nx_guard guard;
+} nx_rule;
+
+static const nx_rule nx_rules[] = {
+    /* 启动 */
+    {NX_SERVICE_STOPPED, NX_EVENT_START_REQUESTED, NX_SERVICE_STARTING, NX_GUARD_NONE},
+    {NX_SERVICE_STARTING, NX_EVENT_START_REQUESTED, NX_SERVICE_STARTING, NX_GUARD_NONE},
+    {NX_SERVICE_STARTING, NX_EVENT_READY_CONFIRMED, NX_SERVICE_RUNNING, NX_GUARD_NONE},
+    {NX_SERVICE_STARTING, NX_EVENT_START_FAILED, NX_SERVICE_FAILED, NX_GUARD_NONE},
+    {NX_SERVICE_STARTING, NX_EVENT_START_TIMEOUT, NX_SERVICE_FAILED, NX_GUARD_NONE},
+    {NX_SERVICE_STARTING, NX_EVENT_DEPENDENCY_FAILED, NX_SERVICE_FAILED, NX_GUARD_NONE},
+    /* 启动中被停止：走受控取消，不能直跳 STOPPED */
+    {NX_SERVICE_STARTING, NX_EVENT_STOP_REQUESTED, NX_SERVICE_STOPPING, NX_GUARD_NONE},
+    /* 运行 */
+    {NX_SERVICE_RUNNING, NX_EVENT_START_REQUESTED, NX_SERVICE_RUNNING, NX_GUARD_NONE},
+    {NX_SERVICE_RUNNING, NX_EVENT_STOP_REQUESTED, NX_SERVICE_STOPPING, NX_GUARD_NONE},
+    {NX_SERVICE_RUNNING, NX_EVENT_RUNTIME_EXIT, NX_SERVICE_FAILED, NX_GUARD_NONE},
+    /* 停止中：允许记录重新启动需求，但不允许跳到 STARTING/RUNNING */
+    {NX_SERVICE_STOPPING, NX_EVENT_START_REQUESTED, NX_SERVICE_STOPPING, NX_GUARD_NONE},
+    {NX_SERVICE_STOPPING, NX_EVENT_STOP_REQUESTED, NX_SERVICE_STOPPING, NX_GUARD_NONE},
+    {NX_SERVICE_STOPPING, NX_EVENT_STOP_COMPLETED, NX_SERVICE_STOPPED, NX_GUARD_NONE},
+    {NX_SERVICE_STOPPING, NX_EVENT_CLEANUP_FAILED, NX_SERVICE_FAILED, NX_GUARD_NONE},
+    /* FAILED：只能清除残留后重试或重置，不能被无关事件静默覆盖 */
+    {NX_SERVICE_FAILED, NX_EVENT_CLEANUP_COMPLETED, NX_SERVICE_FAILED, NX_GUARD_NONE},
+    {NX_SERVICE_FAILED, NX_EVENT_RETRY_REQUESTED, NX_SERVICE_STARTING, NX_GUARD_NO_CLEANUP_PENDING},
+    {NX_SERVICE_FAILED, NX_EVENT_RESET_REQUESTED, NX_SERVICE_STOPPED, NX_GUARD_NO_CLEANUP_PENDING},
+};
+
+static const nx_rule *nx_find_rule(nx_service_state from, nx_service_event event)
+{
+    for (size_t i = 0; i < sizeof(nx_rules) / sizeof(nx_rules[0]); ++i) {
+        if (nx_rules[i].from == from && nx_rules[i].event == event) {
+            return &nx_rules[i];
+        }
+    }
+    return NULL;
+}
+
+static nx_failure_stage nx_failure_stage_for(nx_service_event event)
+{
+    switch (event) {
+    case NX_EVENT_START_FAILED:
+    case NX_EVENT_START_TIMEOUT:
+        return NX_FAILURE_START;
+    case NX_EVENT_DEPENDENCY_FAILED:
+        return NX_FAILURE_DEPENDENCY;
+    case NX_EVENT_RUNTIME_EXIT:
+        return NX_FAILURE_RUNTIME;
+    case NX_EVENT_CLEANUP_FAILED:
+        return NX_FAILURE_STOP_CLEANUP;
+    default:
+        return NX_FAILURE_NONE;
+    }
+}
+
+static bool nx_event_is_failure(nx_service_event event)
+{
+    return nx_failure_stage_for(event) != NX_FAILURE_NONE;
+}
+
+static void nx_apply_side_effects(nx_service *svc, const nx_rule *rule,
+                                  nx_service_event event, int32_t error_code)
+{
+    if (event == NX_EVENT_START_REQUESTED) {
+        svc->desired = NX_DESIRED_RUNNING;
+        if (rule->from == NX_SERVICE_STOPPING) {
+            svc->restart_after_stop = true;
+        }
+    }
+
+    if (event == NX_EVENT_STOP_REQUESTED) {
+        svc->desired = NX_DESIRED_STOPPED;
+        svc->restart_after_stop = false;
+    }
+
+    if (event == NX_EVENT_STOP_COMPLETED) {
+        svc->cleanup_pending = false;
+        svc->failure_stage = NX_FAILURE_NONE;
+        svc->failure_code = 0;
+    }
+
+    if (event == NX_EVENT_CLEANUP_COMPLETED) {
+        svc->cleanup_pending = false;
+    }
+
+    if (event == NX_EVENT_RETRY_REQUESTED) {
+        svc->desired = NX_DESIRED_RUNNING;
+        svc->failure_stage = NX_FAILURE_NONE;
+        svc->failure_code = 0;
+        svc->restart_after_stop = false;
+    }
+
+    if (event == NX_EVENT_RESET_REQUESTED) {
+        svc->desired = NX_DESIRED_STOPPED;
+        svc->failure_stage = NX_FAILURE_NONE;
+        svc->failure_code = 0;
+        svc->restart_after_stop = false;
+    }
+
+    if (nx_event_is_failure(event)) {
+        svc->failure_stage = nx_failure_stage_for(event);
+        svc->failure_code = error_code;
+        /* 失败后可能仍持有残留资源，需显式清理完成才能重试 */
+        svc->cleanup_pending = true;
+    }
+}
+
+nx_status nx_service_apply(nx_service *svc, nx_service_event event, int32_t error_code)
+{
+    if (svc == NULL || (int)event < 0 || (int)event >= NX_EVENT_COUNT) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if ((int)svc->current < 0 || (int)svc->current >= NX_SERVICE_STATE_COUNT) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+
+    const nx_rule *rule = nx_find_rule(svc->current, event);
+    if (rule == NULL) {
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
+    if (rule->guard == NX_GUARD_NO_CLEANUP_PENDING && svc->cleanup_pending) {
+        return NX_ERR_CLEANUP_PENDING;
+    }
+
+    svc->current = rule->to;
+    nx_apply_side_effects(svc, rule, event, error_code);
+    svc->transition_count += 1;
+    return NX_STATUS_OK;
+}
