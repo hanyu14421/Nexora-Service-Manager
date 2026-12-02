@@ -45,6 +45,9 @@ nx_ipc_code nx_ipc_server_open(nx_ipc_server *server, const char *socket_path)
         return NX_IPC_ERR_IO;
     }
     (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+    /* 监听 fd 必须非阻塞：poll 只保证“至少一个”连接就绪，
+     * 批量 accept 循环在无新连接时不能阻塞整个管理循环。 */
+    (void)fcntl(fd, F_SETFL, O_NONBLOCK);
 
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof addr);
