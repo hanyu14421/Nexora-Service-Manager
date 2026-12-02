@@ -160,12 +160,29 @@ static const char *nx_result_view(const nx_unit *unit)
     }
 }
 
+static const char *nx_pending_view(const nx_unit *unit)
+{
+    if (unit->restart_intent) {
+        return "restart";
+    }
+    if (unit->start_intent) {
+        return "start";
+    }
+    if (unit->stop_intent) {
+        return "stop";
+    }
+    if (!nx_operation_is_terminal(&unit->instance.operation)) {
+        return unit->instance.operation.kind == NX_OP_KIND_STOP ? "stop" : "start";
+    }
+    return "none";
+}
+
 static void nx_status_payload(const nx_unit *unit, char *payload, size_t cap)
 {
     if (unit->service.current == NX_SERVICE_FAILED) {
         (void)snprintf(payload, cap,
                        "name=%s state=%s desired=%s stage=%s gen=%llu type=%s policy=%s restarts=%u"
-                       " active=%s sub=%s result=%s",
+                       " active=%s sub=%s result=%s pending=%s",
                        unit->definition.name,
                        nx_service_state_name(unit->service.current),
                        nx_service_desired_name(unit->service.desired),
@@ -174,12 +191,13 @@ static void nx_status_payload(const nx_unit *unit, char *payload, size_t cap)
                        nx_type_name(unit->definition.type),
                        nx_restart_policy_name(unit->definition.restart_policy),
                        unit->auto_restarts,
-                       nx_active_view(unit), nx_sub_view(unit), nx_result_view(unit));
+                       nx_active_view(unit), nx_sub_view(unit), nx_result_view(unit),
+                       nx_pending_view(unit));
         return;
     }
     (void)snprintf(payload, cap,
                    "name=%s state=%s desired=%s gen=%llu type=%s policy=%s restarts=%u"
-                   " active=%s sub=%s result=%s",
+                   " active=%s sub=%s result=%s pending=%s",
                    unit->definition.name,
                    nx_service_state_name(unit->service.current),
                    nx_service_desired_name(unit->service.desired),
@@ -187,7 +205,8 @@ static void nx_status_payload(const nx_unit *unit, char *payload, size_t cap)
                    nx_type_name(unit->definition.type),
                    nx_restart_policy_name(unit->definition.restart_policy),
                    unit->auto_restarts,
-                   nx_active_view(unit), nx_sub_view(unit), nx_result_view(unit));
+                   nx_active_view(unit), nx_sub_view(unit), nx_result_view(unit),
+                   nx_pending_view(unit));
 }
 
 static nx_ipc_response nx_operation_result(const nx_unit *unit, nx_status status,
@@ -473,9 +492,6 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
         nx_unit *unit = nx_unit_find(&control->registry, request->unit);
         if (unit == NULL) {
             return nx_err(NX_IPC_ERR_MANAGER, "unknown unit");
-        }
-        if (unit->busy) {
-            return nx_err(NX_IPC_ERR_BUSY, "operation in progress");
         }
 
         nx_status status = NX_STATUS_OK;

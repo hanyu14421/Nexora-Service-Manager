@@ -209,6 +209,22 @@ static bool nx_notify_recv(int fd, int *sender_pid, char *text, size_t cap)
     return true;
 }
 
+bool nx_notify_poll_ready(int fd, int pid)
+{
+    if (fd < 0 || pid <= 0) {
+        return false;
+    }
+    (void)setsockopt(fd, SOL_SOCKET, SO_PASSCRED, &(int){1}, sizeof(int));
+    char text[256];
+    int sender = 0;
+    while (nx_notify_recv(fd, &sender, text, sizeof text)) {
+        if (sender == pid && strstr(text, "READY=1") != NULL) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool nx_notify_wait_ready(int fd, int pid, int timeout_ms)
 {
     if (fd < 0 || pid <= 0) {

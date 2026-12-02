@@ -51,15 +51,27 @@ typedef struct {
     int pgid;
     nx_kill_mode kill_mode;
     bool has_process;
+    nx_start_params start_params;
+    nx_stop_params stop_params;
+    int job_stage;
+    uint64_t job_deadline_ms;
+    nx_process_handle hook;
+    bool hook_active;
+    nx_status job_status;
+    int32_t job_code;
 } nx_service_instance;
 
 void nx_service_instance_init(nx_service_instance *instance, nx_service *service);
 
-nx_status nx_service_instance_start(nx_service_instance *instance,
-                                   const nx_start_params *params);
+nx_status nx_service_instance_start_begin(nx_service_instance *instance,
+                                          const nx_start_params *params);
+bool nx_service_instance_start_step(nx_service_instance *instance);
+void nx_service_instance_cancel_start(nx_service_instance *instance);
+bool nx_service_instance_job_pending(const nx_service_instance *instance);
 
-nx_status nx_service_instance_stop(nx_service_instance *instance,
-                                   const nx_stop_params *params);
+nx_status nx_service_instance_stop_begin(nx_service_instance *instance,
+                                         const nx_stop_params *params);
+bool nx_service_instance_stop_step(nx_service_instance *instance);
 
 bool nx_service_instance_poll_exit(nx_service_instance *instance,
                                    nx_reap_result *result, int32_t *code);

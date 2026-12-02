@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <nx/ipc.h>
 #include <nx/version.h>
@@ -73,8 +74,10 @@ static bool nx_parse_op(const char *command, nx_ipc_op *op)
         *op = NX_IPC_OP_PING;
     } else if (strcmp(command, "version") == 0) {
         *op = NX_IPC_OP_VERSION;
-    } else if (strcmp(command, "status") == 0 || strcmp(command, "show") == 0) {
+    } else if (strcmp(command, "status") == 0) {
         *op = NX_IPC_OP_STATUS;
+    } else if (strcmp(command, "show") == 0) {
+        *op = NX_IPC_OP_INSPECT;
     } else if (strcmp(command, "list-units") == 0) {
         *op = NX_IPC_OP_LIST;
     } else if (strcmp(command, "is-active") == 0) {
@@ -111,6 +114,95 @@ static bool nx_parse_op(const char *command, nx_ipc_op *op)
     return true;
 }
 
+static int64_t nx_now_ms(void)
+{
+    struct timespec ts;
+    (void)clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void nx_sleep_ms(int ms)
+{
+    struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000L};
+    (void)nanosleep(&ts, NULL);
+}
+
+static int nx_call(const char *socket_path, const nx_ipc_request *request, int timeout_ms,
+                   nx_ipc_response *response);
+static bool nx_extract_field(const char *payload, const char *name, char *out, size_t cap);
+static bool nx_extract_state(const char *payload, char *out, size_t cap);
+
+static int nx_await_operation(const char *socket_path, nx_ipc_request *request,
+                              int timeout_ms, nx_ipc_response *response)
+{
+    const int sent = nx_call(socket_path, request, timeout_ms, response);
+    if (sent != NX_CTL_EXIT_OK) {
+        return sent;
+    }
+
+    char initial[32];
+    if (!nx_extract_state(response->payload, initial, sizeof initial) ||
+        (strcmp(initial, "RUNNING") != 0 && strcmp(initial, "STARTING") != 0)) {
+        if (request->op == NX_IPC_OP_TRY_RESTART) {
+            printf("%s\n", response->payload);
+            return NX_CTL_EXIT_OK;
+        }
+    }
+
+    const bool stopping = request->op == NX_IPC_OP_STOP;
+    const int64_t deadline = nx_now_ms() + timeout_ms;
+    for (;;) {
+        nx_ipc_request status;
+        memset(&status, 0, sizeof status);
+        status.op = NX_IPC_OP_STATUS;
+        status.timeout_ms = 1000;
+        memcpy(status.unit, request->unit, sizeof status.unit);
+        nx_ipc_response detail;
+        if (nx_call(socket_path, &status, 1000, &detail) != NX_CTL_EXIT_OK) {
+            return NX_CTL_EXIT_FAILURE;
+        }
+
+        char state[32];
+        char pending[32];
+        if (!nx_extract_state(detail.payload, state, sizeof state)) {
+            return NX_CTL_EXIT_FAILURE;
+        }
+        if (!nx_extract_field(detail.payload, "pending", pending, sizeof pending)) {
+            (void)snprintf(pending, sizeof pending, "none");
+        }
+
+        const bool settled = strcmp(pending, "none") == 0 &&
+                             strcmp(state, "STARTING") != 0 &&
+                             strcmp(state, "STOPPING") != 0;
+        if (settled) {
+            printf("%s\n", detail.payload);
+            if (strcmp(state, "FAILED") == 0) {
+                return NX_CTL_EXIT_FAILURE;
+            }
+            if (stopping) {
+                return strcmp(state, "STOPPED") == 0 ? NX_CTL_EXIT_OK : NX_CTL_EXIT_FAILURE;
+            }
+            if (strcmp(state, "STOPPED") == 0) {
+                char type[24];
+                char result[24];
+                if (nx_extract_field(detail.payload, "type", type, sizeof type) &&
+                    strcmp(type, "oneshot") == 0 &&
+                    nx_extract_field(detail.payload, "result", result, sizeof result) &&
+                    strcmp(result, "success") == 0) {
+                    return NX_CTL_EXIT_OK;
+                }
+            }
+            return strcmp(state, "RUNNING") == 0 ? NX_CTL_EXIT_OK : NX_CTL_EXIT_FAILURE;
+        }
+        if (nx_now_ms() >= deadline) {
+            printf("%s\n", detail.payload);
+            fputs("nx-ctl: operation did not settle before the deadline\n", stderr);
+            return NX_CTL_EXIT_TIMEOUT;
+        }
+        nx_sleep_ms(50);
+    }
+}
+
 static int nx_call(const char *socket_path, const nx_ipc_request *request, int timeout_ms,
                    nx_ipc_response *response)
 {
@@ -125,6 +217,24 @@ static int nx_call(const char *socket_path, const nx_ipc_request *request, int t
         return nx_exit_code_for(response->code);
     }
     return NX_CTL_EXIT_OK;
+}
+
+static bool nx_extract_field(const char *payload, const char *name, char *out, size_t cap)
+{
+    char key[32];
+    (void)snprintf(key, sizeof key, "%s=", name);
+    const char *at = strstr(payload, key);
+    if (at == NULL || (at != payload && at[-1] != ' ')) {
+        return false;
+    }
+    at += strlen(key);
+    size_t used = 0;
+    while (at[used] != '\0' && at[used] != ' ' && used + 1 < cap) {
+        out[used] = at[used];
+        used++;
+    }
+    out[used] = '\0';
+    return used > 0;
 }
 
 static bool nx_extract_state(const char *payload, char *out, size_t cap)
@@ -243,9 +353,15 @@ int main(int argc, char **argv)
     }
 
     if (op != NX_IPC_OP_LIST) {
-        const int code = nx_call(socket_path, &request, timeout_ms, &response);
+        const bool waits = op == NX_IPC_OP_START || op == NX_IPC_OP_STOP ||
+                          op == NX_IPC_OP_RESTART || op == NX_IPC_OP_TRY_RESTART;
+        const int code = waits ? nx_await_operation(socket_path, &request, timeout_ms, &response)
+                               : nx_call(socket_path, &request, timeout_ms, &response);
         if (code != NX_CTL_EXIT_OK) {
             return code;
+        }
+        if (waits) {
+            return NX_CTL_EXIT_OK;
         }
         if (strcmp(command, "is-enabled") == 0) {
             printf("%s\n", response.payload);

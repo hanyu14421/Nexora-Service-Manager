@@ -12,7 +12,7 @@
 #define NX_MANAGER_EXIT_OK 0
 #define NX_MANAGER_EXIT_NOT_IMPLEMENTED 1
 #define NX_MANAGER_EXIT_USAGE 2
-#define NX_MANAGER_SERVE_POLL_MS 200
+#define NX_MANAGER_SERVE_POLL_MS 20
 #define NX_DEFAULT_SOCKET_PATH "/run/nexora/control.sock"
 
 static volatile sig_atomic_t nx_stop_requested = 0;
@@ -30,7 +30,8 @@ static void print_usage(FILE *out)
     fputs("Unit source: NX_UNIT_FILE = directory of *.service, a single *.service,\n", out);
     fputs("             or legacy lines 'name=/abs/path [args]'.\n", out);
     fputs("Socket path: NX_SOCKET_PATH or " NX_DEFAULT_SOCKET_PATH ".\n", out);
-    fputs("Implemented: five-state lifecycle, Service types (simple/exec/oneshot/forking/notify),\n", out);
+    fputs("Implemented: async event loop, five-state lifecycle, Service types\n", out);
+    fputs("             (simple/exec/oneshot/forking/notify),\n", out);
     fputs("             ExecStartPre/ExecStartPost/ExecStop/ExecReload, Environment,\n", out);
     fputs("             Requires/Wants/After, runtime exit detection, Restart policies, IPC.\n", out);
     fputs("Not implemented: PID 1 duties, cgroup ownership, socket/timer units, journal export.\n", out);

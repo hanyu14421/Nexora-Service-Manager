@@ -94,12 +94,38 @@ static nx_status nx_notify_ensure(nx_unit *unit)
     return NX_STATUS_OK;
 }
 
-static nx_status nx_start_self(nx_unit *unit)
+static void nx_prepare_start_cfgs(nx_unit *unit)
 {
-    if (unit->service.current == NX_SERVICE_RUNNING ||
-        unit->service.current == NX_SERVICE_STARTING) {
-        return NX_STATUS_OK;
+    nx_unit_definition *definition = &unit->definition;
+    nx_fill_config(&definition->exec_start, definition, &unit->start_cfg);
+    if (definition->exec_start_pre.argc > 0) {
+        nx_fill_config(&definition->exec_start_pre, definition, &unit->pre_cfg);
     }
+    if (definition->exec_start_post.argc > 0) {
+        nx_fill_config(&definition->exec_start_post, definition, &unit->post_cfg);
+    }
+    if (definition->exec_stop.argc > 0) {
+        nx_fill_config(&definition->exec_stop, definition, &unit->stop_cfg);
+    }
+
+    if (definition->type == NX_SVC_TYPE_NOTIFY && unit->notify_path[0] != '\0') {
+        int n = 0;
+        for (; n < definition->envc; ++n) {
+            unit->start_envp[n] = definition->env[n];
+        }
+        const int written = snprintf(unit->notify_env, sizeof unit->notify_env,
+                                     "NOTIFY_SOCKET=%s", unit->notify_path);
+        if (written > 0 && (size_t)written < sizeof unit->notify_env) {
+            unit->start_envp[n] = unit->notify_env;
+            n += 1;
+        }
+        unit->start_envp[n] = NULL;
+        unit->start_cfg.envp = unit->start_envp;
+    }
+}
+
+static nx_status nx_begin_start(nx_unit *unit)
+{
     if (unit->service.current != NX_SERVICE_STOPPED) {
         return NX_ERR_ILLEGAL_TRANSITION;
     }
@@ -107,42 +133,15 @@ static nx_status nx_start_self(nx_unit *unit)
     if (notify != NX_STATUS_OK) {
         return notify;
     }
+    nx_prepare_start_cfgs(unit);
 
     nx_start_params params;
     memset(&params, 0, sizeof params);
     params.type = unit->definition.type;
     params.remain_after_exit = unit->definition.remain_after_exit;
-    nx_spawn_config start_cfg;
-    nx_fill_config(&unit->definition.exec_start, &unit->definition, &start_cfg);
-
-    char notify_entry[NX_UNIT_ARG_MAX];
-    const char *envp_local[NX_UNIT_ENV_MAX + 2];
-    if (unit->definition.type == NX_SVC_TYPE_NOTIFY && unit->notify_path[0] != '\0') {
-        int n = 0;
-        for (; n < unit->definition.envc; ++n) {
-            envp_local[n] = unit->definition.env[n];
-        }
-        const int written = snprintf(notify_entry, sizeof notify_entry, "NOTIFY_SOCKET=%s",
-                                     unit->notify_path);
-        if (written > 0 && (size_t)written < sizeof notify_entry) {
-            envp_local[n] = notify_entry;
-            n += 1;
-        }
-        envp_local[n] = NULL;
-        start_cfg.envp = envp_local;
-    }
-    params.exec_start = &start_cfg;
-
-    nx_spawn_config pre_cfg;
-    if (unit->definition.exec_start_pre.argc > 0) {
-        nx_fill_config(&unit->definition.exec_start_pre, &unit->definition, &pre_cfg);
-        params.exec_start_pre = &pre_cfg;
-    }
-    nx_spawn_config post_cfg;
-    if (unit->definition.exec_start_post.argc > 0) {
-        nx_fill_config(&unit->definition.exec_start_post, &unit->definition, &post_cfg);
-        params.exec_start_post = &post_cfg;
-    }
+    params.exec_start = &unit->start_cfg;
+    params.exec_start_pre = unit->definition.exec_start_pre.argc > 0 ? &unit->pre_cfg : NULL;
+    params.exec_start_post = unit->definition.exec_start_post.argc > 0 ? &unit->post_cfg : NULL;
     params.pid_file = unit->definition.pid_file[0] != '\0' ? unit->definition.pid_file : NULL;
     params.kill_mode = unit->definition.kill_mode;
     params.notify_fd = unit->notify_fd;
@@ -153,184 +152,89 @@ static nx_status nx_start_self(nx_unit *unit)
                                sizeof unit->cgroup_path);
     }
 
-    unit->busy = true;
-    const nx_status status = nx_service_instance_start(&unit->instance, &params);
-    unit->busy = false;
-
-    if (status == NX_STATUS_OK) {
-        unit->run_since_ms = nx_now_ms();
-        if (unit->cgroup_path[0] != '\0' && unit->instance.has_process) {
-            if (nx_cgroup_attach(unit->cgroup_path, unit->instance.process.pid) != NX_STATUS_OK) {
-                nx_cgroup_kill(unit->cgroup_path);
-                nx_cgroup_destroy(unit->cgroup_path);
-                unit->cgroup_path[0] = '\0';
-            }
+    const nx_status status = nx_service_instance_start_begin(&unit->instance, &params);
+    if (status != NX_STATUS_OK) {
+        if (unit->cgroup_path[0] != '\0') {
+            nx_cgroup_kill(unit->cgroup_path);
+            nx_cgroup_destroy(unit->cgroup_path);
+            unit->cgroup_path[0] = '\0';
         }
-    } else if (unit->cgroup_path[0] != '\0') {
-        nx_cgroup_kill(unit->cgroup_path);
-        nx_cgroup_destroy(unit->cgroup_path);
-        unit->cgroup_path[0] = '\0';
+        return status;
     }
-    return status;
+    unit->run_since_ms = nx_now_ms();
+    if (unit->cgroup_path[0] != '\0' && unit->instance.has_process) {
+        if (nx_cgroup_attach(unit->cgroup_path, unit->instance.process.pid) != NX_STATUS_OK) {
+            nx_cgroup_kill(unit->cgroup_path);
+            nx_cgroup_destroy(unit->cgroup_path);
+            unit->cgroup_path[0] = '\0';
+        }
+    }
+    return NX_STATUS_OK;
 }
 
-static void nx_notify_release(nx_unit *unit)
+static nx_status nx_begin_stop(nx_unit *unit)
 {
-    if (unit->notify_fd >= 0) {
-        nx_notify_close(unit->notify_fd, unit->notify_path);
-        unit->notify_fd = -1;
-        unit->notify_path[0] = '\0';
-    }
-}
-
-static nx_status nx_stop_self(nx_unit *unit)
-{
-    switch (unit->service.current) {
-    case NX_SERVICE_STOPPED:
-        nx_notify_release(unit);
-        return NX_STATUS_OK;
-    case NX_SERVICE_FAILED: {
-        if (nx_manager_cleanup_if_idle(unit) != NX_STATUS_OK) {
-            return NX_ERR_CLEANUP_PENDING;
-        }
-        nx_notify_release(unit);
-        unit->restart_at_ms = 0;
-        unit->auto_restarts = 0;
-        unit->run_since_ms = 0;
-        return nx_service_apply(&unit->service, NX_EVENT_RESET_REQUESTED, 0);
-    }
-    case NX_SERVICE_STOPPING:
-        return NX_ERR_ILLEGAL_TRANSITION;
-    case NX_SERVICE_RUNNING:
-    case NX_SERVICE_STARTING:
-    default:
-        break;
-    }
-
+    nx_prepare_start_cfgs(unit);
     nx_stop_params params;
     memset(&params, 0, sizeof params);
     params.stop_timeout_ms = unit->definition.stop_timeout_ms;
     params.kill_signal = unit->definition.kill_signal;
     params.kill_mode = unit->definition.kill_mode;
-    nx_spawn_config stop_cfg;
-    if (unit->definition.exec_stop.argc > 0) {
-        nx_fill_config(&unit->definition.exec_stop, &unit->definition, &stop_cfg);
-        params.exec_stop = &stop_cfg;
-    }
-
-    unit->busy = true;
-    const nx_status status = nx_service_instance_stop(&unit->instance, &params);
-    unit->busy = false;
-
-    unit->restart_at_ms = 0;
-    unit->auto_restarts = 0;
-    unit->limit_window_start_ms = 0;
-    unit->run_since_ms = 0;
-    if (unit->cgroup_path[0] != '\0') {
-        nx_cgroup_kill(unit->cgroup_path);
-        nx_cgroup_destroy(unit->cgroup_path);
-        unit->cgroup_path[0] = '\0';
-    }
-    if (status == NX_STATUS_OK && unit->definition.exec_stop_post.argc > 0 &&
-        unit->service.current == NX_SERVICE_STOPPED) {
-        nx_spawn_config cfg;
-        nx_fill_config(&unit->definition.exec_stop_post, &unit->definition, &cfg);
-        int32_t hook_code = 0;
-        const nx_status hook = nx_runtime_run_sync(&cfg, unit->instance.operation.generation,
-                                                  unit->definition.stop_timeout_ms, &hook_code);
-        if (hook != NX_STATUS_OK || hook_code != 0) {
-            fprintf(stderr, "nx-manager: %s: ExecStopPost failed (%s code=%d)\n",
-                    unit->definition.name, nx_service_status_name(hook), (int)hook_code);
-            (void)fflush(stderr);
-        }
-    }
-    nx_notify_release(unit);
-    return status;
+    params.exec_stop = unit->definition.exec_stop.argc > 0 ? &unit->stop_cfg : NULL;
+    return nx_service_instance_stop_begin(&unit->instance, &params);
 }
 
-static nx_status nx_start_recursive(nx_manager_control *control, nx_unit *unit, int depth)
+static bool nx_dep_active(const nx_unit *unit)
 {
-    if (control == NULL || unit == NULL) {
-        return NX_ERR_INVALID_ARGUMENT;
-    }
-    if (depth > NX_DEPS_DEPTH_MAX) {
-        return NX_ERR_ILLEGAL_TRANSITION;
-    }
+    return unit->service.current == NX_SERVICE_RUNNING ||
+           unit->service.current == NX_SERVICE_STARTING ||
+           unit->service.current == NX_SERVICE_STOPPING;
+}
 
-    const nx_service_state state = unit->service.current;
-    if (state == NX_SERVICE_RUNNING || state == NX_SERVICE_STARTING) {
-        return NX_STATUS_OK;
-    }
-    if (state == NX_SERVICE_STOPPING || state == NX_SERVICE_FAILED) {
-        return NX_ERR_ILLEGAL_TRANSITION;
-    }
-
+static nx_status nx_mark_start_closure(nx_manager_control *control, nx_unit *unit)
+{
     const char *ordered[NX_GRAPH_MAX_DEPS];
     bool required[NX_GRAPH_MAX_DEPS];
     unsigned count = 0;
     char error[128];
-    const nx_status graph_status = nx_graph_order_deps(&control->registry, unit, ordered,
-                                                       required, &count, error, sizeof error);
-    if (graph_status != NX_STATUS_OK) {
+    const nx_status status = nx_graph_order_deps(&control->registry, unit, ordered, required,
+                                                 &count, error, sizeof error);
+    if (status != NX_STATUS_OK) {
         fprintf(stderr, "nx-manager: %s: dependency order rejected: %s\n",
                 unit->definition.name, error[0] != '\0' ? error : "invalid");
         (void)fflush(stderr);
-        return graph_status;
+        return status;
     }
-
-    if (count > 0) {
-        char line[NX_UNIT_NAME_MAX * NX_GRAPH_MAX_DEPS];
-        size_t used = 0;
-        line[0] = '\0';
-        for (unsigned i = 0; i < count; ++i) {
-            const int written = snprintf(line + used, sizeof line - used, i == 0 ? "%s" : " %s",
-                                         ordered[i]);
-            if (written > 0 && (size_t)written < sizeof line - used) {
-                used += (size_t)written;
-            }
-        }
-        fprintf(stderr, "nx-manager: %s: dependency order: %s\n", unit->definition.name, line);
-    }
-
+    (void)required;
     for (unsigned i = 0; i < count; ++i) {
         nx_unit *dep = nx_unit_find(&control->registry, ordered[i]);
-        if (dep == NULL) {
-            continue;
-        }
-        const nx_status dep_status = nx_start_recursive(control, dep, depth + 1);
-        if (dep_status != NX_STATUS_OK && required[i]) {
-            return dep_status;
+        if (dep != NULL && dep->service.current != NX_SERVICE_RUNNING) {
+            dep->start_intent = true;
+            dep->stop_intent = false;
+            dep->restart_intent = false;
         }
     }
-    return nx_start_self(unit);
-}
-
-nx_status nx_manager_start_unit(nx_manager_control *control, nx_unit *unit)
-{
-    return nx_start_recursive(control, unit, 0);
-}
-
-static nx_status nx_stop_recursive(nx_manager_control *control, nx_unit *unit, int depth)
-{
-    if (control == NULL || unit == NULL) {
-        return NX_ERR_INVALID_ARGUMENT;
+    unit->start_intent = true;
+    unit->stop_intent = false;
+    if (unit->service.current == NX_SERVICE_STOPPING) {
+        unit->restart_intent = true;
     }
+    return NX_STATUS_OK;
+}
+
+static nx_status nx_mark_stop_closure(nx_manager_control *control, nx_unit *unit, int depth)
+{
     if (depth > NX_DEPS_DEPTH_MAX) {
         return NX_ERR_ILLEGAL_TRANSITION;
     }
-
     for (unsigned i = 0; i < control->registry.count; ++i) {
         nx_unit *other = &control->registry.units[i];
-        if (other == unit) {
-            continue;
-        }
-        if (other->service.current != NX_SERVICE_RUNNING &&
-            other->service.current != NX_SERVICE_STARTING) {
+        if (other == unit || !nx_dep_active(other)) {
             continue;
         }
         for (int r = 0; r < other->definition.requires_count; ++r) {
             if (strcmp(other->definition.requires[r], unit->definition.name) == 0) {
-                const nx_status status = nx_stop_recursive(control, other, depth + 1);
+                const nx_status status = nx_mark_stop_closure(control, other, depth + 1);
                 if (status != NX_STATUS_OK) {
                     return status;
                 }
@@ -338,12 +242,204 @@ static nx_status nx_stop_recursive(nx_manager_control *control, nx_unit *unit, i
             }
         }
     }
-    return nx_stop_self(unit);
+    unit->stop_intent = true;
+    unit->start_intent = false;
+    return NX_STATUS_OK;
+}
+
+static bool nx_required_deps_running(nx_manager_control *control, nx_unit *unit, bool *failed)
+{
+    *failed = false;
+    nx_unit_definition *definition = &unit->definition;
+    for (int i = 0; i < definition->requires_count; ++i) {
+        nx_unit *dep = nx_unit_find(&control->registry, definition->requires[i]);
+        if (dep == NULL) {
+            *failed = true;
+            return false;
+        }
+        if (dep->service.current == NX_SERVICE_RUNNING) {
+            continue;
+        }
+        if (dep->service.current == NX_SERVICE_FAILED) {
+            *failed = true;
+            return false;
+        }
+        if (dep->service.current == NX_SERVICE_STOPPED && !dep->start_intent) {
+            *failed = true;
+            return false;
+        }
+        return false;
+    }
+    return true;
+}
+
+static void nx_dependency_failed(nx_unit *unit)
+{
+    if (nx_service_apply(&unit->service, NX_EVENT_START_REQUESTED, 0) == NX_STATUS_OK) {
+        (void)nx_service_apply(&unit->service, NX_EVENT_DEPENDENCY_FAILED, 0);
+        (void)nx_manager_cleanup_if_idle(unit);
+    }
+    fprintf(stderr, "nx-manager: %s: dependency failed\n", unit->definition.name);
+    (void)fflush(stderr);
+}
+
+static void nx_schedule_starts(nx_manager_control *control)
+{
+    for (unsigned i = 0; i < control->registry.count; ++i) {
+        nx_unit *unit = &control->registry.units[i];
+        if (!unit->start_intent) {
+            continue;
+        }
+        switch (unit->service.current) {
+        case NX_SERVICE_RUNNING:
+        case NX_SERVICE_STARTING:
+            unit->start_intent = false;
+            break;
+        case NX_SERVICE_FAILED:
+            unit->start_intent = false;
+            break;
+        case NX_SERVICE_STOPPING:
+            break;
+        case NX_SERVICE_STOPPED:
+        default: {
+            bool failed = false;
+            if (!nx_required_deps_running(control, unit, &failed)) {
+                if (failed) {
+                    unit->start_intent = false;
+                    nx_dependency_failed(unit);
+                }
+                break;
+            }
+            const nx_status begin = nx_begin_start(unit);
+            if (begin != NX_STATUS_OK) {
+                unit->start_intent = false;
+            }
+            unit->start_intent = false;
+            break;
+        }
+        }
+    }
+}
+
+static bool nx_has_active_dependents(nx_manager_control *control, nx_unit *unit)
+{
+    for (unsigned i = 0; i < control->registry.count; ++i) {
+        nx_unit *other = &control->registry.units[i];
+        if (other == unit || !nx_dep_active(other)) {
+            continue;
+        }
+        for (int r = 0; r < other->definition.requires_count; ++r) {
+            if (strcmp(other->definition.requires[r], unit->definition.name) == 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static void nx_schedule_stops(nx_manager_control *control)
+{
+    for (unsigned i = 0; i < control->registry.count; ++i) {
+        nx_unit *unit = &control->registry.units[i];
+        if (!unit->stop_intent || unit->start_intent) {
+            continue;
+        }
+        if (nx_has_active_dependents(control, unit)) {
+            continue;
+        }
+        switch (unit->service.current) {
+        case NX_SERVICE_STOPPED:
+            if (unit->instance.operation.kind == NX_OP_KIND_START &&
+                !nx_operation_is_terminal(&unit->instance.operation)) {
+                nx_service_instance_cancel_start(&unit->instance);
+            }
+            unit->stop_intent = false;
+            break;
+        case NX_SERVICE_FAILED:
+            if (nx_manager_cleanup_if_idle(unit) == NX_STATUS_OK) {
+                (void)nx_service_apply(&unit->service, NX_EVENT_RESET_REQUESTED, 0);
+                unit->stop_intent = false;
+            }
+            break;
+        case NX_SERVICE_RUNNING:
+        case NX_SERVICE_STARTING:
+            if (nx_begin_stop(unit) != NX_STATUS_OK) {
+                unit->stop_intent = false;
+            }
+            unit->stop_intent = false;
+            break;
+        case NX_SERVICE_STOPPING:
+        default:
+            break;
+        }
+    }
+}
+
+static void nx_step_jobs(nx_manager_control *control)
+{
+    for (unsigned i = 0; i < control->registry.count; ++i) {
+        nx_unit *unit = &control->registry.units[i];
+        nx_service_instance *instance = &unit->instance;
+        if (nx_operation_is_terminal(&instance->operation) &&
+            !nx_service_instance_job_pending(instance)) {
+            continue;
+        }
+        if (instance->operation.kind == NX_OP_KIND_START) {
+            (void)nx_service_instance_start_step(instance);
+        } else if (instance->operation.kind == NX_OP_KIND_STOP) {
+            (void)nx_service_instance_stop_step(instance);
+        }
+        if (nx_operation_is_terminal(&instance->operation) &&
+            !nx_service_instance_job_pending(instance)) {
+            if (unit->service.current == NX_SERVICE_FAILED) {
+                (void)nx_manager_cleanup_if_idle(unit);
+            }
+            if (unit->restart_intent && unit->service.current == NX_SERVICE_STOPPED) {
+                unit->restart_intent = false;
+                unit->start_intent = true;
+            }
+            if (unit->cgroup_path[0] != '\0' && unit->service.current == NX_SERVICE_FAILED) {
+                (void)nx_cgroup_kill(unit->cgroup_path);
+            }
+        }
+    }
+}
+
+static void nx_run_jobs(nx_manager_control *control)
+{
+    nx_step_jobs(control);
+    nx_schedule_starts(control);
+    nx_schedule_stops(control);
+    nx_step_jobs(control);
+}
+
+nx_status nx_manager_start_unit(nx_manager_control *control, nx_unit *unit)
+{
+    if (control == NULL || unit == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (unit->service.current == NX_SERVICE_FAILED) {
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
+    const nx_status status = nx_mark_start_closure(control, unit);
+    if (status != NX_STATUS_OK) {
+        return status;
+    }
+    nx_run_jobs(control);
+    return NX_STATUS_OK;
 }
 
 nx_status nx_manager_stop_unit(nx_manager_control *control, nx_unit *unit)
 {
-    return nx_stop_recursive(control, unit, 0);
+    if (control == NULL || unit == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    const nx_status status = nx_mark_stop_closure(control, unit, 0);
+    if (status != NX_STATUS_OK) {
+        return status;
+    }
+    nx_run_jobs(control);
+    return NX_STATUS_OK;
 }
 
 nx_status nx_manager_restart_unit(nx_manager_control *control, nx_unit *unit)
@@ -362,11 +458,15 @@ nx_status nx_manager_restart_unit(nx_manager_control *control, nx_unit *unit)
     default:
         break;
     }
-    const nx_status stopped = nx_stop_self(unit);
-    if (stopped != NX_STATUS_OK) {
-        return stopped;
+    unit->restart_intent = true;
+    unit->start_intent = false;
+    const nx_status status = nx_mark_stop_closure(control, unit, 0);
+    if (status != NX_STATUS_OK) {
+        unit->restart_intent = false;
+        return status;
     }
-    return nx_manager_start_unit(control, unit);
+    nx_run_jobs(control);
+    return NX_STATUS_OK;
 }
 
 nx_status nx_manager_reload_unit(nx_manager_control *control, nx_unit *unit)
@@ -395,7 +495,7 @@ nx_status nx_manager_reload_unit(nx_manager_control *control, nx_unit *unit)
 
 void nx_unit_supervise(nx_unit *unit, uint64_t now_ms)
 {
-    if (unit == NULL || unit->busy) {
+    if (unit == NULL) {
         return;
     }
     if (unit->service.current == NX_SERVICE_RUNNING) {
@@ -455,7 +555,7 @@ void nx_unit_supervise(nx_unit *unit, uint64_t now_ms)
     }
 
     unit->auto_restarts += 1;
-    const nx_status started = nx_start_self(unit);
+    const nx_status started = nx_begin_start(unit);
     if (started == NX_STATUS_OK) {
         fprintf(stderr, "nx-manager: %s: auto restarted (%u/%u, gen=%llu)\n",
                 unit->definition.name, unit->auto_restarts, unit->definition.start_limit_burst,
@@ -470,9 +570,7 @@ void nx_unit_supervise(nx_unit *unit, uint64_t now_ms)
 
 static void nx_detect_exit(nx_unit *unit)
 {
-    if (unit->busy) {
-        return;
-    }
+
     if (unit->service.current != NX_SERVICE_RUNNING &&
         unit->service.current != NX_SERVICE_STARTING) {
         return;
@@ -480,12 +578,8 @@ static void nx_detect_exit(nx_unit *unit)
 
     nx_reap_result result = NX_REAP_RUNNING;
     int32_t code = 0;
-    if (unit->exit_pending) {
-        unit->exit_pending = false;
-        result = unit->exit_result;
-        code = unit->exit_code;
-    } else if (!unit->instance.has_process ||
-               !nx_service_instance_poll_exit(&unit->instance, &result, &code)) {
+    if (!unit->instance.has_process ||
+        !nx_service_instance_poll_exit(&unit->instance, &result, &code)) {
         return;
     }
 
@@ -565,41 +659,18 @@ void nx_manager_shutdown(nx_manager_control *control)
     }
 }
 
-static void nx_reap_children(nx_manager_control *control)
-{
-    int status = 0;
-    pid_t pid = 0;
-    while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
-        nx_unit *owner = NULL;
-        for (unsigned i = 0; i < control->registry.count; ++i) {
-            nx_unit *candidate = &control->registry.units[i];
-            if (candidate->instance.has_process && candidate->instance.process.pid == pid) {
-                owner = candidate;
-                break;
-            }
-        }
-        if (owner == NULL) {
-            fprintf(stderr, "nx-manager: reaped orphan pid=%d\n", (int)pid);
-            (void)fflush(stderr);
-            continue;
-        }
-        owner->exit_result = WIFSIGNALED(status) ? NX_REAP_SIGNALED : NX_REAP_EXITED;
-        owner->exit_code = WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status);
-        owner->exit_pending = true;
-        owner->instance.has_process = false;
-    }
-}
-
 void nx_manager_tick(nx_manager_control *control)
 {
     if (control == NULL) {
         return;
     }
-    nx_reap_children(control);
+    nx_run_jobs(control);
     const uint64_t now = nx_now_ms();
     for (unsigned i = 0; i < control->registry.count; ++i) {
-        nx_unit *unit = &control->registry.units[i];
-        nx_detect_exit(unit);
-        nx_unit_supervise(unit, now);
+        nx_detect_exit(&control->registry.units[i]);
     }
+    for (unsigned i = 0; i < control->registry.count; ++i) {
+        nx_unit_supervise(&control->registry.units[i], now);
+    }
+    nx_run_jobs(control);
 }

@@ -40,6 +40,7 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 - **环境**：`Environment=KEY=VALUE ...`（最多 8 条），仅对服务主进程生效。
 - **原子加载**：目录内任一 `*.service` 非法则整批拒绝，不留下半加载注册表。
 - **IPC 控制面**：Unix domain `SOCK_STREAM`，单连接单请求，`SO_PEERCRED` 校验 uid，
+  请求受理即返回；START/STOP 由 Manager 事件循环推进，`nx-ctl` 轮询 `pending` 到稳定态，
   socket 权限 `0600`，未知操作/半帧/断连都不会改变 Manager 状态。
 
 ## 未实现（不要当成可用）
@@ -48,11 +49,10 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
   顺序；当前只做子进程与孤儿回收，未做全系统 reaper 接管。
 - cgroup 资源记账与限制（`MemoryMax`、CPU 权重、`AllowedCPUs`）；当前只做归属与整组终止，
   且 attach 与进程退出存在竞态（见下方已知限制）。
-- Socket / Timer / Path 等其它 Unit 类型；`Type=notify-reload`；`EnvironmentFile`；
-  `User=` / `Group=`；多条 `ExecStartPre`；`Wants` 失败的结构化回执。
-- 二进制 Journal 格式、审计回放、转换历史、operation ID 异步完成查询。
-- 异步事件/转换队列：当前 START/STOP 在 Manager 线程内同步执行到终态。
-- `User=` / `Group=`、`KillMode=mixed/none`、`PartOf/BindsTo`、Timer/Socket Unit。
+- Socket / Timer / Path 等其它 Unit 类型；`Type=notify-reload`；多条 `ExecStartPre`；
+  `Wants` 失败的结构化回执。
+- 二进制 Journal 格式、审计回放、转换历史、operation ID。
+- `PartOf/BindsTo`、Timer/Socket Unit。
 - `daemon-reload` 的增量 diff 输出、Unit 改名/依赖重排后的运行中实例迁移。
 - 正式 Test Suite、Fuzz、CI、Clang / musl / 多架构 / sanitizer 验证。
 
@@ -215,8 +215,8 @@ name=demo state=RUNNING desired=RUNNING gen=3 type=simple policy=on-failure rest
 ```
 include/nx/   公开头文件（version/service/operation/runtime/instance/ipc/control/unit）
 src/common/   版本信息
-src/service/  状态机、转换规则、操作相位、同步驱动（driver.c）
-src/runtime/  进程派生/身份校验/信号/回收（process.c），同步执行与 notify（exec.c）
+src/service/  状态机、转换规则、操作相位、分步驱动器（driver.c）
+src/runtime/  进程派生/身份校验/信号/回收（process.c），钩子执行与 notify 收包（exec.c）
 src/units/    .service 解析、注册表、目录原子加载、依赖图排序（graph.cpp，C++17）
 src/manager/  IPC 请求处理（control.c）、依赖编排/监督/退出检测（orchestrate.c）、入口
 src/ctl/      命令行客户端
@@ -231,7 +231,7 @@ docs/build.md 构建细节
   现有注册表一个字节都不改。
 - 合并规则：同名 Unit 只替换定义（不碰运行态、期望态、代次与重启计数）；新增文件追加；
   目录来源下删除文件会移除对应 Unit。
-- 下列情况整批拒绝：Unit 正在操作中（STARTING/STOPPING/busy）、要删除的 Unit 不是 `STOPPED`
+- 下列情况整批拒绝：Unit 正在操作中（operation 非终态）、要删除的 Unit 不是 `STOPPED`
   或仍有进程/清理待办/notify 资源、运行中的 Unit 改变 `Type`、合并后超过 16 个 Unit。
 - 替换定义对 RUNNING 的服务只影响“下一次启动”的 ExecStart 与后续停止用的
   `TimeoutStopSec`/`ExecStop`，不会打断当前进程；不自动重启、不重新执行 ExecStartPre。

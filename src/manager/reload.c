@@ -9,15 +9,20 @@
 #include <nx/service.h>
 #include <nx/unit.h>
 
+static bool nx_unit_job_active(const nx_unit *unit)
+{
+    return !nx_operation_is_terminal(&unit->instance.operation);
+}
+
 static bool nx_unit_removable(const nx_unit *unit)
 {
-    return !unit->busy && !unit->instance.has_process && !unit->service.cleanup_pending &&
+    return !nx_unit_job_active(unit) && !unit->instance.has_process && !unit->service.cleanup_pending &&
            unit->service.current == NX_SERVICE_STOPPED && unit->notify_fd < 0;
 }
 
 static bool nx_unit_replaceable(const nx_unit *unit)
 {
-    return !unit->busy && unit->service.current != NX_SERVICE_STARTING &&
+    return !nx_unit_job_active(unit) && unit->service.current != NX_SERVICE_STARTING &&
            unit->service.current != NX_SERVICE_STOPPING;
 }
 
@@ -39,7 +44,6 @@ nx_status nx_manager_reset_failed(nx_manager_control *control, nx_unit *unit)
     unit->limit_window_start_ms = 0;
     unit->restart_at_ms = 0;
     unit->run_since_ms = 0;
-    unit->exit_pending = false;
     if (unit->cgroup_path[0] != '\0') {
         nx_cgroup_destroy(unit->cgroup_path);
         unit->cgroup_path[0] = '\0';
@@ -104,7 +108,7 @@ nx_status nx_manager_daemon_reload(nx_manager_control *control, char *summary, s
             continue;
         }
         if (!nx_unit_replaceable(unit)) {
-            (void)snprintf(error, error_cap, "cannot reload unit %s while it is busy",
+            (void)snprintf(error, error_cap, "cannot reload unit %s while an operation is active",
                            definition->name);
             return NX_ERR_ILLEGAL_TRANSITION;
         }

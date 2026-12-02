@@ -10,6 +10,27 @@
 #include <nx/runtime.h>
 
 #define NX_DRIVER_DEFAULT_EXEC_TIMEOUT_MS 60000
+#define NX_DRIVER_KILL_GRACE_MS 500
+#define NX_DRIVER_TERM_GRACE_MS 100
+#define NX_DRIVER_PIDFILE_GRACE_MS 500
+
+enum {
+    NX_JOB_IDLE = 0,
+    NX_JS_PRE_HOOK,
+    NX_JS_SIMPLE_WAIT,
+    NX_JS_NOTIFY_WAIT,
+    NX_JS_FORK_CHILD,
+    NX_JS_FORK_PIDFILE,
+    NX_JS_ONESHOT_WAIT,
+    NX_JS_POST_HOOK,
+    NX_JS_CLEANUP,
+    NX_JS_ONESHOT_STOP,
+    NX_JS_STOP_HOOK,
+    NX_JS_STOP_SIGNAL,
+    NX_JS_STOP_WAIT,
+    NX_JS_STOP_KILL,
+    NX_JS_STOP_REAP
+};
 
 static int64_t nx_now_ms(void)
 {
@@ -20,17 +41,9 @@ static int64_t nx_now_ms(void)
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-static void nx_sleep_ms(int ms)
-{
-    struct timespec ts;
-    ts.tv_sec = ms / 1000;
-    ts.tv_nsec = (long)(ms % 1000) * 1000000L;
-    (void)nanosleep(&ts, NULL);
-}
-
 static nx_status nx_step(nx_service_instance *instance, nx_operation_phase phase)
 {
-    nx_status status = nx_operation_advance(&instance->operation, phase);
+    const nx_status status = nx_operation_advance(&instance->operation, phase);
     if (status != NX_STATUS_OK) {
         (void)nx_operation_fail(&instance->operation);
     }
@@ -39,7 +52,7 @@ static nx_status nx_step(nx_service_instance *instance, nx_operation_phase phase
 
 static nx_status nx_raise(nx_service_instance *instance, nx_service_event event, int32_t code)
 {
-    nx_status status = nx_service_apply(instance->service, event, code);
+    const nx_status status = nx_service_apply(instance->service, event, code);
     if (status != NX_STATUS_OK) {
         (void)nx_operation_fail(&instance->operation);
     }
@@ -56,9 +69,17 @@ void nx_service_instance_init(nx_service_instance *instance, nx_service *service
     instance->process.pid = -1;
     instance->process.start_ticks = 0;
     instance->process.generation = 0;
+    instance->hook.pid = -1;
+    instance->hook.start_ticks = 0;
+    instance->hook.generation = 0;
     instance->generation_counter = 0;
     instance->pgid = 0;
     instance->has_process = false;
+    instance->hook_active = false;
+    instance->job_stage = NX_JOB_IDLE;
+    instance->job_deadline_ms = 0;
+    instance->job_status = NX_STATUS_OK;
+    instance->job_code = 0;
 }
 
 static bool nx_group_gone(const nx_service_instance *instance)
@@ -66,162 +87,285 @@ static bool nx_group_gone(const nx_service_instance *instance)
     return instance->pgid <= 0 || !nx_runtime_group_alive(instance->pgid);
 }
 
-static bool nx_wait_exit(nx_service_instance *instance, int timeout_ms,
-                         nx_reap_result *result, int32_t *code)
+static bool nx_alive(const nx_service_instance *instance)
 {
-    nx_reap_result local_result = NX_REAP_RUNNING;
-    int32_t local_code = 0;
-    const int limit = timeout_ms > 0 ? timeout_ms : 0;
-    const int64_t deadline = nx_now_ms() + limit;
-
-    for (;;) {
-        const nx_status reap_status = nx_runtime_reap(&instance->process, &local_result, &local_code);
-        if (reap_status == NX_ERR_NO_SUCH_PROCESS) {
-            if (!nx_runtime_is_alive(&instance->process)) {
-                instance->has_process = false;
-                break;
-            }
-            if (nx_now_ms() >= deadline) {
-                break;
-            }
-            nx_sleep_ms(3);
-            continue;
-        }
-        if (reap_status != NX_STATUS_OK) {
-            break;
-        }
-        if (local_result != NX_REAP_RUNNING) {
-            instance->has_process = false;
-            break;
-        }
-        if (nx_now_ms() >= deadline) {
-            break;
-        }
-        nx_sleep_ms(3);
-    }
-
-    if (result != NULL) {
-        *result = local_result;
-    }
-    if (code != NULL) {
-        *code = local_code;
-    }
-    return !instance->has_process;
+    return instance->has_process && nx_runtime_is_alive(&instance->process);
 }
 
-static void nx_kill_and_reap(nx_service_instance *instance)
+static void nx_poll_main(nx_service_instance *instance)
 {
     if (!instance->has_process) {
         return;
     }
     nx_reap_result result = NX_REAP_RUNNING;
     int32_t code = 0;
-
-    if (instance->pgid > 0) {
-        (void)nx_runtime_kill_group(instance->pgid, SIGTERM);
-    } else if (nx_runtime_is_alive(&instance->process)) {
-        (void)nx_runtime_signal(&instance->process, SIGTERM);
+    const nx_status status = nx_runtime_reap(&instance->process, &result, &code);
+    if (status == NX_STATUS_OK && result == NX_REAP_RUNNING) {
+        return;
     }
-    if (nx_wait_exit(instance, 100, &result, &code) && nx_group_gone(instance)) {
+    if (status == NX_ERR_NO_SUCH_PROCESS && nx_runtime_is_alive(&instance->process)) {
+        return;
+    }
+    instance->has_process = false;
+}
+
+static nx_status nx_hook_begin(nx_service_instance *instance, const nx_spawn_config *hook,
+                               int timeout_ms, int stage)
+{
+    int32_t child_errno = 0;
+    const nx_status status = nx_runtime_spawn(hook, instance->operation.generation, &instance->hook,
+                                             &child_errno);
+    if (status != NX_STATUS_OK) {
+        instance->job_code = child_errno;
+        return status;
+    }
+    instance->hook_active = true;
+    const int limit = timeout_ms > 0 ? timeout_ms : NX_DRIVER_DEFAULT_EXEC_TIMEOUT_MS;
+    instance->job_deadline_ms = (uint64_t)nx_now_ms() + (uint64_t)limit;
+    instance->job_stage = stage;
+    return NX_STATUS_OK;
+}
+
+static bool nx_hook_poll(nx_service_instance *instance, nx_status *result)
+{
+    nx_reap_result reap = NX_REAP_RUNNING;
+    int32_t code = 0;
+    const nx_status status = nx_runtime_reap(&instance->hook, &reap, &code);
+    if (status == NX_STATUS_OK && reap == NX_REAP_RUNNING) {
+        if (nx_now_ms() < (int64_t)instance->job_deadline_ms) {
+            return false;
+        }
+        (void)nx_runtime_signal(&instance->hook, SIGKILL);
+        for (int i = 0; i < 40; ++i) {
+            const nx_status again = nx_runtime_reap(&instance->hook, &reap, &code);
+            if (again == NX_STATUS_OK && reap != NX_REAP_RUNNING) {
+                break;
+            }
+            if (again == NX_ERR_NO_SUCH_PROCESS) {
+                break;
+            }
+            struct timespec pause = {0, 5 * 1000000L};
+            (void)nanosleep(&pause, NULL);
+        }
+        instance->hook_active = false;
+        *result = NX_ERR_TIMEOUT;
+        return true;
+    }
+    instance->hook_active = false;
+    if (status != NX_STATUS_OK || reap == NX_REAP_SIGNALED || code != 0) {
+        *result = NX_ERR_EXEC_FAILED;
+    } else {
+        *result = NX_STATUS_OK;
+    }
+    return true;
+}
+
+static void nx_hook_cancel(nx_service_instance *instance);
+static void nx_cleanup_process(nx_service_instance *instance);
+
+bool nx_service_instance_job_pending(const nx_service_instance *instance)
+{
+    return instance != NULL && instance->job_stage != NX_JOB_IDLE;
+}
+
+void nx_service_instance_cancel_start(nx_service_instance *instance)
+{
+    if (instance == NULL || instance->operation.kind != NX_OP_KIND_START ||
+        nx_operation_is_terminal(&instance->operation)) {
+        return;
+    }
+    nx_hook_cancel(instance);
+    if (instance->has_process) {
+        nx_cleanup_process(instance);
+        for (int i = 0; i < 100; ++i) {
+            nx_reap_result reap = NX_REAP_RUNNING;
+            int32_t code = 0;
+            const nx_status status = nx_runtime_reap(&instance->process, &reap, &code);
+            if (status != NX_STATUS_OK || reap != NX_REAP_RUNNING) {
+                break;
+            }
+            struct timespec pause = {0, 2 * 1000000L};
+            (void)nanosleep(&pause, NULL);
+        }
+        instance->has_process = false;
+        instance->pgid = 0;
+    }
+    (void)nx_operation_fail(&instance->operation);
+    instance->job_stage = NX_JOB_IDLE;
+    instance->job_status = NX_ERR_ILLEGAL_TRANSITION;
+}
+
+static void nx_hook_cancel(nx_service_instance *instance)
+{
+    if (!instance->hook_active) {
+        return;
+    }
+    (void)nx_runtime_signal(&instance->hook, SIGKILL);
+    for (int i = 0; i < 20; ++i) {
+        nx_reap_result reap = NX_REAP_RUNNING;
+        int32_t code = 0;
+        const nx_status status = nx_runtime_reap(&instance->hook, &reap, &code);
+        if (status != NX_STATUS_OK || reap != NX_REAP_RUNNING) {
+            break;
+        }
+        struct timespec pause = {0, 2 * 1000000L};
+        (void)nanosleep(&pause, NULL);
+    }
+    instance->hook_active = false;
+}
+
+static void nx_cleanup_process(nx_service_instance *instance)
+{
+    if (!instance->has_process) {
         return;
     }
     if (instance->pgid > 0) {
-        if (!nx_group_gone(instance)) {
-            (void)nx_runtime_kill_group(instance->pgid, SIGKILL);
-        }
+        (void)nx_runtime_kill_group(instance->pgid, SIGKILL);
     } else if (nx_runtime_is_alive(&instance->process)) {
         (void)nx_runtime_signal(&instance->process, SIGKILL);
     }
-    (void)nx_wait_exit(instance, 500, &result, &code);
-    for (int i = 0; i < 100 && !nx_group_gone(instance); ++i) {
-        nx_sleep_ms(5);
-    }
-    instance->pgid = 0;
 }
 
-static nx_status nx_run_hook(nx_service_instance *instance,
-                             const nx_spawn_config *hook, int timeout_ms)
+static nx_status nx_operation_finish(nx_service_instance *instance, nx_status status,
+                                     int32_t code)
 {
-    int32_t hook_code = 0;
-    const nx_status status = nx_runtime_run_sync(hook, instance->operation.generation,
-                                                 timeout_ms, &hook_code);
+    instance->job_status = status;
+    instance->job_code = code;
+    instance->job_stage = NX_JOB_IDLE;
+    return status;
+}
+
+static nx_status nx_launch_start(nx_service_instance *instance)
+{
+    nx_status status = nx_raise(instance, NX_EVENT_START_REQUESTED, 0);
     if (status != NX_STATUS_OK) {
-        return status;
+        return nx_operation_finish(instance, status, 0);
     }
-    if (hook_code != 0) {
-        return NX_ERR_EXEC_FAILED;
+    status = nx_step(instance, NX_PHASE_EXEC_START);
+    if (status != NX_STATUS_OK) {
+        return nx_operation_finish(instance, status, 0);
+    }
+
+    int32_t child_errno = 0;
+    status = nx_runtime_spawn(instance->start_params.exec_start,
+                              instance->operation.generation, &instance->process, &child_errno);
+    if (status != NX_STATUS_OK) {
+        (void)nx_operation_fail(&instance->operation);
+        (void)nx_service_apply(instance->service, NX_EVENT_START_FAILED, child_errno);
+        return nx_operation_finish(instance, status, child_errno);
+    }
+    instance->has_process = true;
+    const nx_service_type type = instance->start_params.type;
+    instance->kill_mode = type == NX_SVC_TYPE_FORKING ? NX_KILL_PROCESS
+                                                      : instance->start_params.kill_mode;
+    instance->pgid = instance->kill_mode == NX_KILL_CONTROL_GROUP ||
+                            instance->kill_mode == NX_KILL_MIXED
+                        ? instance->process.pid
+                        : 0;
+
+    status = nx_step(instance, NX_PHASE_WAIT_READY);
+    if (status != NX_STATUS_OK) {
+        return nx_operation_finish(instance, status, 0);
+    }
+
+    const int ready_ms = instance->start_params.ready_timeout_ms > 0
+                             ? instance->start_params.ready_timeout_ms
+                             : NX_DRIVER_DEFAULT_EXEC_TIMEOUT_MS;
+    instance->job_deadline_ms = (uint64_t)nx_now_ms() + (uint64_t)ready_ms;
+    switch (type) {
+    case NX_SVC_TYPE_NOTIFY:
+        instance->job_stage = NX_JS_NOTIFY_WAIT;
+        break;
+    case NX_SVC_TYPE_FORKING:
+        instance->job_stage = NX_JS_FORK_CHILD;
+        break;
+    case NX_SVC_TYPE_ONESHOT:
+        instance->job_stage = NX_JS_ONESHOT_WAIT;
+        break;
+    case NX_SVC_TYPE_SIMPLE:
+    case NX_SVC_TYPE_EXEC:
+    default:
+        if (instance->start_params.ready_timeout_ms <= 0) {
+            instance->job_deadline_ms = (uint64_t)nx_now_ms();
+        }
+        instance->job_stage = NX_JS_SIMPLE_WAIT;
+        break;
     }
     return NX_STATUS_OK;
 }
 
-static nx_status nx_fail_start(nx_service_instance *instance, nx_service_event event,
-                               int32_t code, nx_status status)
+static bool nx_start_fail(nx_service_instance *instance, nx_service_event event, int32_t code,
+                          nx_status status)
 {
     (void)nx_operation_fail(&instance->operation);
+    if (instance->service->current == NX_SERVICE_RUNNING) {
+        event = NX_EVENT_RUNTIME_EXIT;
+    }
     (void)nx_service_apply(instance->service, event, code);
-    return status;
+    if (instance->has_process) {
+        (void)nx_runtime_kill_group(instance->pgid, SIGTERM);
+        if (instance->pgid <= 0) {
+            (void)nx_runtime_signal(&instance->process, SIGTERM);
+        }
+        instance->job_deadline_ms = (uint64_t)nx_now_ms() + NX_DRIVER_TERM_GRACE_MS;
+        instance->job_stage = NX_JS_CLEANUP;
+        instance->job_status = status;
+        instance->job_code = code;
+        return false;
+    }
+    instance->job_status = status;
+    instance->job_code = code;
+    instance->job_stage = NX_JOB_IDLE;
+    return true;
 }
 
-static nx_status nx_finish_oneshot(nx_service_instance *instance,
-                                  const nx_stop_params *stop_params)
+static bool nx_start_complete_ok(nx_service_instance *instance)
 {
-    /* begin() 已把相位置为 QUIESCE */
-    nx_status status = nx_operation_begin(&instance->operation, NX_OP_KIND_STOP,
-                                          &instance->generation_counter);
-    if (status != NX_STATUS_OK) {
-        return status;
+    if (instance->start_params.type == NX_SVC_TYPE_ONESHOT &&
+        !instance->start_params.remain_after_exit) {
+        nx_status begin = nx_operation_begin(&instance->operation, NX_OP_KIND_STOP,
+                                             &instance->generation_counter);
+        if (begin == NX_STATUS_OK) {
+            begin = nx_raise(instance, NX_EVENT_STOP_REQUESTED, 0);
+        }
+        if (begin == NX_STATUS_OK) {
+            begin = nx_step(instance, NX_PHASE_EXEC_STOP);
+        }
+        instance->pgid = 0;
+        instance->job_status = begin;
+        if (begin != NX_STATUS_OK) {
+            instance->job_stage = NX_JOB_IDLE;
+            return true;
+        }
+        instance->job_stage = NX_JS_ONESHOT_STOP;
+        return false;
     }
-    status = nx_raise(instance, NX_EVENT_STOP_REQUESTED, 0);
-    if (status != NX_STATUS_OK) {
-        return status;
-    }
-    status = nx_step(instance, NX_PHASE_EXEC_STOP);
-    if (status != NX_STATUS_OK) {
-        return status;
-    }
-    if (stop_params != NULL && stop_params->exec_stop != NULL) {
-        (void)nx_run_hook(instance, stop_params->exec_stop,
-                          stop_params->stop_timeout_ms > 0 ? stop_params->stop_timeout_ms
-                                                           : NX_DRIVER_DEFAULT_EXEC_TIMEOUT_MS);
-    }
-    status = nx_step(instance, NX_PHASE_SEND_TERM);
-    if (status != NX_STATUS_OK) {
-        return status;
-    }
-    if (instance->has_process && instance->kill_mode == NX_KILL_CONTROL_GROUP &&
-        instance->pgid > 0) {
-        const int signal_number = stop_params != NULL && stop_params->kill_signal > 0
-                                      ? stop_params->kill_signal
-                                      : SIGTERM;
-        (void)nx_runtime_kill_group(instance->pgid, signal_number);
-    } else if (instance->has_process) {
-        (void)nx_runtime_signal(&instance->process, SIGTERM);
-    }
-    status = nx_step(instance, NX_PHASE_WAIT_EXIT);
-    if (status != NX_STATUS_OK) {
-        return status;
-    }
-    status = nx_step(instance, NX_PHASE_SEND_KILL);
-    if (status != NX_STATUS_OK) {
-        return status;
-    }
-    status = nx_step(instance, NX_PHASE_REAP);
-    if (status != NX_STATUS_OK) {
-        return status;
-    }
-    status = nx_step(instance, NX_PHASE_RELEASE);
-    if (status != NX_STATUS_OK) {
-        return status;
-    }
-    status = nx_step(instance, NX_PHASE_STOP_COMPLETE);
-    if (status != NX_STATUS_OK) {
-        return status;
-    }
-    return nx_raise(instance, NX_EVENT_STOP_COMPLETED, 0);
+    instance->job_status = NX_STATUS_OK;
+    instance->job_stage = NX_JOB_IDLE;
+    return true;
 }
 
-nx_status nx_service_instance_start(nx_service_instance *instance,
-                                   const nx_start_params *params)
+static bool nx_start_ready(nx_service_instance *instance)
+{
+    const nx_status status = nx_step(instance, NX_PHASE_START_COMPLETE);
+    (void)status;
+    if (instance->start_params.exec_start_post != NULL) {
+        if (nx_hook_begin(instance, instance->start_params.exec_start_post,
+                          instance->start_params.ready_timeout_ms, NX_JS_POST_HOOK) !=
+            NX_STATUS_OK) {
+            return nx_start_fail(instance, NX_EVENT_START_FAILED, instance->job_code,
+                                 NX_ERR_EXEC_FAILED);
+        }
+        return false;
+    }
+    if (nx_raise(instance, NX_EVENT_READY_CONFIRMED, 0) != NX_STATUS_OK) {
+        return nx_start_fail(instance, NX_EVENT_START_FAILED, 0, NX_ERR_ILLEGAL_TRANSITION);
+    }
+    return nx_start_complete_ok(instance);
+}
+
+nx_status nx_service_instance_start_begin(nx_service_instance *instance,
+                                          const nx_start_params *params)
 {
     if (instance == NULL || instance->service == NULL || params == NULL ||
         params->exec_start == NULL) {
@@ -238,278 +382,359 @@ nx_status nx_service_instance_start(nx_service_instance *instance,
         return NX_ERR_INVALID_ARGUMENT;
     }
 
-    /* begin() 已把相位置为 VALIDATE，这里不重复推进 */
     nx_status status = nx_operation_begin(&instance->operation, NX_OP_KIND_START,
                                           &instance->generation_counter);
     if (status != NX_STATUS_OK) {
         return status;
     }
-    const uint64_t generation = instance->operation.generation;
-    const int hook_timeout = params->ready_timeout_ms > 0 ? params->ready_timeout_ms
-                                                         : NX_DRIVER_DEFAULT_EXEC_TIMEOUT_MS;
-
+    instance->start_params = *params;
     status = nx_step(instance, NX_PHASE_WAIT_DEPS);
     if (status != NX_STATUS_OK) {
-        return status;
+        return nx_operation_finish(instance, status, 0);
     }
     status = nx_step(instance, NX_PHASE_PREPARE);
     if (status != NX_STATUS_OK) {
-        return status;
+        return nx_operation_finish(instance, status, 0);
     }
 
     if (params->exec_start_pre != NULL) {
-        const nx_status hook = nx_run_hook(instance, params->exec_start_pre, hook_timeout);
-        if (hook != NX_STATUS_OK) {
-            return nx_fail_start(instance, NX_EVENT_START_FAILED, (int32_t)hook, hook);
-        }
-    }
-
-    status = nx_raise(instance, NX_EVENT_START_REQUESTED, 0);
-    if (status != NX_STATUS_OK) {
-        return status;
-    }
-    status = nx_step(instance, NX_PHASE_EXEC_START);
-    if (status != NX_STATUS_OK) {
-        return status;
-    }
-
-    int32_t child_errno = 0;
-    status = nx_runtime_spawn(params->exec_start, generation, &instance->process, &child_errno);
-    if (status != NX_STATUS_OK) {
-        return nx_fail_start(instance, NX_EVENT_START_FAILED, child_errno, status);
-    }
-    instance->has_process = true;
-    instance->kill_mode = params->type == NX_SVC_TYPE_FORKING ? NX_KILL_PROCESS
-                                                              : params->kill_mode;
-    instance->pgid = instance->kill_mode == NX_KILL_CONTROL_GROUP ||
-                             instance->kill_mode == NX_KILL_MIXED
-                         ? instance->process.pid
-                         : 0;
-
-    status = nx_step(instance, NX_PHASE_WAIT_READY);
-    if (status != NX_STATUS_OK) {
-        nx_kill_and_reap(instance);
-        return status;
-    }
-
-    nx_reap_result exit_result = NX_REAP_RUNNING;
-    int32_t exit_code = 0;
-
-    switch (params->type) {
-    case NX_SVC_TYPE_SIMPLE:
-    case NX_SVC_TYPE_EXEC: {
-        if (params->ready_timeout_ms > 0) {
-            const int64_t deadline = nx_now_ms() + params->ready_timeout_ms;
-            while (nx_runtime_is_alive(&instance->process) && nx_now_ms() < deadline) {
-                nx_sleep_ms(5);
-            }
-        }
-        if (!nx_runtime_is_alive(&instance->process)) {
-            (void)nx_wait_exit(instance, 0, &exit_result, &exit_code);
-            return nx_fail_start(instance, NX_EVENT_START_FAILED, exit_code,
-                                 NX_ERR_NO_SUCH_PROCESS);
-        }
-        break;
-    }
-    case NX_SVC_TYPE_NOTIFY: {
-        if (!nx_notify_wait_ready(params->notify_fd, instance->process.pid,
-                                  params->ready_timeout_ms)) {
-            const bool alive = nx_runtime_is_alive(&instance->process);
-            nx_kill_and_reap(instance);
-            if (!alive) {
-                (void)nx_wait_exit(instance, 0, &exit_result, &exit_code);
-                return nx_fail_start(instance, NX_EVENT_START_FAILED, exit_code,
-                                     NX_ERR_NO_SUCH_PROCESS);
-            }
-            return nx_fail_start(instance, NX_EVENT_START_TIMEOUT, 0, NX_ERR_TIMEOUT);
-        }
-        break;
-    }
-    case NX_SVC_TYPE_FORKING: {
-        const int timeout = params->ready_timeout_ms > 0 ? params->ready_timeout_ms
-                                                        : NX_DRIVER_DEFAULT_EXEC_TIMEOUT_MS;
-        if (!nx_wait_exit(instance, timeout, &exit_result, &exit_code)) {
-            nx_kill_and_reap(instance);
-            return nx_fail_start(instance, NX_EVENT_START_TIMEOUT, 0, NX_ERR_TIMEOUT);
-        }
-        if (exit_result != NX_REAP_EXITED || exit_code != 0) {
-            return nx_fail_start(instance, NX_EVENT_START_FAILED, exit_code,
-                                 NX_ERR_EXEC_FAILED);
-        }
-        int daemon_pid = 0;
-        if (nx_runtime_read_pidfile(params->pid_file, &daemon_pid) != NX_STATUS_OK) {
-            return nx_fail_start(instance, NX_EVENT_START_FAILED, (int32_t)NX_ERR_INVALID_ARGUMENT,
-                                 NX_ERR_INVALID_ARGUMENT);
-        }
-        status = nx_runtime_adopt(daemon_pid, generation, &instance->process);
+        status = nx_hook_begin(instance, params->exec_start_pre, params->ready_timeout_ms,
+                               NX_JS_PRE_HOOK);
         if (status != NX_STATUS_OK) {
-            return nx_fail_start(instance, NX_EVENT_START_FAILED, (int32_t)status, status);
+            (void)nx_operation_fail(&instance->operation);
+            (void)nx_service_apply(instance->service, NX_EVENT_START_FAILED, instance->job_code);
+            return nx_operation_finish(instance, status, instance->job_code);
         }
-        instance->has_process = true;
-        break;
+        return NX_STATUS_OK;
     }
-    case NX_SVC_TYPE_ONESHOT: {
-        const int timeout = params->ready_timeout_ms > 0 ? params->ready_timeout_ms
-                                                        : NX_DRIVER_DEFAULT_EXEC_TIMEOUT_MS;
-        if (!nx_wait_exit(instance, timeout, &exit_result, &exit_code)) {
-            nx_kill_and_reap(instance);
-            return nx_fail_start(instance, NX_EVENT_START_TIMEOUT, 0, NX_ERR_TIMEOUT);
-        }
-        if (exit_result != NX_REAP_EXITED || exit_code != 0) {
-            return nx_fail_start(instance, NX_EVENT_START_FAILED,
-                                 exit_code, NX_ERR_EXEC_FAILED);
-        }
-        break;
-    }
-    default:
-        nx_kill_and_reap(instance);
-        return nx_fail_start(instance, NX_EVENT_START_FAILED, 0, NX_ERR_INVALID_ARGUMENT);
-    }
-
-    status = nx_step(instance, NX_PHASE_START_COMPLETE);
-    if (status != NX_STATUS_OK) {
-        nx_kill_and_reap(instance);
-        return status;
-    }
-    status = nx_raise(instance, NX_EVENT_READY_CONFIRMED, 0);
-    if (status != NX_STATUS_OK) {
-        nx_kill_and_reap(instance);
-        return status;
-    }
-
-    if (params->exec_start_post != NULL) {
-        const nx_status hook = nx_run_hook(instance, params->exec_start_post, hook_timeout);
-        if (hook != NX_STATUS_OK) {
-            nx_kill_and_reap(instance);
-            return nx_fail_start(instance, NX_EVENT_START_FAILED, (int32_t)hook, hook);
-        }
-    }
-
-    if (params->type == NX_SVC_TYPE_ONESHOT && !params->remain_after_exit) {
-        return nx_finish_oneshot(instance, NULL);
-    }
-    return NX_STATUS_OK;
+    return nx_launch_start(instance);
 }
 
-nx_status nx_service_instance_stop(nx_service_instance *instance,
-                                   const nx_stop_params *params)
+bool nx_service_instance_start_step(nx_service_instance *instance)
 {
     if (instance == NULL || instance->service == NULL) {
-        return NX_ERR_INVALID_ARGUMENT;
+        return true;
+    }
+    if (instance->job_stage == NX_JS_ONESHOT_STOP) {
+        return nx_service_instance_stop_step(instance);
+    }
+    if (instance->operation.kind != NX_OP_KIND_START) {
+        return true;
+    }
+    if (instance->service->current == NX_SERVICE_STOPPING) {
+        instance->job_stage = NX_JOB_IDLE;
+        return true;
     }
 
+    switch (instance->job_stage) {
+    case NX_JS_PRE_HOOK: {
+        nx_status hook = NX_STATUS_OK;
+        if (!nx_hook_poll(instance, &hook)) {
+            return false;
+        }
+        if (hook != NX_STATUS_OK) {
+            return nx_start_fail(instance, NX_EVENT_START_FAILED, instance->job_code, hook);
+        }
+        return nx_launch_start(instance) == NX_STATUS_OK
+                   ? false
+                   : instance->job_stage == NX_JOB_IDLE;
+    }
+    case NX_JS_SIMPLE_WAIT:
+        if (!nx_alive(instance)) {
+            nx_poll_main(instance);
+            return nx_start_fail(instance, NX_EVENT_START_FAILED, instance->job_code,
+                                 NX_ERR_NO_SUCH_PROCESS);
+        }
+        if (nx_now_ms() >= (int64_t)instance->job_deadline_ms) {
+            return nx_start_ready(instance);
+        }
+        return false;
+    case NX_JS_NOTIFY_WAIT:
+        if (nx_notify_poll_ready(instance->start_params.notify_fd, instance->process.pid)) {
+            return nx_start_ready(instance);
+        }
+        if (!nx_alive(instance)) {
+            nx_poll_main(instance);
+            return nx_start_fail(instance, NX_EVENT_START_FAILED, instance->job_code,
+                                 NX_ERR_NO_SUCH_PROCESS);
+        }
+        if (nx_now_ms() >= (int64_t)instance->job_deadline_ms) {
+            nx_cleanup_process(instance);
+            instance->job_deadline_ms = (uint64_t)nx_now_ms() + NX_DRIVER_KILL_GRACE_MS;
+            instance->job_stage = NX_JS_CLEANUP;
+            instance->job_status = NX_ERR_TIMEOUT;
+            return false;
+        }
+        return false;
+    case NX_JS_FORK_CHILD: {
+        nx_reap_result reap = NX_REAP_RUNNING;
+        int32_t code = 0;
+        const nx_status status = nx_runtime_reap(&instance->process, &reap, &code);
+        if (status == NX_STATUS_OK && reap == NX_REAP_RUNNING) {
+            if (nx_now_ms() >= (int64_t)instance->job_deadline_ms) {
+                instance->has_process = false;
+                return nx_start_fail(instance, NX_EVENT_START_TIMEOUT, 0, NX_ERR_TIMEOUT);
+            }
+            return false;
+        }
+        instance->has_process = false;
+        if (status != NX_STATUS_OK || reap != NX_REAP_EXITED || code != 0) {
+            return nx_start_fail(instance, NX_EVENT_START_FAILED, code, NX_ERR_EXEC_FAILED);
+        }
+        instance->job_deadline_ms = (uint64_t)nx_now_ms() + NX_DRIVER_PIDFILE_GRACE_MS;
+        instance->job_stage = NX_JS_FORK_PIDFILE;
+        return false;
+    }
+    case NX_JS_FORK_PIDFILE: {
+        int daemon_pid = 0;
+        if (nx_runtime_read_pidfile(instance->start_params.pid_file, &daemon_pid) ==
+            NX_STATUS_OK) {
+            const nx_status status = nx_runtime_adopt(daemon_pid,
+                                                      instance->operation.generation,
+                                                      &instance->process);
+            if (status != NX_STATUS_OK) {
+                return nx_start_fail(instance, NX_EVENT_START_FAILED, (int32_t)status, status);
+            }
+            instance->has_process = true;
+            instance->pgid = 0;
+            return nx_start_ready(instance);
+        }
+        if (nx_now_ms() >= (int64_t)instance->job_deadline_ms) {
+            return nx_start_fail(instance, NX_EVENT_START_FAILED,
+                                 (int32_t)NX_ERR_INVALID_ARGUMENT, NX_ERR_INVALID_ARGUMENT);
+        }
+        return false;
+    }
+    case NX_JS_ONESHOT_WAIT: {
+        nx_reap_result reap = NX_REAP_RUNNING;
+        int32_t code = 0;
+        const nx_status status = nx_runtime_reap(&instance->process, &reap, &code);
+        if (status == NX_STATUS_OK && reap == NX_REAP_RUNNING) {
+            if (nx_now_ms() >= (int64_t)instance->job_deadline_ms) {
+                nx_cleanup_process(instance);
+                instance->has_process = false;
+                return nx_start_fail(instance, NX_EVENT_START_TIMEOUT, 0, NX_ERR_TIMEOUT);
+            }
+            return false;
+        }
+        instance->has_process = false;
+        if (status != NX_STATUS_OK || reap != NX_REAP_EXITED || code != 0) {
+            return nx_start_fail(instance, NX_EVENT_START_FAILED, code, NX_ERR_EXEC_FAILED);
+        }
+        return nx_start_ready(instance);
+    }
+    case NX_JS_POST_HOOK: {
+        nx_status hook = NX_STATUS_OK;
+        if (!nx_hook_poll(instance, &hook)) {
+            return false;
+        }
+        if (hook != NX_STATUS_OK) {
+            return nx_start_fail(instance, NX_EVENT_START_FAILED, instance->job_code, hook);
+        }
+        if (nx_raise(instance, NX_EVENT_READY_CONFIRMED, 0) != NX_STATUS_OK) {
+            return nx_start_fail(instance, NX_EVENT_START_FAILED, 0, NX_ERR_ILLEGAL_TRANSITION);
+        }
+        return nx_start_complete_ok(instance);
+    }
+    case NX_JS_CLEANUP:
+        nx_poll_main(instance);
+        if (!instance->has_process && nx_group_gone(instance)) {
+            instance->pgid = 0;
+            instance->job_stage = NX_JOB_IDLE;
+            return true;
+        }
+        if (nx_now_ms() >= (int64_t)instance->job_deadline_ms) {
+            if (nx_now_ms() >= (int64_t)instance->job_deadline_ms + NX_DRIVER_KILL_GRACE_MS) {
+                instance->job_stage = NX_JOB_IDLE;
+                return true;
+            }
+            nx_cleanup_process(instance);
+        }
+        return false;
+    default:
+        return false;
+    }
+}
+
+static void nx_stop_signal(nx_service_instance *instance, int signal_number)
+{
+    const nx_kill_mode mode = instance->stop_params.kill_mode;
+    if (mode == NX_KILL_NONE) {
+        return;
+    }
+    if (mode == NX_KILL_CONTROL_GROUP && instance->pgid > 0) {
+        (void)nx_runtime_kill_group(instance->pgid, signal_number);
+    } else if (instance->has_process) {
+        (void)nx_runtime_signal(&instance->process, signal_number);
+    }
+}
+
+static bool nx_stop_gone(nx_service_instance *instance)
+{
+    nx_poll_main(instance);
+    if (instance->stop_params.kill_mode == NX_KILL_CONTROL_GROUP) {
+        return !instance->has_process && nx_group_gone(instance);
+    }
+    return !instance->has_process;
+}
+
+static bool nx_stop_kill(nx_service_instance *instance)
+{
+    const nx_kill_mode mode = instance->stop_params.kill_mode;
+    if (mode == NX_KILL_NONE) {
+        return false;
+    }
+    if (mode == NX_KILL_CONTROL_GROUP || mode == NX_KILL_MIXED) {
+        if (instance->pgid > 0) {
+            (void)nx_runtime_kill_group(instance->pgid, SIGKILL);
+        }
+    } else if (instance->has_process) {
+        (void)nx_runtime_signal(&instance->process, SIGKILL);
+    }
+    return true;
+}
+
+static bool nx_stop_complete(nx_service_instance *instance)
+{
+    if (nx_step(instance, NX_PHASE_RELEASE) != NX_STATUS_OK ||
+        nx_step(instance, NX_PHASE_STOP_COMPLETE) != NX_STATUS_OK) {
+        (void)nx_operation_fail(&instance->operation);
+        instance->job_status = NX_ERR_ILLEGAL_TRANSITION;
+        instance->job_stage = NX_JOB_IDLE;
+        return true;
+    }
+    instance->pgid = 0;
+    instance->has_process = false;
+    const nx_status status = nx_raise(instance, NX_EVENT_STOP_COMPLETED, 0);
+    instance->job_status = status;
+    instance->job_stage = NX_JOB_IDLE;
+    return true;
+}
+
+static bool nx_stop_fail(nx_service_instance *instance, nx_status status)
+{
+    (void)nx_operation_fail(&instance->operation);
+    (void)nx_service_apply(instance->service, NX_EVENT_CLEANUP_FAILED, (int32_t)status);
+    instance->job_status = status;
+    instance->job_stage = NX_JOB_IDLE;
+    return true;
+}
+
+nx_status nx_service_instance_stop_begin(nx_service_instance *instance,
+                                         const nx_stop_params *params)
+{
+    if (instance == NULL || instance->service == NULL || params == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
     const nx_service_state state = instance->service->current;
     if (state != NX_SERVICE_RUNNING && state != NX_SERVICE_STARTING) {
         return NX_ERR_ILLEGAL_TRANSITION;
     }
 
+    nx_hook_cancel(instance);
     nx_status status = nx_operation_begin(&instance->operation, NX_OP_KIND_STOP,
                                           &instance->generation_counter);
     if (status != NX_STATUS_OK) {
         return status;
     }
-
+    instance->stop_params = *params;
     status = nx_raise(instance, NX_EVENT_STOP_REQUESTED, 0);
     if (status != NX_STATUS_OK) {
-        return status;
+        return nx_operation_finish(instance, status, 0);
     }
-
     status = nx_step(instance, NX_PHASE_EXEC_STOP);
     if (status != NX_STATUS_OK) {
-        return status;
+        return nx_operation_finish(instance, status, 0);
     }
 
-    if (params != NULL && params->exec_stop != NULL && instance->has_process) {
-        const int hook_timeout = params->stop_timeout_ms > 0 ? params->stop_timeout_ms
-                                                             : NX_DRIVER_DEFAULT_EXEC_TIMEOUT_MS;
-        const nx_status hook = nx_run_hook(instance, params->exec_stop, hook_timeout);
-
-        if (hook == NX_ERR_TIMEOUT) {
-            (void)nx_operation_fail(&instance->operation);
-            (void)nx_service_apply(instance->service, NX_EVENT_CLEANUP_FAILED, (int32_t)hook);
-            return hook;
-        }
-    }
-
-    status = nx_step(instance, NX_PHASE_SEND_TERM);
-    if (status != NX_STATUS_OK) {
-        return status;
-    }
-
-    if (instance->has_process && nx_runtime_is_alive(&instance->process)) {
-        const int signal_number = params != NULL && params->kill_signal > 0
-                                      ? params->kill_signal
-                                      : SIGTERM;
-        if (params != NULL && params->kill_mode == NX_KILL_NONE) {
-            status = NX_STATUS_OK;
-        } else if ((params == NULL || params->kill_mode == NX_KILL_CONTROL_GROUP) &&
-                   instance->pgid > 0) {
-            status = nx_runtime_kill_group(instance->pgid, signal_number);
-        } else {
-            status = nx_runtime_signal(&instance->process, signal_number);
-        }
-        if (status == NX_ERR_NO_SUCH_PROCESS || status == NX_ERR_STALE_INSTANCE) {
-            status = NX_STATUS_OK;
-        }
+    if (params->exec_stop != NULL && instance->has_process) {
+        status = nx_hook_begin(instance, params->exec_stop, params->stop_timeout_ms,
+                               NX_JS_STOP_HOOK);
         if (status != NX_STATUS_OK) {
-            (void)nx_operation_fail(&instance->operation);
-            (void)nx_service_apply(instance->service, NX_EVENT_CLEANUP_FAILED, (int32_t)status);
-            return status;
+            return nx_operation_finish(instance, status, instance->job_code);
         }
+        return NX_STATUS_OK;
+    }
+    instance->job_stage = NX_JS_STOP_SIGNAL;
+    return NX_STATUS_OK;
+}
+
+bool nx_service_instance_stop_step(nx_service_instance *instance)
+{
+    if (instance == NULL || instance->service == NULL) {
+        return true;
+    }
+    if (instance->operation.kind != NX_OP_KIND_STOP) {
+        return true;
+    }
+    if (instance->service->current != NX_SERVICE_STOPPING) {
+        instance->job_stage = NX_JOB_IDLE;
+        return true;
     }
 
-    status = nx_step(instance, NX_PHASE_WAIT_EXIT);
-    if (status != NX_STATUS_OK) {
-        return status;
+    if (instance->job_stage == NX_JS_STOP_HOOK ||
+        instance->job_stage == NX_JS_ONESHOT_STOP) {
+        if (instance->hook_active) {
+            nx_status hook = NX_STATUS_OK;
+            if (!nx_hook_poll(instance, &hook)) {
+                return false;
+            }
+            if (hook == NX_ERR_TIMEOUT) {
+                return nx_stop_fail(instance, NX_ERR_TIMEOUT);
+            }
+        }
+        instance->job_stage = NX_JS_STOP_SIGNAL;
     }
 
-    nx_reap_result result = NX_REAP_RUNNING;
-    int32_t code = 0;
-    const bool gone = !instance->has_process ||
-                      nx_wait_exit(instance, params != NULL ? params->stop_timeout_ms : 0,
-                                   &result, &code);
-
-    status = nx_step(instance, NX_PHASE_SEND_KILL);
-    if (status != NX_STATUS_OK) {
-        return status;
-    }
-    const nx_kill_mode mode = params != NULL ? params->kill_mode : NX_KILL_CONTROL_GROUP;
-    if (mode == NX_KILL_NONE) {
-        /* stop is caller-visible only if the process exits by itself */
-    } else if (mode == NX_KILL_CONTROL_GROUP && instance->pgid > 0 &&
-               !nx_group_gone(instance)) {
-        (void)nx_runtime_kill_group(instance->pgid, SIGKILL);
-    } else if (mode == NX_KILL_MIXED && instance->pgid > 0) {
-        (void)nx_runtime_kill_group(instance->pgid, SIGKILL);
-    } else if (instance->has_process && nx_runtime_is_alive(&instance->process)) {
-        (void)nx_runtime_signal(&instance->process, SIGKILL);
+    if (instance->job_stage == NX_JS_STOP_SIGNAL) {
+        if (nx_step(instance, NX_PHASE_SEND_TERM) != NX_STATUS_OK) {
+            return nx_stop_fail(instance, NX_ERR_ILLEGAL_TRANSITION);
+        }
+        const int signal_number = instance->stop_params.kill_signal > 0
+                                      ? instance->stop_params.kill_signal
+                                      : SIGTERM;
+        nx_stop_signal(instance, signal_number);
+        const int timeout = instance->stop_params.stop_timeout_ms > 0
+                                ? instance->stop_params.stop_timeout_ms
+                                : NX_DRIVER_DEFAULT_EXEC_TIMEOUT_MS;
+        instance->job_deadline_ms = (uint64_t)nx_now_ms() + (uint64_t)timeout;
+        instance->job_stage = NX_JS_STOP_WAIT;
     }
 
-    status = nx_step(instance, NX_PHASE_REAP);
-    if (status != NX_STATUS_OK) {
-        return status;
-    }
-    if (!gone) {
-        (void)nx_wait_exit(instance, 500, &result, &code);
-    }
-    if (instance->has_process ||
-        (mode == NX_KILL_CONTROL_GROUP && !nx_group_gone(instance))) {
-        (void)nx_operation_fail(&instance->operation);
-        (void)nx_service_apply(instance->service, NX_EVENT_CLEANUP_FAILED,
-                               (int32_t)NX_ERR_TIMEOUT);
-        return NX_ERR_TIMEOUT;
+    if (instance->job_stage == NX_JS_STOP_WAIT) {
+        if (instance->operation.phase == NX_PHASE_SEND_TERM &&
+            nx_step(instance, NX_PHASE_WAIT_EXIT) != NX_STATUS_OK) {
+            return nx_stop_fail(instance, NX_ERR_ILLEGAL_TRANSITION);
+        }
+        if (!nx_stop_gone(instance) && nx_now_ms() < (int64_t)instance->job_deadline_ms) {
+            return false;
+        }
+        instance->job_stage = NX_JS_STOP_KILL;
     }
 
-    status = nx_step(instance, NX_PHASE_RELEASE);
-    if (status != NX_STATUS_OK) {
-        return status;
+    if (instance->job_stage == NX_JS_STOP_KILL) {
+        if (nx_step(instance, NX_PHASE_SEND_KILL) != NX_STATUS_OK) {
+            return nx_stop_fail(instance, NX_ERR_ILLEGAL_TRANSITION);
+        }
+        if (nx_stop_kill(instance)) {
+            instance->job_deadline_ms = (uint64_t)nx_now_ms() + NX_DRIVER_KILL_GRACE_MS;
+        }
+        if (nx_step(instance, NX_PHASE_REAP) != NX_STATUS_OK) {
+            return nx_stop_fail(instance, NX_ERR_ILLEGAL_TRANSITION);
+        }
+        instance->job_stage = NX_JS_STOP_REAP;
     }
-    status = nx_step(instance, NX_PHASE_STOP_COMPLETE);
-    if (status != NX_STATUS_OK) {
-        return status;
+
+    if (instance->job_stage == NX_JS_STOP_REAP) {
+        if (nx_stop_gone(instance)) {
+            return nx_stop_complete(instance);
+        }
+        if (nx_now_ms() < (int64_t)instance->job_deadline_ms) {
+            return false;
+        }
+        return nx_stop_fail(instance, NX_ERR_TIMEOUT);
     }
-    instance->pgid = 0;
-    return nx_raise(instance, NX_EVENT_STOP_COMPLETED, 0);
+    return false;
 }
 
 bool nx_service_instance_poll_exit(nx_service_instance *instance,
@@ -518,15 +743,8 @@ bool nx_service_instance_poll_exit(nx_service_instance *instance,
     if (instance == NULL || instance->service == NULL || !instance->has_process) {
         return false;
     }
-
-    if (nx_operation_charge(&instance->operation, instance->process.generation) != NX_STATUS_OK) {
-        instance->has_process = false;
-        return false;
-    }
-
     nx_reap_result local_result = NX_REAP_RUNNING;
     int32_t local_code = 0;
-
     const nx_status reap_status = nx_runtime_reap(&instance->process, &local_result, &local_code);
     if (reap_status == NX_STATUS_OK && local_result == NX_REAP_RUNNING) {
         return false;
@@ -534,7 +752,6 @@ bool nx_service_instance_poll_exit(nx_service_instance *instance,
     if (reap_status != NX_STATUS_OK && reap_status != NX_ERR_NO_SUCH_PROCESS) {
         return false;
     }
-
     if (reap_status == NX_ERR_NO_SUCH_PROCESS && nx_runtime_is_alive(&instance->process)) {
         return false;
     }
@@ -542,7 +759,6 @@ bool nx_service_instance_poll_exit(nx_service_instance *instance,
         local_result = NX_REAP_EXITED;
         local_code = 0;
     }
-
     instance->has_process = false;
     if (result != NULL) {
         *result = local_result;

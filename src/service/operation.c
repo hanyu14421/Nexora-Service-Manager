@@ -125,7 +125,7 @@ nx_status nx_operation_fail(nx_operation *op)
     if (op == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
     }
-    if (nx_operation_is_terminal(op)) {
+    if (op->phase == NX_PHASE_FAILED || op->phase == NX_PHASE_NONE) {
         return NX_ERR_ILLEGAL_PHASE;
     }
     op->phase = NX_PHASE_FAILED;

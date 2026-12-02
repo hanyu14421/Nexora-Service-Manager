@@ -43,7 +43,7 @@
 
 ## 3. 操作仲裁
 
-- 同一 Unit 同一时刻只有一个操作在跑（`busy`），由 Manager 串行执行，不存在并发交错。
+- 同一 Unit 同一时刻只有一个操作在跑（`operation` 非终态），由 Manager 串行推进，不存在并发交错。
 - 每次操作 `generation+1`；退出、清理、钩子结果都带代次校验，旧代次只被丢弃。
 - 重复 START/RUNNING、重复 STOP/STOPPING 是幂等；冲突请求（STARTING 收到 STOP、
   STOPPING 收到 START）按第 2 节表处理，不新开第二个操作。
@@ -127,15 +127,19 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 ## 10. 明确不做（当前版本）
 
 - 不做 systemd 全量兼容：无 `PartOf/BindsTo`、Condition/Assert、socket activation、Timer/Path Unit。
-- 有 `EnvironmentFile`、`KillMode=control-group|process`、`Before` 和开机启动清单；
+- 有 `EnvironmentFile`、`KillMode=control-group|mixed|process|none`、`Before` 和开机启动清单；
   但开机清单是“按名字拉起已加载 Unit”，没有 Target 依赖树、没有 enable 掩码/别名。
 - 不是 PID 1：不接管全系统 reaper、不做关机/重启协调与服务会话初始化。
 - 无资源记账（`MemoryMax` 等）与资源账本持久化。
-- **控制面是同步的**：一次 START/STOP 在 Manager 线程内执行到终态（含钩子与就绪等待），
-  期间不推进其它 Unit 的 tick。Issue #1 的异步事件队列/转换队列尚未实现；这是当前
-  语义的已知边界，不是“已经具备”的能力。
+- **控制面是异步的**：IPC 请求只登记意图并立即返回；START/STOP 的钩子、spawn、就绪等待、
+  超时、信号与回收都在 Manager 事件循环里分步推进，单个 Unit 的长等待不阻塞其它 Unit。
+  状态行带 `pending=start|stop|restart|none`；`nx-ctl` 轮询到 `pending=none` 且不在
+  `STARTING/STOPPING` 才算稳定。操作期间再次请求由状态机仲裁：STARTING 时 STOP 会取消
+  启动并转入 STOPPING，STOPPING 时 START 记录重启意图，突发请求不会绕过转换表。
+- 客户端断开或请求超时只影响该次等待，不取消已在 Manager 内运行的转换；操作结果以最终
+  状态为准。
 - 无转换历史、操作审计、请求 ID、Fuzz/正式测试套件。
-- 开机启动清单由 Manager 在启动时同步拉起；拉起过程仍受第 10 节的同步控制面限制。
+- 开机启动清单由 Manager 在启动时逐个登记启动意图，事件循环随后推进。
 
 ## 11. 诊断命令
 
