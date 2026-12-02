@@ -49,5 +49,6 @@ if nx_build_type == 'release' and get_option('b_lto') == false
 endif
 
 subdir('src/common')
+subdir('src/service')
 subdir('src/manager')
 subdir('src/ctl')
