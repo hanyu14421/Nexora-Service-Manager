@@ -35,7 +35,7 @@ jobs:
       - name: Install Alpine toolchain
         run: |
           apk update
-          apk add build-base clang meson ninja bash coreutils linux-headers
+          apk add build-base meson ninja bash coreutils linux-headers
 
       - name: Verify target architecture
         run: |
@@ -47,11 +47,11 @@ jobs:
 
       - name: Configure
         env:
-          CC: clang
-          CXX: clang++
+          CC: gcc
+          CXX: g++
         run: |
           if [ "${{ matrix.buildtype }}" = release ]; then
-            meson setup bdir/build --buildtype=release -Dc_std=c2x
+            meson setup bdir/build --buildtype=release -Dc_std=c2x -Db_lto=true -Db_lto_mode=full
           else
             meson setup bdir/build --buildtype=debug -Dc_std=c2x
           fi

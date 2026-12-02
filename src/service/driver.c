@@ -3,6 +3,7 @@
 
 #include <signal.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <time.h>
 
 #include <nx/instance.h>
@@ -660,6 +661,10 @@ nx_status nx_service_instance_stop_begin(nx_service_instance *instance,
             return NX_STATUS_OK;
         }
         /* A missing or unexecutable ExecStop must not prevent the stop path. */
+        fprintf(stderr,
+                "nx-manager: ExecStop failed to start (errno=%d); continuing stop\n",
+                (int)instance->job_code);
+        (void)fflush(stderr);
     }
     instance->job_stage = NX_JS_STOP_SIGNAL;
     return NX_STATUS_OK;
