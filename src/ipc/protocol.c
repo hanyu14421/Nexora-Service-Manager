@@ -55,6 +55,8 @@ static bool nx_parse_op(const char *token, nx_ipc_op *op)
         *op = NX_IPC_OP_START;
     } else if (strcmp(token, "stop") == 0) {
         *op = NX_IPC_OP_STOP;
+    } else if (strcmp(token, "restart") == 0) {
+        *op = NX_IPC_OP_RESTART;
     } else {
         return false;
     }
@@ -126,7 +128,8 @@ nx_ipc_code nx_ipc_parse_request(const char *line, size_t length, nx_ipc_request
         out->unit[0] = '\0';
     }
 
-    const bool unit_required = op == NX_IPC_OP_START || op == NX_IPC_OP_STOP;
+    const bool unit_required = op == NX_IPC_OP_START || op == NX_IPC_OP_STOP ||
+                              op == NX_IPC_OP_RESTART;
     if (out->unit[0] == '\0') {
         if (unit_required) {
             return NX_IPC_ERR_BAD_REQUEST;
@@ -231,7 +234,7 @@ nx_ipc_code nx_ipc_parse_response(const char *line, size_t length, nx_ipc_respon
     return NX_IPC_OK;
 }
 
-static const char *const nx_op_names[] = {"ping", "version", "status", "start", "stop"};
+static const char *const nx_op_names[] = {"ping", "version", "status", "start", "stop", "restart"};
 
 static const char *const nx_code_names[] = {
     "OK", "BAD_REQUEST", "UNSUPPORTED", "TIMEOUT", "PERMISSION",

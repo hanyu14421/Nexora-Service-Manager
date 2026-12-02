@@ -26,7 +26,8 @@ typedef enum {
     NX_IPC_OP_VERSION,
     NX_IPC_OP_STATUS,
     NX_IPC_OP_START,
-    NX_IPC_OP_STOP
+    NX_IPC_OP_STOP,
+    NX_IPC_OP_RESTART
 } nx_ipc_op;
 
 typedef enum {

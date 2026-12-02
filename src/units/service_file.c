@@ -71,7 +71,7 @@ static nx_status nx_parse_seconds(const char *value, int min, int max, int *out,
                        min, max, value);
         return NX_ERR_INVALID_ARGUMENT;
     }
-    *out = (int)parsed * 1000;
+    *out = (int)parsed; /* 秒；由调用方统一换算成毫秒 */
     return NX_STATUS_OK;
 }
 

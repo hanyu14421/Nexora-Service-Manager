@@ -21,7 +21,7 @@ nx_status nx_manager_load_units(nx_manager_control *control, const char *path,
     if (control == NULL || path == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
     }
-    return nx_unit_load_file(&control->registry, path, error, error_cap);
+    return nx_unit_load_path(&control->registry, path, error, error_cap);
 }
 
 static nx_ipc_response nx_ok(const char *payload)
@@ -86,6 +86,8 @@ static nx_ipc_response nx_operation_result(const nx_unit *unit, nx_status status
     }
 }
 
+static nx_ipc_response nx_unit_restart(nx_unit *unit);
+
 static nx_ipc_response nx_unit_start(nx_unit *unit)
 {
     switch (unit->service.current) {
@@ -108,7 +110,8 @@ static nx_ipc_response nx_unit_start(nx_unit *unit)
     memset(&config, 0, sizeof config);
     config.argv = unit->definition.argv;
     config.envp = NULL;
-    config.working_dir = NULL;
+    config.working_dir =
+        unit->definition.working_dir[0] != '\0' ? unit->definition.working_dir : NULL;
     config.new_process_group = true;
 
     unit->busy = true;
@@ -142,6 +145,32 @@ static nx_ipc_response nx_unit_stop(nx_unit *unit)
                                                       unit->definition.stop_timeout_ms);
     unit->busy = false;
     return nx_operation_result(unit, status, "stop");
+}
+
+static nx_ipc_response nx_unit_restart(nx_unit *unit)
+{
+    /* RESTART = 在仲裁窗口内完成 STOP→START，不越相位、不跳状态；
+     * 代次会随两次操作各推进一次（客户可用 status 的 gen 观测）。 */
+    switch (unit->service.current) {
+    case NX_SERVICE_STOPPED:
+        return nx_unit_start(unit);
+    case NX_SERVICE_FAILED:
+        return nx_err(NX_IPC_ERR_MANAGER, "unit failed; cleanup or reset required");
+    case NX_SERVICE_STOPPING:
+        return nx_err(NX_IPC_ERR_BUSY, "stop in progress");
+    case NX_SERVICE_RUNNING:
+    case NX_SERVICE_STARTING:
+        break;
+    default:
+        return nx_err(NX_IPC_ERR_MANAGER, "unexpected state");
+    }
+
+    const nx_status stopped = nx_service_instance_stop(&unit->instance,
+                                                       unit->definition.stop_timeout_ms);
+    if (stopped != NX_STATUS_OK) {
+        return nx_operation_result(unit, stopped, "restart (stop phase)");
+    }
+    return nx_unit_start(unit);
 }
 
 nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *context)
@@ -181,7 +210,8 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
     }
 
     case NX_IPC_OP_START:
-    case NX_IPC_OP_STOP: {
+    case NX_IPC_OP_STOP:
+    case NX_IPC_OP_RESTART: {
         if (control == NULL) {
             return nx_err(NX_IPC_ERR_MANAGER, "no control context");
         }
@@ -191,6 +221,9 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
         }
         if (unit->busy) {
             return nx_err(NX_IPC_ERR_BUSY, "operation in progress");
+        }
+        if (request->op == NX_IPC_OP_RESTART) {
+            return nx_unit_restart(unit);
         }
         return request->op == NX_IPC_OP_START ? nx_unit_start(unit) : nx_unit_stop(unit);
     }

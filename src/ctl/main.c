@@ -24,7 +24,8 @@ static void print_usage(FILE *out)
     fputs("  version             query manager build info\n", out);
     fputs("  status [UNIT]       query unit status summary\n", out);
     fputs("  start UNIT          request unit start\n", out);
-    fputs("  stop UNIT           request unit stop\n\n", out);
+    fputs("  stop UNIT           request unit stop\n", out);
+    fputs("  restart UNIT        stop (if needed) then start; generation advances\n\n", out);
     fputs("Options:\n", out);
     fputs("  -s, --socket PATH   management socket path\n", out);
     fputs("  --timeout MS        client deadline (1..60000)\n", out);
@@ -63,6 +64,8 @@ static bool nx_parse_op(const char *command, nx_ipc_op *op)
         *op = NX_IPC_OP_START;
     } else if (strcmp(command, "stop") == 0) {
         *op = NX_IPC_OP_STOP;
+    } else if (strcmp(command, "restart") == 0) {
+        *op = NX_IPC_OP_RESTART;
     } else {
         return false;
     }
@@ -150,7 +153,8 @@ int main(int argc, char **argv)
         return NX_CTL_EXIT_USAGE;
     }
 
-    const bool unit_required = op == NX_IPC_OP_START || op == NX_IPC_OP_STOP;
+    const bool unit_required = op == NX_IPC_OP_START || op == NX_IPC_OP_STOP ||
+                              op == NX_IPC_OP_RESTART;
     if (unit_required && request.unit[0] == '\0') {
         fputs("nx-ctl: unit name required\n", stderr);
         return NX_CTL_EXIT_USAGE;
