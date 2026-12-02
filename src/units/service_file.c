@@ -67,7 +67,7 @@ static nx_status nx_parse_seconds(const char *value, int min, int max, int *out,
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (parsed < min || parsed > max) {
-        (void)snprintf(error, error_cap, "duration out of range (" "%d" ".." "%d" "s): %s",
+        (void)snprintf(error, error_cap, "duration out of range (%d..%ds): %s",
                        min, max, value);
         return NX_ERR_INVALID_ARGUMENT;
     }
@@ -103,6 +103,8 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
     nx_service_file_section section = NX_SECTION_NONE;
     int ready_seconds = 0;
     int stop_seconds = 2;
+    int restart_seconds = 1;
+    nx_restart_policy restart = NX_RESTART_NONE;
     nx_status status = NX_STATUS_OK;
 
     while ((length = getline(&line, &capacity, file)) >= 0) {
@@ -192,6 +194,22 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
             }
         } else if (strcmp(line, "TimeoutStopSec") == 0) {
             status = nx_parse_seconds(value, 1, 60, &stop_seconds, detail, sizeof detail);
+        } else if (strcmp(line, "Restart") == 0) {
+            if (strcmp(value, "none") == 0) {
+                restart = NX_RESTART_NONE;
+                status = NX_STATUS_OK;
+            } else if (strcmp(value, "on-failure") == 0) {
+                restart = NX_RESTART_ON_FAILURE;
+                status = NX_STATUS_OK;
+            } else if (strcmp(value, "always") == 0) {
+                restart = NX_RESTART_ALWAYS;
+                status = NX_STATUS_OK;
+            } else {
+                (void)snprintf(detail, sizeof detail, "unknown Restart policy: %s", value);
+                status = NX_ERR_INVALID_ARGUMENT;
+            }
+        } else if (strcmp(line, "RestartSec") == 0) {
+            status = nx_parse_seconds(value, 1, 60, &restart_seconds, detail, sizeof detail);
         } else if (strcmp(line, "WorkingDirectory") == 0) {
             if (value[0] != '/' || strlen(value) >= sizeof definition.working_dir) {
                 (void)snprintf(detail, sizeof detail, "WorkingDirectory must be an absolute path");
@@ -225,5 +243,7 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
 
     definition.ready_timeout_ms = ready_seconds * 1000;
     definition.stop_timeout_ms = stop_seconds * 1000;
+    definition.restart_policy = restart;
+    definition.restart_delay_ms = restart_seconds * 1000;
     return nx_unit_registry_add(registry, &definition, error, error_cap);
 }
