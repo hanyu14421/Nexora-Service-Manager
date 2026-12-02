@@ -47,7 +47,7 @@ static const nx_rule *nx_find_rule(nx_service_state from, nx_service_event event
             return &nx_rules[i];
         }
     }
-    return NULL;
+    return nullptr;
 }
 
 static nx_failure_stage nx_failure_stage_for(nx_service_event event)
@@ -121,7 +121,7 @@ static void nx_apply_side_effects(nx_service *svc, const nx_rule *rule,
 
 nx_status nx_service_apply(nx_service *svc, nx_service_event event, int32_t error_code)
 {
-    if (svc == NULL || (int)event < 0 || (int)event >= NX_EVENT_COUNT) {
+    if (svc == nullptr || (int)event < 0 || (int)event >= NX_EVENT_COUNT) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if ((int)svc->current < 0 || (int)svc->current >= NX_SERVICE_STATE_COUNT) {
@@ -133,7 +133,7 @@ nx_status nx_service_apply(nx_service *svc, nx_service_event event, int32_t erro
     }
 
     const nx_rule *rule = nx_find_rule(svc->current, event);
-    if (rule == NULL) {
+    if (rule == nullptr) {
         return NX_ERR_ILLEGAL_TRANSITION;
     }
     if (rule->guard == NX_GUARD_NO_CLEANUP_PENDING && svc->cleanup_pending) {

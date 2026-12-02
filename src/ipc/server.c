@@ -30,7 +30,7 @@ static int64_t nx_now_ms(void)
 
 nx_ipc_code nx_ipc_server_open(nx_ipc_server *server, const char *socket_path)
 {
-    if (server == NULL || socket_path == NULL || socket_path[0] == '\0') {
+    if (server == nullptr || socket_path == nullptr || socket_path[0] == '\0') {
         return NX_IPC_ERR_BAD_REQUEST;
     }
     if (strlen(socket_path) >= sizeof server->path) {
@@ -73,7 +73,7 @@ nx_ipc_code nx_ipc_server_open(nx_ipc_server *server, const char *socket_path)
 
 void nx_ipc_server_close(nx_ipc_server *server)
 {
-    if (server == NULL) {
+    if (server == nullptr) {
         return;
     }
     if (server->fd >= 0) {
@@ -94,7 +94,7 @@ static bool nx_read_request(int fd, char *buffer, size_t cap, size_t *length)
         if (got > 0) {
             const char *newline = memchr(buffer + *length, '\n', (size_t)got);
             *length += (size_t)got;
-            if (newline != NULL) {
+            if (newline != nullptr) {
                 return true;
             }
             continue;
@@ -199,10 +199,10 @@ static void nx_serve_connection(int fd, nx_ipc_handler handler, void *context)
 nx_ipc_code nx_ipc_server_poll(nx_ipc_server *server, int timeout_ms, int max_connections,
                                nx_ipc_handler handler, void *context, int *handled)
 {
-    if (server == NULL || server->fd < 0 || handler == NULL) {
+    if (server == nullptr || server->fd < 0 || handler == nullptr) {
         return NX_IPC_ERR_BAD_REQUEST;
     }
-    if (handled != NULL) {
+    if (handled != nullptr) {
         *handled = 0;
     }
 
@@ -221,7 +221,7 @@ nx_ipc_code nx_ipc_server_poll(nx_ipc_server *server, int timeout_ms, int max_co
     int count = 0;
     const int limit = max_connections > 0 ? max_connections : 1;
     while (count < limit) {
-        const int client_fd = accept(server->fd, NULL, NULL);
+        const int client_fd = accept(server->fd, nullptr, nullptr);
         if (client_fd < 0) {
             break;
         }
@@ -231,7 +231,7 @@ nx_ipc_code nx_ipc_server_poll(nx_ipc_server *server, int timeout_ms, int max_co
         count++;
     }
 
-    if (handled != NULL) {
+    if (handled != nullptr) {
         *handled = count;
     }
     return NX_IPC_OK;

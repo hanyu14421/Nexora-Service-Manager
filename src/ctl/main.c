@@ -127,7 +127,7 @@ static int64_t nx_now_ms(void)
 static void nx_sleep_ms(int ms)
 {
     struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000L};
-    (void)nanosleep(&ts, NULL);
+    (void)nanosleep(&ts, nullptr);
 }
 
 static int nx_call(const char *socket_path, const nx_ipc_request *request, int timeout_ms,
@@ -233,7 +233,7 @@ static bool nx_extract_field(const char *payload, const char *name, char *out, s
     char key[32];
     (void)snprintf(key, sizeof key, "%s=", name);
     const char *at = strstr(payload, key);
-    if (at == NULL || (at != payload && at[-1] != ' ')) {
+    if (at == nullptr || (at != payload && at[-1] != ' ')) {
         return false;
     }
     at += strlen(key);
@@ -249,7 +249,7 @@ static bool nx_extract_field(const char *payload, const char *name, char *out, s
 static bool nx_extract_state(const char *payload, char *out, size_t cap)
 {
     const char *key = strstr(payload, "state=");
-    if (key == NULL) {
+    if (key == nullptr) {
         return false;
     }
     key += strlen("state=");
@@ -265,7 +265,7 @@ static bool nx_extract_state(const char *payload, char *out, size_t cap)
 int main(int argc, char **argv)
 {
     const char *socket_path = getenv("NX_SOCKET_PATH");
-    if (socket_path == NULL || socket_path[0] == '\0') {
+    if (socket_path == nullptr || socket_path[0] == '\0') {
         socket_path = NX_DEFAULT_SOCKET_PATH;
     }
     int timeout_ms = NX_CTL_DEFAULT_TIMEOUT_MS;
@@ -412,9 +412,9 @@ int main(int argc, char **argv)
     char names[NX_IPC_PAYLOAD_MAX];
     memcpy(names, response.payload, sizeof names);
     unsigned shown = 0;
-    char *save = NULL;
-    for (char *name = strtok_r(names, ",", &save); name != NULL;
-         name = strtok_r(NULL, ",", &save)) {
+    char *save = nullptr;
+    for (char *name = strtok_r(names, ",", &save); name != nullptr;
+         name = strtok_r(nullptr, ",", &save)) {
         nx_ipc_request one;
         memset(&one, 0, sizeof one);
         one.op = NX_IPC_OP_STATUS;

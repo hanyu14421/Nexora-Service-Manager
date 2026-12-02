@@ -13,7 +13,7 @@
 
 void nx_manager_control_init(nx_manager_control *control)
 {
-    if (control == NULL) {
+    if (control == nullptr) {
         return;
     }
     nx_unit_registry_init(&control->registry);
@@ -22,7 +22,7 @@ void nx_manager_control_init(nx_manager_control *control)
 nx_status nx_manager_load_units(nx_manager_control *control, const char *path,
                                 char *error, size_t error_cap)
 {
-    if (control == NULL || path == NULL) {
+    if (control == nullptr || path == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (strlen(path) >= sizeof control->unit_source) {
@@ -308,7 +308,7 @@ static nx_status nx_dependency_payload(nx_unit *unit, char *payload, size_t cap,
 
 nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *context)
 {
-    if (request == NULL) {
+    if (request == nullptr) {
         return nx_err(NX_IPC_ERR_MANAGER, "null request");
     }
     nx_manager_control *control = context;
@@ -332,14 +332,14 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
                        nx_capabilities_cgroup_level(),
                        caps->cgroup_v2 && caps->cgroup_writable ? "yes" : "no",
                        caps->cgroup_kill ? "yes" : "no",
-                       caps->notify_dir != NULL ? caps->notify_dir : "abstract",
+                       caps->notify_dir != nullptr ? caps->notify_dir : "abstract",
                        caps->proc_starttime ? "starttime" : "pid-only",
                        caps->peer_credentials ? "yes" : "no");
         return nx_ok(payload);
     }
 
     case NX_IPC_OP_STATUS: {
-        if (control == NULL) {
+        if (control == nullptr) {
             return nx_err(NX_IPC_ERR_MANAGER, "no control context");
         }
         if (request->unit[0] == '\0') {
@@ -348,7 +348,7 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
             return nx_ok(payload);
         }
         nx_unit *unit = nx_unit_find(&control->registry, request->unit);
-        if (unit == NULL) {
+        if (unit == nullptr) {
             return nx_err(NX_IPC_ERR_MANAGER, "unknown unit");
         }
         char payload[NX_IPC_PAYLOAD_MAX];
@@ -357,14 +357,14 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
     }
 
     case NX_IPC_OP_DEPENDENCIES: {
-        if (control == NULL) {
+        if (control == nullptr) {
             return nx_err(NX_IPC_ERR_MANAGER, "no control context");
         }
         if (request->unit[0] == '\0') {
             return nx_err(NX_IPC_ERR_BAD_REQUEST, "unit name is required");
         }
         nx_unit *unit = nx_unit_find(&control->registry, request->unit);
-        if (unit == NULL) {
+        if (unit == nullptr) {
             return nx_err(NX_IPC_ERR_MANAGER, "unknown unit");
         }
         char payload[NX_IPC_PAYLOAD_MAX];
@@ -379,14 +379,14 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
 
     case NX_IPC_OP_ENABLE:
     case NX_IPC_OP_DISABLE: {
-        if (control == NULL) {
+        if (control == nullptr) {
             return nx_err(NX_IPC_ERR_MANAGER, "no control context");
         }
         if (request->unit[0] == '\0') {
             return nx_err(NX_IPC_ERR_BAD_REQUEST, "unit name is required");
         }
         nx_unit *unit = nx_unit_find(&control->registry, request->unit);
-        if (unit == NULL) {
+        if (unit == nullptr) {
             return nx_err(NX_IPC_ERR_MANAGER, "unknown unit");
         }
         const bool enable = request->op == NX_IPC_OP_ENABLE;
@@ -405,25 +405,25 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
     }
 
     case NX_IPC_OP_IS_ENABLED: {
-        if (control == NULL) {
+        if (control == nullptr) {
             return nx_err(NX_IPC_ERR_MANAGER, "no control context");
         }
         nx_unit *unit = nx_unit_find(&control->registry, request->unit);
-        if (unit == NULL) {
+        if (unit == nullptr) {
             return nx_err(NX_IPC_ERR_MANAGER, "unknown unit");
         }
         return nx_ok(nx_manager_is_enabled(unit) ? "enabled" : "disabled");
     }
 
     case NX_IPC_OP_INSPECT: {
-        if (control == NULL) {
+        if (control == nullptr) {
             return nx_err(NX_IPC_ERR_MANAGER, "no control context");
         }
         if (request->unit[0] == '\0') {
             return nx_err(NX_IPC_ERR_BAD_REQUEST, "unit name is required");
         }
         nx_unit *unit = nx_unit_find(&control->registry, request->unit);
-        if (unit == NULL) {
+        if (unit == nullptr) {
             return nx_err(NX_IPC_ERR_MANAGER, "unknown unit");
         }
         char payload[NX_IPC_PAYLOAD_MAX];
@@ -453,7 +453,7 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
     }
 
     case NX_IPC_OP_FAILURES: {
-        if (control == NULL) {
+        if (control == nullptr) {
             return nx_err(NX_IPC_ERR_MANAGER, "no control context");
         }
         char payload[NX_IPC_PAYLOAD_MAX];
@@ -484,7 +484,7 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
     }
 
     case NX_IPC_OP_LIST: {
-        if (control == NULL) {
+        if (control == nullptr) {
             return nx_err(NX_IPC_ERR_MANAGER, "no control context");
         }
         char payload[NX_IPC_PAYLOAD_MAX];
@@ -502,7 +502,7 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
     }
 
     case NX_IPC_OP_DAEMON_RELOAD: {
-        if (control == NULL) {
+        if (control == nullptr) {
             return nx_err(NX_IPC_ERR_MANAGER, "no control context");
         }
         char summary[NX_IPC_PAYLOAD_MAX];
@@ -528,14 +528,14 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
     case NX_IPC_OP_RELOAD:
     case NX_IPC_OP_RESET:
     case NX_IPC_OP_TRY_RESTART: {
-        if (control == NULL) {
+        if (control == nullptr) {
             return nx_err(NX_IPC_ERR_MANAGER, "no control context");
         }
         if (request->unit[0] == '\0') {
             return nx_err(NX_IPC_ERR_BAD_REQUEST, "unit name is required");
         }
         nx_unit *unit = nx_unit_find(&control->registry, request->unit);
-        if (unit == NULL) {
+        if (unit == nullptr) {
             return nx_err(NX_IPC_ERR_MANAGER, "unknown unit");
         }
 

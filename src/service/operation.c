@@ -44,7 +44,7 @@ static const nx_operation_phase *nx_sequence_for(nx_operation_kind kind, size_t 
         return reload_sequence;
     default:
         *length = 0;
-        return NULL;
+        return nullptr;
     }
 }
 
@@ -61,7 +61,7 @@ static size_t nx_phase_index(const nx_operation_phase *sequence, size_t length,
 
 void nx_operation_init(nx_operation *op)
 {
-    if (op == NULL) {
+    if (op == nullptr) {
         return;
     }
     op->kind = NX_OP_KIND_NONE;
@@ -71,7 +71,7 @@ void nx_operation_init(nx_operation *op)
 
 nx_status nx_operation_begin(nx_operation *op, nx_operation_kind kind, uint64_t *generation_counter)
 {
-    if (op == NULL || generation_counter == NULL) {
+    if (op == nullptr || generation_counter == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (kind != NX_OP_KIND_START && kind != NX_OP_KIND_STOP &&
@@ -81,7 +81,7 @@ nx_status nx_operation_begin(nx_operation *op, nx_operation_kind kind, uint64_t 
 
     size_t length = 0;
     const nx_operation_phase *sequence = nx_sequence_for(kind, &length);
-    if (sequence == NULL || length == 0) {
+    if (sequence == nullptr || length == 0) {
         return NX_ERR_UNSUPPORTED;
     }
 
@@ -96,7 +96,7 @@ nx_status nx_operation_begin(nx_operation *op, nx_operation_kind kind, uint64_t 
 
 nx_status nx_operation_advance(nx_operation *op, nx_operation_phase next)
 {
-    if (op == NULL) {
+    if (op == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (op->phase == NX_PHASE_FAILED) {
@@ -105,7 +105,7 @@ nx_status nx_operation_advance(nx_operation *op, nx_operation_phase next)
 
     size_t length = 0;
     const nx_operation_phase *sequence = nx_sequence_for(op->kind, &length);
-    if (sequence == NULL) {
+    if (sequence == nullptr) {
         return NX_ERR_ILLEGAL_PHASE;
     }
 
@@ -123,7 +123,7 @@ nx_status nx_operation_advance(nx_operation *op, nx_operation_phase next)
 
 nx_status nx_operation_charge(nx_operation *op, uint64_t generation)
 {
-    if (op == NULL || generation == 0) {
+    if (op == nullptr || generation == 0) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (op->generation != generation) {
@@ -134,7 +134,7 @@ nx_status nx_operation_charge(nx_operation *op, uint64_t generation)
 
 nx_status nx_operation_fail(nx_operation *op)
 {
-    if (op == NULL) {
+    if (op == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (op->phase == NX_PHASE_FAILED || op->phase == NX_PHASE_NONE) {
@@ -146,7 +146,7 @@ nx_status nx_operation_fail(nx_operation *op)
 
 bool nx_operation_is_terminal(const nx_operation *op)
 {
-    if (op == NULL) {
+    if (op == nullptr) {
         return true;
     }
     return op->phase == NX_PHASE_START_COMPLETE ||

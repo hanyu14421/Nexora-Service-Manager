@@ -41,7 +41,7 @@ static bool nx_probe_peer_credentials(void)
 
 static bool nx_try_notify_dir(const char *path)
 {
-    if (path == NULL || path[0] == '\0') {
+    if (path == nullptr || path[0] == '\0') {
         return false;
     }
     if (mkdir(path, 0700) != 0 && errno != EEXIST) {
@@ -54,12 +54,12 @@ static const char *nx_probe_notify_dir(void)
 {
     static const char *candidates[] = {"/run/nx-notify", "/tmp/nexora-notify"};
     const char *transport = getenv("NX_NOTIFY_TRANSPORT");
-    if (transport != NULL && strcmp(transport, "abstract") == 0) {
-        return NULL;
+    if (transport != nullptr && strcmp(transport, "abstract") == 0) {
+        return nullptr;
     }
     const char *override = getenv("NX_NOTIFY_DIR");
-    if (override != NULL && override[0] != '\0') {
-        return nx_try_notify_dir(override) ? override : NULL;
+    if (override != nullptr && override[0] != '\0') {
+        return nx_try_notify_dir(override) ? override : nullptr;
     }
     for (size_t i = 0; i < sizeof candidates / sizeof candidates[0]; ++i) {
         if (mkdir(candidates[i], 0700) == 0 || errno == EEXIST) {
@@ -68,13 +68,13 @@ static const char *nx_probe_notify_dir(void)
             }
         }
     }
-    return NULL;
+    return nullptr;
 }
 
 static const char *nx_cgroup_root(void)
 {
     const char *override = getenv("NX_CGROUP_ROOT");
-    return override != NULL && override[0] != '\0' ? override : "/sys/fs/cgroup";
+    return override != nullptr && override[0] != '\0' ? override : "/sys/fs/cgroup";
 }
 
 static void nx_probe_cgroup(nx_capabilities *caps)
@@ -100,7 +100,7 @@ const nx_capabilities *nx_capabilities_get(void)
     nx_probe_cgroup(&nx_caps);
     const char *identity = getenv("NX_PROC_IDENTITY");
     nx_caps.proc_starttime = nx_path_readable("/proc/self/stat") &&
-                             !(identity != NULL && strcmp(identity, "pid") == 0);
+                             !(identity != nullptr && strcmp(identity, "pid") == 0);
     nx_caps.peer_credentials = nx_probe_peer_credentials();
     nx_caps.notify_dir = nx_probe_notify_dir();
     nx_caps.notify_abstract = !nx_caps.notify_dir;

@@ -12,17 +12,17 @@
 nx_status nx_unit_load_file(nx_unit_registry *registry, const char *path,
                            char *error, size_t error_cap)
 {
-    if (registry == NULL || path == NULL) {
+    if (registry == nullptr || path == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
 
     FILE *file = fopen(path, "r");
-    if (file == NULL) {
+    if (file == nullptr) {
         (void)snprintf(error, error_cap, "cannot open %s: %s", path, strerror(errno));
         return NX_ERR_INVALID_ARGUMENT;
     }
 
-    char *line = NULL;
+    char *line = nullptr;
     size_t capacity = 0;
     ssize_t length = 0;
     unsigned line_number = 0;
@@ -64,8 +64,8 @@ static nx_status nx_load_directory(nx_unit_registry *registry, const char *path,
                                    char *error, size_t error_cap)
 {
 
-    struct dirent **entries = NULL;
-    const int count = scandir(path, &entries, NULL, alphasort);
+    struct dirent **entries = nullptr;
+    const int count = scandir(path, &entries, nullptr, alphasort);
     if (count < 0) {
         (void)snprintf(error, error_cap, "cannot scan %s: %s", path, strerror(errno));
         return NX_ERR_INVALID_ARGUMENT;
@@ -115,7 +115,7 @@ static nx_status nx_load_directory(nx_unit_registry *registry, const char *path,
 nx_status nx_unit_load_path(nx_unit_registry *registry, const char *path,
                             char *error, size_t error_cap)
 {
-    if (registry == NULL || path == NULL) {
+    if (registry == nullptr || path == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
 

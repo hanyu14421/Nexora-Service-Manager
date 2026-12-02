@@ -74,7 +74,7 @@ notify socket，`NX_NOTIFY_DIR` 指定 notify 目录（不可写则回落），`
 - 二进制 Journal 格式、审计回放、转换历史、operation ID。
 - `PartOf/BindsTo`、Timer/Socket Unit。
 - `daemon-reload` 的增量 diff 输出、Unit 改名/依赖重排后的运行中实例迁移。
-- 正式 Test Suite、Fuzz、CI、Clang / musl / 多架构 / sanitizer 验证。
+- 正式 Test Suite、Fuzz、musl / 多架构 / sanitizer 验证。
 
 ## 构建
 
@@ -91,7 +91,7 @@ meson setup bdir/release --buildtype=release -Dc_std=c2x -Db_lto=true -Db_lto_mo
 ninja -C bdir/release
 ```
 
-GCC 11/12 尚未把 `c23` 暴露为 `c_std` 取值，需用 `c2x` 兜底；正式基线是 GCC 14+ / Clang 18+。
+正式基线是 Ubuntu 24.04 及以后的发行版（GCC 13.3 / Clang 18）。GCC 11/12 尚未把 `c23` 暴露为 `c_std` 取值，需用 `c2x` 兜底，仅用于兼容旧环境。CI 在 Ubuntu 24.04 上同时跑 GCC 与 Clang，并额外跑一次 GCC Full LTO 构建。
 
 产物：
 

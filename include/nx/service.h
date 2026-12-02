@@ -85,3 +85,6 @@ const char *nx_service_event_name(nx_service_event event);
 const char *nx_service_status_name(nx_status status);
 
 #endif
+
+static_assert(NX_SERVICE_STATE_COUNT == 5, "state enum locked to docs/semantics.md");
+static_assert(NX_EVENT_COUNT == 13, "event enum locked to docs/semantics.md");

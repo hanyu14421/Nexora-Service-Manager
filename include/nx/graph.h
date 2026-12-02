@@ -7,7 +7,7 @@
 #include <nx/service.h>
 #include <nx/unit.h>
 
-#define NX_GRAPH_MAX_DEPS (2 * NX_UNIT_DEPS_MAX)
+constexpr int NX_GRAPH_MAX_DEPS = 2 * NX_UNIT_DEPS_MAX;
 
 #ifdef __cplusplus
 extern "C" {

@@ -29,7 +29,7 @@ static int64_t nx_now_ms(void)
 static const char *nx_cgroup_root(void)
 {
     const char *override = getenv("NX_CGROUP_ROOT");
-    return override != NULL && override[0] != '\0' ? override : "/sys/fs/cgroup";
+    return override != nullptr && override[0] != '\0' ? override : "/sys/fs/cgroup";
 }
 
 static int nx_cgroup_base(char *buffer, size_t cap)
@@ -70,7 +70,7 @@ bool nx_cgroup_available(void)
 
 nx_status nx_cgroup_create(const char *name, char *path, size_t cap)
 {
-    if (name == NULL || name[0] == '\0' || path == NULL) {
+    if (name == nullptr || name[0] == '\0' || path == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     char base[192];
@@ -93,7 +93,7 @@ nx_status nx_cgroup_create(const char *name, char *path, size_t cap)
 
 nx_status nx_cgroup_attach(const char *path, int pid)
 {
-    if (path == NULL || path[0] == '\0' || pid <= 0) {
+    if (path == nullptr || path[0] == '\0' || pid <= 0) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     char file[224];
@@ -117,13 +117,13 @@ static int nx_read_pids(const char *path, int *pids, int max)
         return -1;
     }
     FILE *stream = fopen(file, "r");
-    if (stream == NULL) {
+    if (stream == nullptr) {
         return -1;
     }
     int count = 0;
     char line[64];
-    while (count < max && fgets(line, sizeof line, stream) != NULL) {
-        char *end = NULL;
+    while (count < max && fgets(line, sizeof line, stream) != nullptr) {
+        char *end = nullptr;
         const long pid = strtol(line, &end, 10);
         if (end != line && pid > 0) {
             pids[count++] = (int)pid;
@@ -135,7 +135,7 @@ static int nx_read_pids(const char *path, int *pids, int max)
 
 nx_status nx_cgroup_kill(const char *path)
 {
-    if (path == NULL || path[0] == '\0') {
+    if (path == nullptr || path[0] == '\0') {
         return NX_ERR_INVALID_ARGUMENT;
     }
     char kill_file[224];
@@ -160,13 +160,13 @@ nx_status nx_cgroup_kill(const char *path)
             return NX_ERR_SIGNAL_FAILED;
         }
         const struct timespec pause = {0, 5 * 1000000L};
-        (void)nanosleep(&pause, NULL);
+        (void)nanosleep(&pause, nullptr);
     }
 }
 
 bool nx_cgroup_empty(const char *path)
 {
-    if (path == NULL || path[0] == '\0') {
+    if (path == nullptr || path[0] == '\0') {
         return true;
     }
     int pids[8];
@@ -175,7 +175,7 @@ bool nx_cgroup_empty(const char *path)
 
 void nx_cgroup_destroy(const char *path)
 {
-    if (path == NULL || path[0] == '\0') {
+    if (path == nullptr || path[0] == '\0') {
         return;
     }
     (void)rmdir(path);

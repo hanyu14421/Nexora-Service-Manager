@@ -39,7 +39,7 @@ static void nx_trim(char *text)
 static bool nx_unit_name_from_path(const char *path, char *name, size_t cap)
 {
     const char *base = strrchr(path, '/');
-    base = base != NULL ? base + 1 : path;
+    base = base != nullptr ? base + 1 : path;
     const size_t length = strlen(base);
     const size_t suffix = strlen(".service");
     if (length <= suffix || strcmp(base + length - suffix, ".service") != 0) {
@@ -58,7 +58,7 @@ static nx_status nx_parse_seconds_ms(const char *value, int min_s, int max_s, in
                                      char *error, size_t error_cap)
 {
     errno = 0;
-    char *end = NULL;
+    char *end = nullptr;
     const long parsed = strtol(value, &end, 10);
     if (errno != 0 || end == value) {
         (void)snprintf(error, error_cap, "invalid duration: %s", value);
@@ -156,7 +156,7 @@ static nx_status nx_add_environment(nx_unit_definition *definition, const char *
             (void)snprintf(error, error_cap, "Environment entry too long");
             return NX_ERR_INVALID_ARGUMENT;
         }
-        if (strchr(token, '=') == NULL || token[0] == '=') {
+        if (strchr(token, '=') == nullptr || token[0] == '=') {
             (void)snprintf(error, error_cap, "Environment entry must be KEY=VALUE: %s", token);
             return NX_ERR_INVALID_ARGUMENT;
         }
@@ -212,7 +212,7 @@ static nx_status nx_env_assign(nx_unit_definition *definition, const char *token
                                char *error, size_t error_cap)
 {
     const char *equals = strchr(token, '=');
-    if (equals == NULL || equals == token) {
+    if (equals == nullptr || equals == token) {
         (void)snprintf(error, error_cap, "EnvironmentFile entry must be KEY=VALUE: %s", token);
         return NX_ERR_INVALID_ARGUMENT;
     }
@@ -246,12 +246,12 @@ static nx_status nx_load_environment_file(nx_unit_definition *definition, const 
                                           char *error, size_t error_cap)
 {
     FILE *file = fopen(path, "r");
-    if (file == NULL) {
+    if (file == nullptr) {
         (void)snprintf(error, error_cap, "cannot open EnvironmentFile %s: %s", path,
                        strerror(errno));
         return NX_ERR_INVALID_ARGUMENT;
     }
-    char *line = NULL;
+    char *line = nullptr;
     size_t capacity = 0;
     ssize_t length = 0;
     nx_status status = NX_STATUS_OK;
@@ -276,7 +276,7 @@ static nx_status nx_load_environment_file(nx_unit_definition *definition, const 
 nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *path,
                                     char *error, size_t error_cap)
 {
-    if (registry == NULL || path == NULL) {
+    if (registry == nullptr || path == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
 
@@ -293,12 +293,12 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
     }
 
     FILE *file = fopen(path, "r");
-    if (file == NULL) {
+    if (file == nullptr) {
         (void)snprintf(error, error_cap, "cannot open %s: %s", path, strerror(errno));
         return NX_ERR_INVALID_ARGUMENT;
     }
 
-    char *line = NULL;
+    char *line = nullptr;
     size_t capacity = 0;
     ssize_t length = 0;
     unsigned line_number = 0;
@@ -351,7 +351,7 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
         }
 
         char *equals = strchr(line, '=');
-        if (equals == NULL) {
+        if (equals == nullptr) {
             (void)snprintf(error, error_cap, "%s:%u: missing '='", path, line_number);
             status = NX_ERR_INVALID_ARGUMENT;
             break;
@@ -377,7 +377,7 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
             }
             if (strcmp(line, "StartLimitBurst") == 0) {
                 errno = 0;
-                char *end = NULL;
+                char *end = nullptr;
                 const long parsed = strtol(value, &end, 10);
                 if (errno != 0 || end == value || *end != '\0' || parsed < 1 || parsed > 50) {
                     (void)snprintf(detail, sizeof detail, "StartLimitBurst must be 1..50");
@@ -588,7 +588,7 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
     definition.target_gid = -1;
     if (definition.user[0] != '\0') {
         struct passwd *account = getpwnam(definition.user);
-        if (account == NULL) {
+        if (account == nullptr) {
             (void)snprintf(error, error_cap, "%s: unknown User: %s", path, definition.user);
             return NX_ERR_INVALID_ARGUMENT;
         }
@@ -597,7 +597,7 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
     }
     if (definition.group[0] != '\0') {
         struct group *account = getgrnam(definition.group);
-        if (account == NULL) {
+        if (account == nullptr) {
             (void)snprintf(error, error_cap, "%s: unknown Group: %s", path, definition.group);
             return NX_ERR_INVALID_ARGUMENT;
         }

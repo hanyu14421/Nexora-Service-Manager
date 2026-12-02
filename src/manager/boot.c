@@ -17,7 +17,7 @@
 static const char *nx_boot_dir(void)
 {
     const char *path = getenv("NX_BOOT_DIR");
-    if (path != NULL && path[0] != '\0') {
+    if (path != nullptr && path[0] != '\0') {
         return path;
     }
     return NX_BOOT_DEFAULT_DIR;
@@ -31,7 +31,7 @@ static bool nx_boot_path(const nx_unit *unit, char *out, size_t cap)
 
 bool nx_manager_is_enabled(const nx_unit *unit)
 {
-    if (unit == NULL) {
+    if (unit == nullptr) {
         return false;
     }
     char path[NX_UNIT_ARG_MAX + 64];
@@ -44,7 +44,7 @@ bool nx_manager_is_enabled(const nx_unit *unit)
 nx_status nx_manager_set_enabled(nx_manager_control *control, nx_unit *unit, bool enabled,
                                  char *error, size_t error_cap)
 {
-    if (control == NULL || unit == NULL) {
+    if (control == nullptr || unit == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     char path[NX_UNIT_ARG_MAX + 64];
@@ -60,7 +60,7 @@ nx_status nx_manager_set_enabled(nx_manager_control *control, nx_unit *unit, boo
             return NX_ERR_EXEC_FAILED;
         }
         FILE *marker = fopen(path, "w");
-        if (marker == NULL) {
+        if (marker == nullptr) {
             (void)snprintf(error, error_cap, "cannot write %s: %s", path, strerror(errno));
             return NX_ERR_EXEC_FAILED;
         }
@@ -77,11 +77,11 @@ nx_status nx_manager_set_enabled(nx_manager_control *control, nx_unit *unit, boo
 
 nx_status nx_manager_start_enabled(nx_manager_control *control, char *error, size_t error_cap)
 {
-    if (control == NULL) {
+    if (control == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     DIR *dir = opendir(nx_boot_dir());
-    if (dir == NULL) {
+    if (dir == nullptr) {
         if (errno == ENOENT) {
             return NX_STATUS_OK;
         }
@@ -91,13 +91,13 @@ nx_status nx_manager_start_enabled(nx_manager_control *control, char *error, siz
     }
 
     unsigned started = 0;
-    struct dirent *entry = NULL;
-    while ((entry = readdir(dir)) != NULL) {
+    struct dirent *entry = nullptr;
+    while ((entry = readdir(dir)) != nullptr) {
         if (entry->d_name[0] == '.') {
             continue;
         }
         nx_unit *unit = nx_unit_find(&control->registry, entry->d_name);
-        if (unit == NULL) {
+        if (unit == nullptr) {
             fprintf(stderr, "nx-manager: boot entry %s: unknown unit\n", entry->d_name);
             (void)fflush(stderr);
             continue;

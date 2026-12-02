@@ -5,7 +5,7 @@
 
 void nx_service_init(nx_service *svc)
 {
-    if (svc == NULL) {
+    if (svc == nullptr) {
         return;
     }
     memset(svc, 0, sizeof(*svc));
@@ -20,7 +20,7 @@ void nx_service_init(nx_service *svc)
 
 bool nx_service_invariant_holds(const nx_service *svc)
 {
-    if (svc == NULL) {
+    if (svc == nullptr) {
         return false;
     }
     if ((int)svc->current < 0 || (int)svc->current >= NX_SERVICE_STATE_COUNT) {

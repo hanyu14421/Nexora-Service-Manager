@@ -36,7 +36,7 @@ static void nx_cgroup_release(nx_unit *unit, const char *reason)
         unit->cgroup_path[0] = '\0';
     }
     unit->cgroup_attached = false;
-    if (reason != NULL && unit->degrade[0] == '\0') {
+    if (reason != nullptr && unit->degrade[0] == '\0') {
         (void)snprintf(unit->degrade, sizeof unit->degrade, "%s", reason);
     }
 }
@@ -76,17 +76,17 @@ static void nx_fill_config(const nx_unit_command *command, const nx_unit_definit
 {
     memset(cfg, 0, sizeof *cfg);
     cfg->argv = command->argv;
-    cfg->envp = definition->envc > 0 ? definition->envp : NULL;
-    cfg->working_dir = definition->working_dir[0] != '\0' ? definition->working_dir : NULL;
+    cfg->envp = definition->envc > 0 ? definition->envp : nullptr;
+    cfg->working_dir = definition->working_dir[0] != '\0' ? definition->working_dir : nullptr;
     cfg->new_process_group = true;
     cfg->target_uid = definition->target_uid;
     cfg->target_gid = definition->target_gid;
-    cfg->target_user = definition->user[0] != '\0' ? definition->user : NULL;
+    cfg->target_user = definition->user[0] != '\0' ? definition->user : nullptr;
 }
 
 nx_status nx_manager_cleanup_if_idle(nx_unit *unit)
 {
-    if (unit == NULL) {
+    if (unit == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (unit->instance.has_process || !unit->service.cleanup_pending) {
@@ -113,7 +113,7 @@ static nx_status nx_notify_ensure(nx_unit *unit)
     if (unit->notify_path[0] == '\0') {
         const nx_capabilities *caps = nx_capabilities_get();
         int written = -1;
-        if (caps->notify_dir != NULL) {
+        if (caps->notify_dir != nullptr) {
             written = snprintf(unit->notify_path, sizeof unit->notify_path,
                                "%s/%s.sock", caps->notify_dir, unit->definition.name);
         } else {
@@ -157,7 +157,7 @@ static void nx_prepare_start_cfgs(nx_unit *unit)
             unit->start_envp[n] = unit->notify_env;
             n += 1;
         }
-        unit->start_envp[n] = NULL;
+        unit->start_envp[n] = nullptr;
         unit->start_cfg.envp = unit->start_envp;
     }
 }
@@ -178,9 +178,9 @@ static nx_status nx_begin_start(nx_unit *unit)
     params.type = unit->definition.type;
     params.remain_after_exit = unit->definition.remain_after_exit;
     params.exec_start = &unit->start_cfg;
-    params.exec_start_pre = unit->definition.exec_start_pre.argc > 0 ? &unit->pre_cfg : NULL;
-    params.exec_start_post = unit->definition.exec_start_post.argc > 0 ? &unit->post_cfg : NULL;
-    params.pid_file = unit->definition.pid_file[0] != '\0' ? unit->definition.pid_file : NULL;
+    params.exec_start_pre = unit->definition.exec_start_pre.argc > 0 ? &unit->pre_cfg : nullptr;
+    params.exec_start_post = unit->definition.exec_start_post.argc > 0 ? &unit->post_cfg : nullptr;
+    params.pid_file = unit->definition.pid_file[0] != '\0' ? unit->definition.pid_file : nullptr;
     params.kill_mode = unit->definition.kill_mode;
     params.notify_fd = unit->notify_fd;
     params.ready_timeout_ms = unit->definition.ready_timeout_ms;
@@ -202,7 +202,7 @@ static nx_status nx_begin_stop(nx_unit *unit)
     params.stop_timeout_ms = unit->definition.stop_timeout_ms;
     params.kill_signal = unit->definition.kill_signal;
     params.kill_mode = unit->definition.kill_mode;
-    params.exec_stop = unit->definition.exec_stop.argc > 0 ? &unit->stop_cfg : NULL;
+    params.exec_stop = unit->definition.exec_stop.argc > 0 ? &unit->stop_cfg : nullptr;
     return nx_service_instance_stop_begin(&unit->instance, &params);
 }
 
@@ -230,7 +230,7 @@ static nx_status nx_mark_start_closure(nx_manager_control *control, nx_unit *uni
     (void)required;
     for (unsigned i = 0; i < count; ++i) {
         nx_unit *dep = nx_unit_find(&control->registry, ordered[i]);
-        if (dep != NULL && dep->service.current != NX_SERVICE_RUNNING) {
+        if (dep != nullptr && dep->service.current != NX_SERVICE_RUNNING) {
             dep->start_intent = true;
             dep->stop_intent = false;
             dep->restart_intent = false;
@@ -275,7 +275,7 @@ static bool nx_required_deps_running(nx_manager_control *control, nx_unit *unit,
     nx_unit_definition *definition = &unit->definition;
     for (int i = 0; i < definition->requires_count; ++i) {
         nx_unit *dep = nx_unit_find(&control->registry, definition->requires_names[i]);
-        if (dep == NULL) {
+        if (dep == nullptr) {
             *failed = true;
             return false;
         }
@@ -446,7 +446,7 @@ static bool nx_unit_reloading(const nx_unit *unit)
 
 nx_status nx_manager_start_unit(nx_manager_control *control, nx_unit *unit)
 {
-    if (control == NULL || unit == NULL) {
+    if (control == nullptr || unit == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (nx_unit_reloading(unit)) {
@@ -465,7 +465,7 @@ nx_status nx_manager_start_unit(nx_manager_control *control, nx_unit *unit)
 
 nx_status nx_manager_stop_unit(nx_manager_control *control, nx_unit *unit)
 {
-    if (control == NULL || unit == NULL) {
+    if (control == nullptr || unit == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (nx_unit_reloading(unit)) {
@@ -481,7 +481,7 @@ nx_status nx_manager_stop_unit(nx_manager_control *control, nx_unit *unit)
 
 nx_status nx_manager_restart_unit(nx_manager_control *control, nx_unit *unit)
 {
-    if (control == NULL || unit == NULL) {
+    if (control == nullptr || unit == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     switch (unit->service.current) {
@@ -508,7 +508,7 @@ nx_status nx_manager_restart_unit(nx_manager_control *control, nx_unit *unit)
 
 nx_status nx_manager_reload_unit(nx_manager_control *control, nx_unit *unit)
 {
-    if (control == NULL || unit == NULL) {
+    if (control == nullptr || unit == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (unit->definition.exec_reload.argc <= 0) {
@@ -529,7 +529,7 @@ nx_status nx_manager_reload_unit(nx_manager_control *control, nx_unit *unit)
 
 void nx_unit_supervise(nx_unit *unit, uint64_t now_ms)
 {
-    if (unit == NULL) {
+    if (unit == nullptr) {
         return;
     }
     if (unit->service.current == NX_SERVICE_RUNNING) {
@@ -624,7 +624,7 @@ static void nx_detect_exit(nx_unit *unit)
             struct timespec pause;
             pause.tv_sec = 0;
             pause.tv_nsec = 10 * 1000000L;
-            (void)nanosleep(&pause, NULL);
+            (void)nanosleep(&pause, nullptr);
         }
         if (nx_runtime_group_alive(unit->instance.pgid)) {
             (void)nx_runtime_kill_group(unit->instance.pgid, SIGKILL);
@@ -676,7 +676,7 @@ static void nx_detect_exit(nx_unit *unit)
 
 void nx_manager_shutdown(nx_manager_control *control)
 {
-    if (control == NULL) {
+    if (control == nullptr) {
         return;
     }
     for (unsigned i = 0; i < control->registry.count; ++i) {
@@ -686,13 +686,13 @@ void nx_manager_shutdown(nx_manager_control *control)
             unit->notify_fd = -1;
             unit->notify_path[0] = '\0';
         }
-        nx_cgroup_release(unit, NULL);
+        nx_cgroup_release(unit, nullptr);
     }
 }
 
 void nx_manager_tick(nx_manager_control *control)
 {
-    if (control == NULL) {
+    if (control == nullptr) {
         return;
     }
     nx_run_jobs(control);

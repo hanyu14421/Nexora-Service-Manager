@@ -7,11 +7,11 @@
 #include <sys/types.h>
 
 #define NX_IPC_VERSION_TOKEN "NXIP/1"
-#define NX_IPC_MAX_LINE 1024
-#define NX_IPC_UNIT_MAX 64
-#define NX_IPC_MESSAGE_MAX 128
-#define NX_IPC_PAYLOAD_MAX 768
-#define NX_IPC_MAX_TIMEOUT_MS 60000
+constexpr int NX_IPC_MAX_LINE = 1024;
+constexpr int NX_IPC_UNIT_MAX = 64;
+constexpr int NX_IPC_MESSAGE_MAX = 128;
+constexpr int NX_IPC_PAYLOAD_MAX = 768;
+constexpr int NX_IPC_MAX_TIMEOUT_MS = 60000;
 
 typedef enum {
     NX_IPC_OP_PING = 0,

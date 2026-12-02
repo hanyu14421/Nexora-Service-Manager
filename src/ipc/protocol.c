@@ -110,7 +110,7 @@ static bool nx_parse_timeout(const char *token, int32_t *out)
 
 int nx_ipc_format_request(const nx_ipc_request *req, char *out, size_t cap)
 {
-    if (req == NULL || out == NULL || cap == 0) {
+    if (req == nullptr || out == nullptr || cap == 0) {
         return -1;
     }
     const char *unit = req->unit[0] != '\0' ? req->unit : "-";
@@ -124,7 +124,7 @@ int nx_ipc_format_request(const nx_ipc_request *req, char *out, size_t cap)
 
 nx_ipc_code nx_ipc_parse_request(const char *line, size_t length, nx_ipc_request *out)
 {
-    if (line == NULL || out == NULL || length == 0 || length >= NX_IPC_MAX_LINE) {
+    if (line == nullptr || out == nullptr || length == 0 || length >= NX_IPC_MAX_LINE) {
         return NX_IPC_ERR_BAD_REQUEST;
     }
 
@@ -183,7 +183,7 @@ nx_ipc_code nx_ipc_parse_request(const char *line, size_t length, nx_ipc_request
 
 int nx_ipc_format_response(const nx_ipc_response *resp, char *out, size_t cap)
 {
-    if (resp == NULL || out == NULL || cap == 0) {
+    if (resp == nullptr || out == nullptr || cap == 0) {
         return -1;
     }
     int written = 0;
@@ -201,7 +201,7 @@ int nx_ipc_format_response(const nx_ipc_response *resp, char *out, size_t cap)
 
 nx_ipc_code nx_ipc_parse_response(const char *line, size_t length, nx_ipc_response *out)
 {
-    if (line == NULL || out == NULL || length == 0 || length >= NX_IPC_MAX_LINE) {
+    if (line == nullptr || out == nullptr || length == 0 || length >= NX_IPC_MAX_LINE) {
         return NX_IPC_ERR_PROTOCOL;
     }
 

@@ -33,7 +33,7 @@ static bool nx_read_start_ticks(int pid, uint64_t *out)
     }
 
     FILE *file = fopen(path, "r");
-    if (file == NULL) {
+    if (file == nullptr) {
         return false;
     }
     char buffer[1024];
@@ -46,7 +46,7 @@ static bool nx_read_start_ticks(int pid, uint64_t *out)
 
     /* comm 字段可能含空格与括号，从最后一个 ')' 之后开始数 */
     char *last_paren = strrchr(buffer, ')');
-    if (last_paren == NULL) {
+    if (last_paren == nullptr) {
         return false;
     }
 
@@ -65,7 +65,7 @@ static bool nx_read_start_ticks(int pid, uint64_t *out)
             cursor++;
         }
         if (field == value_field) {
-            char *end = NULL;
+            char *end = nullptr;
             unsigned long long value = strtoull(token, &end, 10);
             if (end == token) {
                 return false;
@@ -81,13 +81,13 @@ static bool nx_read_start_ticks(int pid, uint64_t *out)
 nx_status nx_runtime_spawn(const nx_spawn_config *cfg, uint64_t generation,
                            nx_process_handle *out, int32_t *child_errno)
 {
-    if (cfg == NULL || cfg->argv == NULL || cfg->argv[0] == NULL || out == NULL) {
+    if (cfg == nullptr || cfg->argv == nullptr || cfg->argv[0] == nullptr || out == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (generation == 0) {
         return NX_ERR_INVALID_ARGUMENT;
     }
-    if (child_errno != NULL) {
+    if (child_errno != nullptr) {
         *child_errno = 0;
     }
 
@@ -114,20 +114,20 @@ nx_status nx_runtime_spawn(const nx_spawn_config *cfg, uint64_t generation,
             nx_write_int(fds[1], errno);
             _exit(127);
         }
-        if (cfg->working_dir != NULL && chdir(cfg->working_dir) != 0) {
+        if (cfg->working_dir != nullptr && chdir(cfg->working_dir) != 0) {
             nx_write_int(fds[1], errno);
             _exit(127);
         }
         if (cfg->target_gid >= 0 || cfg->target_uid >= 0) {
             const gid_t gid = cfg->target_gid >= 0 ? (gid_t)cfg->target_gid : getgid();
             const uid_t uid = cfg->target_uid >= 0 ? (uid_t)cfg->target_uid : getuid();
-            if (geteuid() == 0 && cfg->target_user != NULL) {
+            if (geteuid() == 0 && cfg->target_user != nullptr) {
                 if (initgroups(cfg->target_user, gid) != 0) {
                     nx_write_int(fds[1], errno);
                     _exit(127);
                 }
             } else if (geteuid() == 0) {
-                if (setgroups(0, NULL) != 0) {
+                if (setgroups(0, nullptr) != 0) {
                     nx_write_int(fds[1], errno);
                     _exit(127);
                 }
@@ -142,7 +142,7 @@ nx_status nx_runtime_spawn(const nx_spawn_config *cfg, uint64_t generation,
             }
         }
         execve(cfg->argv[0], (char *const *)cfg->argv,
-               (char *const *)(cfg->envp != NULL ? cfg->envp : (const char *const *)environ));
+               (char *const *)(cfg->envp != nullptr ? cfg->envp : (const char *const *)environ));
         nx_write_int(fds[1], errno);
         _exit(127);
     }
@@ -159,7 +159,7 @@ nx_status nx_runtime_spawn(const nx_spawn_config *cfg, uint64_t generation,
     if (got > 0) {
         int status = 0;
         (void)waitpid(pid, &status, 0);
-        if (child_errno != NULL) {
+        if (child_errno != nullptr) {
             *child_errno = exec_error;
         }
         return NX_ERR_EXEC_FAILED;
@@ -190,7 +190,7 @@ static bool nx_pid_alive(int pid)
 
 bool nx_runtime_is_alive(const nx_process_handle *handle)
 {
-    if (handle == NULL || handle->pid <= 0) {
+    if (handle == nullptr || handle->pid <= 0) {
         return false;
     }
     if (!nx_capabilities_get()->proc_starttime) {
@@ -208,7 +208,7 @@ bool nx_runtime_is_alive(const nx_process_handle *handle)
 
 nx_status nx_runtime_signal(const nx_process_handle *handle, int sig)
 {
-    if (handle == NULL || handle->pid <= 0) {
+    if (handle == nullptr || handle->pid <= 0) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (nx_capabilities_get()->proc_starttime) {
@@ -254,7 +254,7 @@ bool nx_runtime_group_alive(int pgid)
 
 nx_status nx_runtime_adopt(int pid, uint64_t generation, nx_process_handle *out)
 {
-    if (out == NULL || pid <= 0 || generation == 0) {
+    if (out == nullptr || pid <= 0 || generation == 0) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     uint64_t start_ticks = 0;
@@ -273,7 +273,7 @@ nx_status nx_runtime_adopt(int pid, uint64_t generation, nx_process_handle *out)
 
 nx_status nx_runtime_reap(const nx_process_handle *handle, nx_reap_result *result, int32_t *exit_code)
 {
-    if (handle == NULL || result == NULL) {
+    if (handle == nullptr || result == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
 
@@ -289,14 +289,14 @@ nx_status nx_runtime_reap(const nx_process_handle *handle, nx_reap_result *resul
 
     if (WIFEXITED(status)) {
         *result = NX_REAP_EXITED;
-        if (exit_code != NULL) {
+        if (exit_code != nullptr) {
             *exit_code = WEXITSTATUS(status);
         }
         return NX_STATUS_OK;
     }
     if (WIFSIGNALED(status)) {
         *result = NX_REAP_SIGNALED;
-        if (exit_code != NULL) {
+        if (exit_code != nullptr) {
             *exit_code = WTERMSIG(status);
         }
         return NX_STATUS_OK;

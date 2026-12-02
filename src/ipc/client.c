@@ -71,7 +71,7 @@ static bool nx_send_all(int fd, const char *data, size_t length, int64_t deadlin
 nx_ipc_code nx_ipc_client_call(const char *socket_path, const nx_ipc_request *req,
                                nx_ipc_response *out, int timeout_ms)
 {
-    if (socket_path == NULL || req == NULL || out == NULL || timeout_ms <= 0) {
+    if (socket_path == nullptr || req == nullptr || out == nullptr || timeout_ms <= 0) {
         return NX_IPC_ERR_BAD_REQUEST;
     }
 
@@ -123,7 +123,7 @@ nx_ipc_code nx_ipc_client_call(const char *socket_path, const nx_ipc_request *re
     while (received < sizeof response - 1) {
         const ssize_t got = recv(fd, response + received, sizeof response - 1 - received, 0);
         if (got > 0) {
-            if (memchr(response + received, '\n', (size_t)got) != NULL) {
+            if (memchr(response + received, '\n', (size_t)got) != nullptr) {
                 received += (size_t)got;
                 saw_newline = true;
                 break;

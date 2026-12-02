@@ -45,7 +45,7 @@ static void print_version(void)
 static int nx_run_server(nx_manager_control *control)
 {
     const char *path = getenv("NX_SOCKET_PATH");
-    if (path == NULL || path[0] == '\0') {
+    if (path == nullptr || path[0] == '\0') {
         path = NX_DEFAULT_SOCKET_PATH;
     }
 
@@ -60,8 +60,8 @@ static int nx_run_server(nx_manager_control *control)
     struct sigaction action;
     memset(&action, 0, sizeof action);
     action.sa_handler = nx_on_signal;
-    (void)sigaction(SIGINT, &action, NULL);
-    (void)sigaction(SIGTERM, &action, NULL);
+    (void)sigaction(SIGINT, &action, nullptr);
+    (void)sigaction(SIGTERM, &action, nullptr);
 
     (void)signal(SIGPIPE, SIG_IGN);
 
@@ -114,7 +114,7 @@ int main(int argc, char **argv)
     nx_manager_control_init(&control);
 
     const char *unit_file = getenv("NX_UNIT_FILE");
-    if (unit_file != NULL && unit_file[0] != '\0') {
+    if (unit_file != nullptr && unit_file[0] != '\0') {
         char error[160];
         error[0] = '\0';
         const nx_status status = nx_manager_load_units(&control, unit_file, error, sizeof error);

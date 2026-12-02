@@ -28,7 +28,7 @@ static bool nx_unit_replaceable(const nx_unit *unit)
 
 nx_status nx_manager_reset_failed(nx_manager_control *control, nx_unit *unit)
 {
-    if (control == NULL || unit == NULL) {
+    if (control == nullptr || unit == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
 
@@ -55,7 +55,7 @@ nx_status nx_manager_reset_failed(nx_manager_control *control, nx_unit *unit)
 nx_status nx_manager_daemon_reload(nx_manager_control *control, char *summary, size_t summary_cap,
                                   char *error, size_t error_cap)
 {
-    if (control == NULL || summary == NULL || error == NULL) {
+    if (control == nullptr || summary == nullptr || error == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (control->unit_source[0] == '\0') {
@@ -82,7 +82,7 @@ nx_status nx_manager_daemon_reload(nx_manager_control *control, char *summary, s
     if (control->unit_source_is_dir) {
         for (unsigned i = 0; i < registry->count; ++i) {
             nx_unit *unit = &registry->units[i];
-            if (nx_unit_find(&staging, unit->definition.name) != NULL) {
+            if (nx_unit_find(&staging, unit->definition.name) != nullptr) {
                 continue;
             }
             if (!nx_unit_removable(unit)) {
@@ -98,7 +98,7 @@ nx_status nx_manager_daemon_reload(nx_manager_control *control, char *summary, s
     for (unsigned i = 0; i < staging.count; ++i) {
         const nx_unit_definition *definition = &staging.units[i].definition;
         nx_unit *unit = nx_unit_find(registry, definition->name);
-        if (unit == NULL) {
+        if (unit == nullptr) {
             if (!control->unit_source_is_dir) {
                 (void)snprintf(error, error_cap,
                                "file source cannot add unit %s; use a directory source",
@@ -132,7 +132,7 @@ nx_status nx_manager_daemon_reload(nx_manager_control *control, char *summary, s
     for (unsigned i = 0; i < staging.count; ++i) {
         const nx_unit_definition *definition = &staging.units[i].definition;
         nx_unit *unit = nx_unit_find(registry, definition->name);
-        if (unit == NULL) {
+        if (unit == nullptr) {
             continue;
         }
         const nx_service_type previous_type = unit->definition.type;
@@ -149,7 +149,7 @@ nx_status nx_manager_daemon_reload(nx_manager_control *control, char *summary, s
     if (control->unit_source_is_dir) {
         unsigned keep = 0;
         for (unsigned i = 0; i < registry->count; ++i) {
-            if (nx_unit_find(&staging, registry->units[i].definition.name) != NULL) {
+            if (nx_unit_find(&staging, registry->units[i].definition.name) != nullptr) {
                 registry->units[keep++] = registry->units[i];
             }
         }
@@ -162,7 +162,7 @@ nx_status nx_manager_daemon_reload(nx_manager_control *control, char *summary, s
 
     for (unsigned i = 0; i < staging.count; ++i) {
         const nx_unit_definition *definition = &staging.units[i].definition;
-        if (nx_unit_find(registry, definition->name) != NULL) {
+        if (nx_unit_find(registry, definition->name) != nullptr) {
             continue;
         }
         status = nx_unit_registry_add(registry, definition, error, error_cap);

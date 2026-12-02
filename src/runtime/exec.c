@@ -17,12 +17,12 @@
 
 nx_status nx_runtime_read_pidfile(const char *path, int *pid)
 {
-    if (path == NULL || pid == NULL) {
+    if (path == nullptr || pid == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
 
     FILE *file = fopen(path, "r");
-    if (file == NULL) {
+    if (file == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     char buffer[64];
@@ -34,7 +34,7 @@ nx_status nx_runtime_read_pidfile(const char *path, int *pid)
     buffer[count] = '\0';
 
     errno = 0;
-    char *end = NULL;
+    char *end = nullptr;
     const long parsed = strtol(buffer, &end, 10);
     if (errno != 0 || end == buffer || parsed <= 0) {
         return NX_ERR_INVALID_ARGUMENT;
@@ -51,7 +51,7 @@ nx_status nx_runtime_read_pidfile(const char *path, int *pid)
 
 int nx_notify_open(const char *path)
 {
-    if (path == NULL || path[0] == '\0') {
+    if (path == nullptr || path[0] == '\0') {
         return -1;
     }
     if (strlen(path) >= sizeof(((struct sockaddr_un *)0)->sun_path)) {
@@ -94,7 +94,7 @@ void nx_notify_close(int fd, const char *path)
     if (fd >= 0) {
         (void)close(fd);
     }
-    if (path != NULL && path[0] != '\0' && path[0] != '@') {
+    if (path != nullptr && path[0] != '\0' && path[0] != '@') {
         (void)unlink(path);
     }
 }
@@ -124,7 +124,7 @@ static bool nx_notify_recv(int fd, int *sender_pid, char *text, size_t cap)
     text[got] = '\0';
 
     *sender_pid = 0;
-    for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg); cmsg != NULL;
+    for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg); cmsg != nullptr;
          cmsg = CMSG_NXTHDR(&msg, cmsg)) {
         if (cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_CREDENTIALS) {
             struct ucred cred;
@@ -146,7 +146,7 @@ bool nx_notify_poll_ready(int fd, int pid)
     while (nx_notify_recv(fd, &sender, text, sizeof text)) {
         const bool trusted = sender == pid ||
                              (sender == 0 && !nx_capabilities_get()->peer_credentials);
-        if (trusted && strstr(text, "READY=1") != NULL) {
+        if (trusted && strstr(text, "READY=1") != nullptr) {
             return true;
         }
     }

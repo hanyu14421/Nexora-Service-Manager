@@ -62,7 +62,7 @@ static nx_status nx_raise(nx_service_instance *instance, nx_service_event event,
 
 void nx_service_instance_init(nx_service_instance *instance, nx_service *service)
 {
-    if (instance == NULL) {
+    if (instance == nullptr) {
         return;
     }
     nx_operation_init(&instance->operation);
@@ -147,7 +147,7 @@ static bool nx_hook_poll(nx_service_instance *instance, nx_status *result)
                 break;
             }
             struct timespec pause = {0, 5 * 1000000L};
-            (void)nanosleep(&pause, NULL);
+            (void)nanosleep(&pause, nullptr);
         }
         instance->hook_active = false;
         *result = NX_ERR_TIMEOUT;
@@ -167,12 +167,12 @@ static void nx_cleanup_process(nx_service_instance *instance);
 
 bool nx_service_instance_job_pending(const nx_service_instance *instance)
 {
-    return instance != NULL && instance->job_stage != NX_JOB_IDLE;
+    return instance != nullptr && instance->job_stage != NX_JOB_IDLE;
 }
 
 void nx_service_instance_cancel_start(nx_service_instance *instance)
 {
-    if (instance == NULL || instance->operation.kind != NX_OP_KIND_START ||
+    if (instance == nullptr || instance->operation.kind != NX_OP_KIND_START ||
         nx_operation_is_terminal(&instance->operation)) {
         return;
     }
@@ -187,7 +187,7 @@ void nx_service_instance_cancel_start(nx_service_instance *instance)
                 break;
             }
             struct timespec pause = {0, 2 * 1000000L};
-            (void)nanosleep(&pause, NULL);
+            (void)nanosleep(&pause, nullptr);
         }
         instance->has_process = false;
         instance->pgid = 0;
@@ -211,7 +211,7 @@ static void nx_hook_cancel(nx_service_instance *instance)
             break;
         }
         struct timespec pause = {0, 2 * 1000000L};
-        (void)nanosleep(&pause, NULL);
+        (void)nanosleep(&pause, nullptr);
     }
     instance->hook_active = false;
 }
@@ -351,7 +351,7 @@ static bool nx_start_ready(nx_service_instance *instance)
 {
     const nx_status status = nx_step(instance, NX_PHASE_START_COMPLETE);
     (void)status;
-    if (instance->start_params.exec_start_post != NULL) {
+    if (instance->start_params.exec_start_post != nullptr) {
         if (nx_hook_begin(instance, instance->start_params.exec_start_post,
                           instance->start_params.ready_timeout_ms, NX_JS_POST_HOOK) !=
             NX_STATUS_OK) {
@@ -369,18 +369,18 @@ static bool nx_start_ready(nx_service_instance *instance)
 nx_status nx_service_instance_start_begin(nx_service_instance *instance,
                                           const nx_start_params *params)
 {
-    if (instance == NULL || instance->service == NULL || params == NULL ||
-        params->exec_start == NULL) {
+    if (instance == nullptr || instance->service == nullptr || params == nullptr ||
+        params->exec_start == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (instance->service->current != NX_SERVICE_STOPPED) {
         return NX_ERR_ILLEGAL_TRANSITION;
     }
-    if (params->exec_start->argv[0] == NULL) {
+    if (params->exec_start->argv[0] == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (params->type == NX_SVC_TYPE_FORKING &&
-        (params->pid_file == NULL || params->pid_file[0] == '\0')) {
+        (params->pid_file == nullptr || params->pid_file[0] == '\0')) {
         return NX_ERR_INVALID_ARGUMENT;
     }
 
@@ -399,7 +399,7 @@ nx_status nx_service_instance_start_begin(nx_service_instance *instance,
         return nx_operation_finish(instance, status, 0);
     }
 
-    if (params->exec_start_pre != NULL) {
+    if (params->exec_start_pre != nullptr) {
         status = nx_hook_begin(instance, params->exec_start_pre, params->ready_timeout_ms,
                                NX_JS_PRE_HOOK);
         if (status != NX_STATUS_OK) {
@@ -414,7 +414,7 @@ nx_status nx_service_instance_start_begin(nx_service_instance *instance,
 
 bool nx_service_instance_start_step(nx_service_instance *instance)
 {
-    if (instance == NULL || instance->service == NULL) {
+    if (instance == nullptr || instance->service == nullptr) {
         return true;
     }
     if (instance->job_stage == NX_JS_ONESHOT_STOP) {
@@ -625,7 +625,7 @@ static bool nx_stop_fail(nx_service_instance *instance, nx_status status)
 nx_status nx_service_instance_stop_begin(nx_service_instance *instance,
                                          const nx_stop_params *params)
 {
-    if (instance == NULL || instance->service == NULL || params == NULL) {
+    if (instance == nullptr || instance->service == nullptr || params == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     const nx_service_state state = instance->service->current;
@@ -649,7 +649,7 @@ nx_status nx_service_instance_stop_begin(nx_service_instance *instance,
         return nx_operation_finish(instance, status, 0);
     }
 
-    if (params->exec_stop != NULL && instance->has_process) {
+    if (params->exec_stop != nullptr && instance->has_process) {
         status = nx_hook_begin(instance, params->exec_stop, params->stop_timeout_ms,
                                NX_JS_STOP_HOOK);
         if (status != NX_STATUS_OK) {
@@ -663,7 +663,7 @@ nx_status nx_service_instance_stop_begin(nx_service_instance *instance,
 
 bool nx_service_instance_stop_step(nx_service_instance *instance)
 {
-    if (instance == NULL || instance->service == NULL) {
+    if (instance == nullptr || instance->service == nullptr) {
         return true;
     }
     if (instance->operation.kind != NX_OP_KIND_STOP) {
@@ -742,7 +742,7 @@ bool nx_service_instance_stop_step(nx_service_instance *instance)
 nx_status nx_service_instance_reload_begin(nx_service_instance *instance,
                                            const nx_reload_params *params)
 {
-    if (instance == NULL || params == NULL || params->exec_reload == NULL) {
+    if (instance == nullptr || params == nullptr || params->exec_reload == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (instance->service->current != NX_SERVICE_RUNNING) {
@@ -775,7 +775,7 @@ nx_status nx_service_instance_reload_begin(nx_service_instance *instance,
 
 bool nx_service_instance_reload_step(nx_service_instance *instance)
 {
-    if (instance == NULL || instance->job_stage != NX_JS_RELOAD) {
+    if (instance == nullptr || instance->job_stage != NX_JS_RELOAD) {
         return true;
     }
     nx_status result = NX_STATUS_OK;
@@ -796,7 +796,7 @@ bool nx_service_instance_reload_step(nx_service_instance *instance)
 bool nx_service_instance_poll_exit(nx_service_instance *instance,
                                    nx_reap_result *result, int32_t *code)
 {
-    if (instance == NULL || instance->service == NULL || !instance->has_process) {
+    if (instance == nullptr || instance->service == nullptr || !instance->has_process) {
         return false;
     }
     nx_reap_result local_result = NX_REAP_RUNNING;
@@ -816,10 +816,10 @@ bool nx_service_instance_poll_exit(nx_service_instance *instance,
         local_code = 0;
     }
     instance->has_process = false;
-    if (result != NULL) {
+    if (result != nullptr) {
         *result = local_result;
     }
-    if (code != NULL) {
+    if (code != nullptr) {
         *code = local_code;
     }
     return true;
