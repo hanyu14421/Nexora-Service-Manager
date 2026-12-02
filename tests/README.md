@@ -1,8 +1,8 @@
 # Nexora Test Suite
 
-The test suite is a first-class part of the project. It is organized around independent
-executables, deterministic component tests, real-process tests, and isolated integration
-scenarios. It deliberately does not depend on the developer's chroot or container setup.
+The test suite is a first-class part of the project. It is integrated into the repository's
+top-level Meson build. There is one build graph, one test registry, and one supported command
+path; this directory is not a separate Meson project and has no parallel Makefile wrapper.
 
 ## Test layers
 
@@ -46,7 +46,7 @@ root. Scenario fixtures and assertions live together:
 | `manager-shutdown` | SIGTERM shutdown must stop active Units and run their stop hooks |
 
 The original `integration.sh` remains as a broad end-to-end regression test while the scenario
-suite grows. New scenarios should not depend on state left by another scenario.
+suite grows. New scenarios must not depend on state left by another scenario.
 
 ## Test design rules
 
@@ -62,53 +62,51 @@ suite grows. New scenarios should not depend on state left by another scenario.
 
 ## Known contract failures awaiting production fixes
 
-The following strict assertions are included intentionally:
+The following strict assertions are intentional and must not be weakened to make the current
+implementation pass:
 
 1. An `ExecStartPre` spawn or exit failure must leave the Service in `FAILED` with
-   `NX_FAILURE_START`. The current driver can submit `NX_EVENT_START_FAILED` while the Service
-   is still `STOPPED`, where the state machine rejects it.
-2. Notify readiness must recognize the exact `READY=1` field. Substring matching can incorrectly
-   accept `NOT_READY=1`.
-3. Registry validation must bound `before_count` just as it bounds `requires_count`, `wants_count`,
-   and `after_count`. The current validation omission can admit an out-of-range count that later
-   causes dependency traversal to read beyond the fixed array.
-4. The documented `ExecStopPost` hook must execute after stop completion, while its failure must not
-   change the completed stop result. The current Manager path parses this field but does not pass it
-   into the Service Driver.
-5. PID-file parsing must reject values outside the representable `int` PID range. The current code
-   validates `strtol` but narrows the result to `int` without a range check.
-6. Public C headers must declare their functions with C linkage when included from C++. The current
-   public headers omit `extern \"C\"` guards, so C++ callers resolve mangled names instead of the
-   exported C ABI symbols.
-7. Manager shutdown must stop active Units before releasing Manager-owned resources. The current
-   `nx_manager_shutdown` only closes Notify sockets and releases cgroups; it does not drive active
-   Services through their stop operations.
+   `NX_FAILURE_START`.
+2. Notify readiness must recognize the exact `READY=1` field; substring matching must not accept
+   `NOT_READY=1`.
+3. Registry validation must bound `before_count` just as it bounds the other dependency counts.
+4. The documented `ExecStopPost` hook must execute after stop completion, while its failure must
+   not change the completed stop result.
+5. PID-file parsing must reject values outside the representable `int` PID range.
+6. Public C headers must declare their functions with C linkage when included from C++.
+7. Manager shutdown must stop active Units before releasing Manager-owned resources.
 
-Do not weaken these assertions to make the current implementation pass. Fix the production
-semantics, then run the complete suite.
+These are production-contract items, not allowances for weakening tests. The implementation owner
+should record the corresponding fixes in Issue #2; the test suite retains the strict regression
+assertions.
 
 ## Verification status
 
-The expanded sources have been authored and registered with Meson, but this branch has not yet
-completed a full GCC/Clang build and test run. Treat it as unverified until the project owner
-dispatches the manual workflow and the known contract failures are fixed. A source review or a
-successful build alone is not a passing test suite.
+The test sources and Meson registrations have been authored, but the branch has not yet completed
+a full GCC/Clang build and test run. Treat the suite as unverified until the complete matrix passes.
+A successful configure or build alone is not a passing test suite.
 
 ## Execution
 
-Use the independent Test Suite entrypoint:
+Run all builds and tests from the repository root. The top-level `meson.build` includes
+`tests/meson.build`; do not configure this directory as a separate project.
 
 ```sh
-make -C tests test
-```
-
-Or configure and run through Meson directly:
-
-```sh
+# Debug build and complete test suite
 meson setup bdir/debug --buildtype=debug -Dc_std=c2x
 ninja -C bdir/debug
 meson test -C bdir/debug --print-errorlogs
+
+# Release build (Full LTO is mandatory)
+meson setup bdir/release --buildtype=release -Dc_std=c2x -Db_lto=true -Db_lto_mode=full
+ninja -C bdir/release
+meson test -C bdir/release --print-errorlogs
 ```
 
-The repository workflow is manually dispatched. Do not start CI or long-running validation
-without the project owner's decision.
+Compiler selection is made when configuring the Meson build directory, for example with
+`CC=clang CXX=clang++ meson setup bdir/clang-debug --buildtype=debug -Dc_std=c2x`.
+Use separate build directories for GCC and Clang; do not reuse a configured build directory with
+a different compiler.
+
+The CI workflow remains manually dispatched until the project owner authorizes restoring
+automatic triggers. Do not start CI or long-running validation without that authorization.
