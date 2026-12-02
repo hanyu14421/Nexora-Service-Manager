@@ -1,0 +1,6 @@
+[Unit]
+Description=Shutdown stop path
+[Service]
+Type=simple
+ExecStart=/bin/sleep 30
+ExecStop=/usr/bin/touch @NX_TEST_ROOT@/manager-stop-ran

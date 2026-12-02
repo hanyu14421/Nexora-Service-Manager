@@ -1,0 +1,6 @@
+[Unit]
+Description=Failing service
+[Service]
+Type=simple
+ExecStart=/bin/false
+Restart=none

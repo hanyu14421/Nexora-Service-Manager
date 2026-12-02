@@ -1,0 +1,130 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <nx/cgroup.h>
+
+#include "test_util.h"
+
+static void write_text(const char *path, const char *value)
+{
+    FILE *file = fopen(path, "w");
+    NX_CHECK(file != nullptr);
+    if (file == nullptr) {
+        return;
+    }
+    (void)fputs(value, file);
+    NX_CHECK(fclose(file) == 0);
+}
+
+static void expect_file_text(const char *path, const char *expected)
+{
+    char buffer[64] = {0};
+    FILE *file = fopen(path, "r");
+    NX_CHECK(file != nullptr);
+    if (file == nullptr) {
+        return;
+    }
+    const size_t count = fread(buffer, 1, sizeof buffer - 1, file);
+    (void)fclose(file);
+    buffer[count] = '\0';
+    NX_CHECK_STR(buffer, expected);
+}
+
+static void test_create_attach_empty_and_destroy(void)
+{
+    char root[] = "/tmp/nx-cgroup-XXXXXX";
+    NX_CHECK(mkdtemp(root) != nullptr);
+    NX_CHECK(setenv("NX_CGROUP_ROOT", root, 1) == 0);
+
+    char path[256] = {0};
+    NX_CHECK(nx_cgroup_create("worker", path, sizeof path) == NX_STATUS_OK);
+    NX_CHECK(strstr(path, "/nexora/worker") != nullptr);
+
+    char procs[320];
+    char kill_file[320];
+    (void)snprintf(procs, sizeof procs, "%s/cgroup.procs", path);
+    (void)snprintf(kill_file, sizeof kill_file, "%s/cgroup.kill", path);
+    write_text(procs, "");
+
+    NX_CHECK(nx_cgroup_empty(path));
+    NX_CHECK(nx_cgroup_attach(path, (int)getpid()) == NX_STATUS_OK);
+    NX_CHECK(!nx_cgroup_empty(path));
+
+    char expected[32];
+    (void)snprintf(expected, sizeof expected, "%d", (int)getpid());
+    expect_file_text(procs, expected);
+
+    write_text(procs, "");
+    NX_CHECK(nx_cgroup_empty(path));
+
+    write_text(kill_file, "");
+    NX_CHECK(nx_cgroup_kill(path) == NX_STATUS_OK);
+    expect_file_text(kill_file, "1");
+
+    NX_CHECK(unlink(kill_file) == 0);
+    NX_CHECK(unlink(procs) == 0);
+    nx_cgroup_destroy(path);
+    char base[256];
+    (void)snprintf(base, sizeof base, "%s/nexora", root);
+    NX_CHECK(rmdir(base) == 0);
+    NX_CHECK(rmdir(root) == 0);
+}
+
+static void test_kill_fallback_on_empty_group(void)
+{
+    char root[] = "/tmp/nx-cgroup-fallback-XXXXXX";
+    NX_CHECK(mkdtemp(root) != nullptr);
+    NX_CHECK(setenv("NX_CGROUP_ROOT", root, 1) == 0);
+
+    char path[256] = {0};
+    NX_CHECK(nx_cgroup_create("empty", path, sizeof path) == NX_STATUS_OK);
+    char procs[320];
+    (void)snprintf(procs, sizeof procs, "%s/cgroup.procs", path);
+    write_text(procs, "");
+
+    NX_CHECK(nx_cgroup_kill(path) == NX_STATUS_OK);
+    NX_CHECK(nx_cgroup_empty(path));
+
+    NX_CHECK(unlink(procs) == 0);
+    nx_cgroup_destroy(path);
+    char base[256];
+    (void)snprintf(base, sizeof base, "%s/nexora", root);
+    NX_CHECK(rmdir(base) == 0);
+    NX_CHECK(rmdir(root) == 0);
+}
+
+static void test_invalid_arguments(void)
+{
+    char root[] = "/tmp/nx-cgroup-invalid-XXXXXX";
+    NX_CHECK(mkdtemp(root) != nullptr);
+    NX_CHECK(setenv("NX_CGROUP_ROOT", root, 1) == 0);
+
+    char path[8] = {0};
+    NX_CHECK(nx_cgroup_create(nullptr, path, sizeof path) == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(nx_cgroup_create("", path, sizeof path) == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(nx_cgroup_create("small", path, 1) == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(nx_cgroup_create("worker", nullptr, 8) == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(nx_cgroup_attach(nullptr, 1) == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(nx_cgroup_attach("/tmp/unused", 0) == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(nx_cgroup_kill(nullptr) == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(nx_cgroup_empty(nullptr));
+    nx_cgroup_destroy(nullptr);
+
+    char base[256];
+    (void)snprintf(base, sizeof base, "%s/nexora", root);
+    NX_CHECK(rmdir(base) == 0);
+    NX_CHECK(rmdir(root) == 0);
+}
+
+int main(void)
+{
+    test_create_attach_empty_and_destroy();
+    test_kill_fallback_on_empty_group();
+    test_invalid_arguments();
+    return nx_test_result();
+}

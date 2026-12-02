@@ -1,0 +1,230 @@
+#include <cstdio>
+#include <cstring>
+
+extern "C" {
+#include <nx/unit.h>
+}
+
+#include <nx/graph.h>
+
+#include "test_util.h"
+
+using std::strcmp;
+
+static void init_definition(nx_unit_definition *definition, const char *name)
+{
+    std::memset(definition, 0, sizeof *definition);
+    (void)std::snprintf(definition->name, sizeof definition->name, "%s", name);
+    (void)std::snprintf(definition->exec_start.args[0],
+                        sizeof definition->exec_start.args[0], "/bin/true");
+    definition->exec_start.argv[0] = definition->exec_start.args[0];
+    definition->exec_start.argv[1] = nullptr;
+    definition->exec_start.argc = 1;
+    definition->stop_timeout_ms = 2000;
+    definition->start_limit_burst = NX_UNIT_DEFAULT_START_LIMIT_BURST;
+    definition->start_limit_interval_ms = NX_UNIT_DEFAULT_START_LIMIT_INTERVAL_MS;
+}
+
+static nx_unit *add_unit(nx_unit_registry *registry, const char *name)
+{
+    nx_unit_definition definition;
+    init_definition(&definition, name);
+    char error[128] = {0};
+    const nx_status status =
+        nx_unit_registry_add(registry, &definition, error, sizeof error);
+    NX_CHECK(status == NX_STATUS_OK);
+    return nx_unit_find(registry, name);
+}
+
+static void add_name(char destination[][NX_UNIT_NAME_MAX], int *count, const char *name)
+{
+    (void)std::snprintf(destination[*count], NX_UNIT_NAME_MAX, "%s", name);
+    *count += 1;
+}
+
+static void expect_order(const nx_unit_registry *registry, const nx_unit *unit,
+                         const char *const expected[], unsigned expected_count)
+{
+    const char *ordered[NX_GRAPH_MAX_DEPS] = {};
+    bool required[NX_GRAPH_MAX_DEPS] = {};
+    unsigned count = 0;
+    char error[128] = {0};
+
+    const nx_status status = nx_graph_order_deps(
+        registry, unit, ordered, required, &count, error, sizeof error);
+    NX_CHECK(status == NX_STATUS_OK);
+    NX_CHECK(count == expected_count);
+    if (status != NX_STATUS_OK || count != expected_count) {
+        return;
+    }
+
+    for (unsigned i = 0; i < count; ++i) {
+        NX_CHECK_STR(ordered[i], expected[i]);
+    }
+}
+
+static void test_requires_and_wants_are_both_in_closure(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+
+    nx_unit *database = add_unit(&registry, "database");
+    nx_unit *cache = add_unit(&registry, "cache");
+    nx_unit *api = add_unit(&registry, "api");
+    if (database == nullptr || cache == nullptr || api == nullptr) {
+        return;
+    }
+
+    add_name(api->definition.requires_names, &api->definition.requires_count, "database");
+    add_name(api->definition.wants, &api->definition.wants_count, "cache");
+
+    const char *expected[] = {"cache", "database"};
+    expect_order(&registry, api, expected, 2);
+
+    const char *ordered[NX_GRAPH_MAX_DEPS] = {};
+    bool required[NX_GRAPH_MAX_DEPS] = {};
+    unsigned count = 0;
+    char error[128] = {0};
+    NX_CHECK(nx_graph_order_deps(&registry, api, ordered, required, &count,
+                                 error, sizeof error) == NX_STATUS_OK);
+    NX_CHECK(count == 2);
+    if (count == 2) {
+        for (unsigned i = 0; i < count; ++i) {
+            if (std::strcmp(ordered[i], "database") == 0) {
+                NX_CHECK(required[i]);
+            }
+            if (std::strcmp(ordered[i], "cache") == 0) {
+                NX_CHECK(!required[i]);
+            }
+        }
+    }
+}
+
+static void test_before_and_after_edges(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+
+    nx_unit *database = add_unit(&registry, "database");
+    nx_unit *cache = add_unit(&registry, "cache");
+    nx_unit *api = add_unit(&registry, "api");
+    if (database == nullptr || cache == nullptr || api == nullptr) {
+        return;
+    }
+
+    add_name(api->definition.requires_names, &api->definition.requires_count, "cache");
+    add_name(api->definition.requires_names, &api->definition.requires_count, "database");
+    add_name(database->definition.before, &database->definition.before_count, "cache");
+
+    const char *expected[] = {"database", "cache"};
+    expect_order(&registry, api, expected, 2);
+
+    database->definition.before_count = 0;
+    add_name(database->definition.after, &database->definition.after_count, "cache");
+    const char *reversed[] = {"cache", "database"};
+    expect_order(&registry, api, reversed, 2);
+}
+
+static void test_order_is_deterministic_without_edges(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+
+    (void)add_unit(&registry, "zeta");
+    (void)add_unit(&registry, "alpha");
+    nx_unit *api = add_unit(&registry, "api");
+    if (api == nullptr) {
+        return;
+    }
+
+    add_name(api->definition.requires_names, &api->definition.requires_count, "zeta");
+    add_name(api->definition.requires_names, &api->definition.requires_count, "alpha");
+
+    const char *expected[] = {"alpha", "zeta"};
+    expect_order(&registry, api, expected, 2);
+}
+
+static void test_requires_cycle_is_rejected(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+
+    nx_unit *first = add_unit(&registry, "first");
+    nx_unit *second = add_unit(&registry, "second");
+    if (first == nullptr || second == nullptr) {
+        return;
+    }
+
+    add_name(first->definition.requires_names, &first->definition.requires_count, "second");
+    add_name(second->definition.requires_names, &second->definition.requires_count, "first");
+
+    char error[128] = {0};
+    NX_CHECK(nx_graph_validate(&registry, error, sizeof error) == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(error[0] != '\0');
+}
+
+static void test_ordering_cycle_is_rejected(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+
+    nx_unit *first = add_unit(&registry, "first");
+    nx_unit *second = add_unit(&registry, "second");
+    nx_unit *api = add_unit(&registry, "api");
+    if (first == nullptr || second == nullptr || api == nullptr) {
+        return;
+    }
+
+    add_name(api->definition.requires_names, &api->definition.requires_count, "first");
+    add_name(api->definition.requires_names, &api->definition.requires_count, "second");
+    add_name(first->definition.after, &first->definition.after_count, "second");
+    add_name(second->definition.after, &second->definition.after_count, "first");
+
+    const char *ordered[NX_GRAPH_MAX_DEPS] = {};
+    bool required[NX_GRAPH_MAX_DEPS] = {};
+    unsigned count = 0;
+    char error[128] = {0};
+    NX_CHECK(nx_graph_order_deps(&registry, api, ordered, required, &count,
+                                 error, sizeof error) == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(error[0] != '\0');
+}
+
+static void test_registry_rejects_unknown_dependency(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+
+    nx_unit *api = add_unit(&registry, "api");
+    if (api == nullptr) {
+        return;
+    }
+    add_name(api->definition.requires_names, &api->definition.requires_count, "missing");
+
+    char error[128] = {0};
+    NX_CHECK(nx_unit_registry_validate_deps(&registry, error, sizeof error) ==
+             NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(error[0] != '\0');
+}
+
+static void test_invalid_arguments(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+
+    char error[32] = {0};
+    NX_CHECK(nx_graph_validate(nullptr, error, sizeof error) == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(nx_graph_order_deps(nullptr, nullptr, nullptr, nullptr, nullptr,
+                                 error, sizeof error) == NX_ERR_INVALID_ARGUMENT);
+}
+
+int main()
+{
+    test_requires_and_wants_are_both_in_closure();
+    test_before_and_after_edges();
+    test_order_is_deterministic_without_edges();
+    test_requires_cycle_is_rejected();
+    test_ordering_cycle_is_rejected();
+    test_registry_rejects_unknown_dependency();
+    test_invalid_arguments();
+    return nx_test_result();
+}

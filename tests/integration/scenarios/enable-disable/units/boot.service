@@ -1,0 +1,5 @@
+[Unit]
+Description=Boot-enabled service
+[Service]
+Type=simple
+ExecStart=/bin/sleep 30

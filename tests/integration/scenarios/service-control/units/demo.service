@@ -1,0 +1,6 @@
+[Unit]
+Description=Control operation target
+[Service]
+Type=simple
+ExecStart=/bin/sleep 30
+ExecReload=/bin/true

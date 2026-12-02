@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -76,6 +77,13 @@ static void test_rejects(void)
         "[Service]\nExecStart=relative\n",
         "[Unit]\nUnknown=1\n[Service]\nExecStart=/bin/true\n",
         "[Service]\nExecStart=/bin/true\nKillMode=neighbourhood\n",
+        "[Other]\nExecStart=/bin/true\n",
+        "[Service]\nExecStart=/bin/true\nRemainAfterExit=maybe\n",
+        "[Service]\nExecStart=/bin/true\nEnvironment=A\n",
+        "[Service]\nExecStart=/bin/true\nWorkingDirectory=relative\n",
+        "[Service]\nExecStart=/bin/true\nKillSignal=SIGPOTATO\n",
+        "[Service]\nType=simple\nType=exec\nExecStart=/bin/true\n",
+        "[Service]\nExecStart=/bin/true\nExecStart=/bin/false\n",
     };
     for (size_t i = 0; i < sizeof(bad_cases) / sizeof(bad_cases[0]); ++i) {
         char path[192];
@@ -117,6 +125,155 @@ static void test_atomic_directory(void)
     NX_CHECK_STR(registry.units[0].definition.name, "good");
 }
 
+static nx_unit *parse_fixture(const char *name, const char *unit_text,
+                               nx_unit_registry *registry)
+{
+    char path[192];
+    (void)snprintf(path, sizeof path, "%s/%s.service", test_root, name);
+    NX_CHECK(write_file(path, unit_text) == 0);
+
+    nx_unit_registry_init(registry);
+    char error[256] = {0};
+    NX_CHECK(nx_unit_parse_service_file(registry, path, error, sizeof error) == NX_STATUS_OK);
+    return nx_unit_find(registry, name);
+}
+
+static void test_all_service_types(void)
+{
+    nx_unit_registry registry;
+    nx_unit *unit = parse_fixture(
+        "oneshot",
+        "[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/true\n",
+        &registry);
+    NX_CHECK(unit != nullptr);
+    if (unit != nullptr) {
+        NX_CHECK(unit->definition.type == NX_SVC_TYPE_ONESHOT);
+        NX_CHECK(unit->definition.remain_after_exit);
+    }
+
+    unit = parse_fixture(
+        "forking",
+        "[Service]\nType=forking\nPIDFile=/run/nexora-test.pid\nExecStart=/bin/true\n",
+        &registry);
+    NX_CHECK(unit != nullptr);
+    if (unit != nullptr) {
+        NX_CHECK(unit->definition.type == NX_SVC_TYPE_FORKING);
+        NX_CHECK_STR(unit->definition.pid_file, "/run/nexora-test.pid");
+    }
+
+    unit = parse_fixture(
+        "notify",
+        "[Service]\nType=notify\nExecStart=/bin/true\n",
+        &registry);
+    NX_CHECK(unit != nullptr);
+    if (unit != nullptr) {
+        NX_CHECK(unit->definition.type == NX_SVC_TYPE_NOTIFY);
+    }
+
+    unit = parse_fixture(
+        "exec",
+        "[Service]\nType=exec\nExecStart=/bin/true\n",
+        &registry);
+    NX_CHECK(unit != nullptr);
+    if (unit != nullptr) {
+        NX_CHECK(unit->definition.type == NX_SVC_TYPE_EXEC);
+    }
+}
+
+static void test_service_options_and_environment_file(void)
+{
+    char environment_path[192];
+    (void)snprintf(environment_path, sizeof environment_path, "%s/environment.conf", test_root);
+    NX_CHECK(write_file(environment_path, "# file comment\nA=from-file\nB=2\n") == 0);
+
+    char unit_text[2048];
+    (void)snprintf(
+        unit_text, sizeof unit_text,
+        "[Unit]\nDescription=Full options\nBefore=base\n"
+        "[Service]\nType=exec\nExecStart=/bin/true\n"
+        "ExecStartPre=/bin/true\nExecStartPost=/bin/true\n"
+        "ExecStop=/bin/true\nExecStopPost=/bin/true\nExecReload=/bin/true\n"
+        "WorkingDirectory=/tmp\nEnvironment=A=inline C=3\nEnvironmentFile=%s\n"
+        "User=root\nGroup=root\nKillMode=process\nKillSignal=SIGUSR1\n"
+        "TimeoutStartSec=3s\nTimeoutStopSec=4s\nRestart=always\nRestartSec=5s\n"
+        "StartLimitBurst=7\nStartLimitIntervalSec=0s\n",
+        environment_path);
+
+    nx_unit_registry registry;
+    nx_unit *unit = parse_fixture("options", unit_text, &registry);
+    NX_CHECK(unit != nullptr);
+    if (unit == nullptr) {
+        return;
+    }
+
+    const nx_unit_definition *definition = &unit->definition;
+    NX_CHECK(definition->type == NX_SVC_TYPE_EXEC);
+    NX_CHECK(definition->exec_start_pre.argc == 1);
+    NX_CHECK(definition->exec_start_post.argc == 1);
+    NX_CHECK(definition->exec_stop.argc == 1);
+    NX_CHECK(definition->exec_stop_post.argc == 1);
+    NX_CHECK(definition->exec_reload.argc == 1);
+    NX_CHECK_STR(definition->working_dir, "/tmp");
+    NX_CHECK_STR(definition->environment_file, environment_path);
+    NX_CHECK(definition->target_uid == 0);
+    NX_CHECK(definition->target_gid == 0);
+    NX_CHECK(definition->kill_mode == NX_KILL_PROCESS);
+    NX_CHECK(definition->kill_signal == SIGUSR1);
+    NX_CHECK(definition->ready_timeout_ms == 3000);
+    NX_CHECK(definition->stop_timeout_ms == 4000);
+    NX_CHECK(definition->restart_policy == NX_RESTART_ALWAYS);
+    NX_CHECK(definition->restart_delay_ms == 5000);
+    NX_CHECK(definition->start_limit_burst == 7);
+    NX_CHECK(definition->start_limit_interval_ms == 0);
+    NX_CHECK(definition->before_count == 1);
+    NX_CHECK_STR(definition->before[0], "base");
+    NX_CHECK(definition->envc == 3);
+    NX_CHECK_STR(definition->env[0], "A=from-file");
+    NX_CHECK_STR(definition->env[1], "C=3");
+    NX_CHECK_STR(definition->env[2], "B=2");
+}
+
+static void test_environment_file_missing_is_rejected(void)
+{
+    char environment_path[192];
+    (void)snprintf(environment_path, sizeof environment_path, "%s/missing-env.conf", test_root);
+    char unit_path[192];
+    (void)snprintf(unit_path, sizeof unit_path, "%s/missing-env.service", test_root);
+    char unit_text[512];
+    (void)snprintf(unit_text, sizeof unit_text,
+                   "[Service]\nExecStart=/bin/true\nEnvironmentFile=%s\n",
+                   environment_path);
+    NX_CHECK(write_file(unit_path, unit_text) == 0);
+
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+    char error[256] = {0};
+    NX_CHECK(nx_unit_parse_service_file(&registry, unit_path, error, sizeof error) != NX_STATUS_OK);
+    NX_CHECK(registry.count == 0);
+    NX_CHECK(error[0] != '\0');
+}
+
+static void test_command_parser_boundaries(void)
+{
+    nx_unit_command command;
+    char error[128] = {0};
+
+    NX_CHECK(nx_unit_definition_set_command(&command, " /bin/echo\talpha beta ",
+                                            error, sizeof error) == NX_STATUS_OK);
+    NX_CHECK(command.argc == 3);
+    NX_CHECK_STR(command.argv[0], "/bin/echo");
+    NX_CHECK_STR(command.argv[1], "alpha");
+    NX_CHECK_STR(command.argv[2], "beta");
+
+    NX_CHECK(nx_unit_definition_set_command(&command, "", error, sizeof error) ==
+             NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(nx_unit_definition_set_command(&command, "relative command", error, sizeof error) ==
+             NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(nx_unit_definition_set_command(
+                 &command, "/bin/echo 1 2 3 4 5 6 7 8", error, sizeof error) ==
+             NX_ERR_INVALID_ARGUMENT);
+}
+
 int main(void)
 {
     (void)snprintf(test_root, sizeof(test_root), "/tmp/nx-parser-XXXXXX");
@@ -125,6 +282,10 @@ int main(void)
     test_valid_service();
     test_rejects();
     test_atomic_directory();
+    test_all_service_types();
+    test_service_options_and_environment_file();
+    test_environment_file_missing_is_rejected();
+    test_command_parser_boundaries();
 
     char command[192];
     (void)snprintf(command, sizeof(command), "rm -rf '%s'", test_root);

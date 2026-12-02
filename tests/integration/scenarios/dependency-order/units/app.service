@@ -1,0 +1,8 @@
+[Unit]
+Description=Dependent application
+Requires=base
+Wants=optional
+After=base optional
+[Service]
+Type=simple
+ExecStart=/bin/sleep 30

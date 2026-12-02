@@ -1,0 +1,9 @@
+[Unit]
+Description=Restart budget test
+[Service]
+Type=simple
+ExecStart=/bin/false
+Restart=on-failure
+RestartSec=1s
+StartLimitBurst=1
+StartLimitIntervalSec=5s

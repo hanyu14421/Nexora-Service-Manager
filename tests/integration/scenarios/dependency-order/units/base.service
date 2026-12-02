@@ -1,0 +1,5 @@
+[Unit]
+Description=Base service
+[Service]
+Type=simple
+ExecStart=/bin/sleep 30

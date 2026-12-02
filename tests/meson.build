@@ -16,6 +16,54 @@ test_operation = executable(
   dependencies: [nx_service_dep],
 )
 
+test_graph = executable(
+  'test-graph',
+  'test_graph.cpp',
+  dependencies: [nx_units_dep],
+)
+
+test_public_abi = executable(
+  'test-public-abi',
+  'test_public_abi.cpp',
+  dependencies: [nx_service_dep, nx_units_dep, nx_runtime_dep, nx_ipc_dep],
+)
+
+test_runtime_process = executable(
+  'test-runtime-process',
+  'test_runtime_process.c',
+  dependencies: [nx_runtime_dep],
+)
+
+test_cgroup = executable(
+  'test-cgroup',
+  'test_cgroup.c',
+  dependencies: [nx_runtime_dep],
+)
+
+test_notify = executable(
+  'test-notify',
+  'test_notify.c',
+  dependencies: [nx_runtime_dep],
+)
+
+test_ipc_server = executable(
+  'test-ipc-server',
+  'test_ipc_server.c',
+  dependencies: [nx_ipc_dep],
+)
+
+test_service_driver = executable(
+  'test-service-driver',
+  'test_service_driver.c',
+  dependencies: [nx_service_dep],
+)
+
+test_service_driver_deterministic = executable(
+  'test-service-driver-deterministic',
+  ['test_service_driver_deterministic.c', 'support/fake_runtime.c'],
+  dependencies: [nx_service_dep],
+)
+
 test_unit_parser = executable(
   'test-unit-parser',
   'test_unit_parser.c',
@@ -23,13 +71,40 @@ test_unit_parser = executable(
   dependencies: [nx_units_dep],
 )
 
+test_registry = executable(
+  'test-registry',
+  'test_registry.c',
+  link_language: 'cpp',
+  dependencies: [nx_units_dep],
+)
+
 test('state-machine', test_state_machine)
 test('ipc-protocol', test_ipc_protocol)
 test('unit-parser', test_unit_parser)
+test('registry', test_registry)
 test('operation', test_operation)
+test('graph', test_graph)
+test('public-abi', test_public_abi)
+test('runtime-process', test_runtime_process, timeout: 10)
+test('cgroup', test_cgroup, timeout: 10)
+test('notify', test_notify, timeout: 10)
+test('ipc-server', test_ipc_server, timeout: 10)
+test('service-driver', test_service_driver, timeout: 15)
+test('service-driver-deterministic', test_service_driver_deterministic, timeout: 10)
 test(
   'integration',
   find_program('sh'),
   args: [files('integration.sh'), nx_manager.full_path(), nx_ctl.full_path()],
+  timeout: 120,
+)
+test(
+  'integration-scenarios',
+  find_program('sh'),
+  args: [
+    files('integration/runner.sh'),
+    nx_manager.full_path(),
+    nx_ctl.full_path(),
+    join_paths(meson.current_source_dir(), 'integration', 'scenarios'),
+  ],
   timeout: 120,
 )

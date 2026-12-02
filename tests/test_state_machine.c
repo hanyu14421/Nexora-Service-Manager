@@ -151,6 +151,128 @@ static void test_names(void)
     NX_CHECK_STR(nx_service_status_name(NX_ERR_CLEANUP_PENDING), "CLEANUP_PENDING");
 }
 
+static nx_service make_service_state(nx_service_state state)
+{
+    nx_service service;
+    nx_service_init(&service);
+
+    if (state == NX_SERVICE_STARTING || state == NX_SERVICE_RUNNING ||
+        state == NX_SERVICE_STOPPING || state == NX_SERVICE_FAILED) {
+        NX_CHECK(nx_service_apply(&service, NX_EVENT_START_REQUESTED, 0) == NX_STATUS_OK);
+    }
+    if (state == NX_SERVICE_RUNNING || state == NX_SERVICE_STOPPING) {
+        NX_CHECK(nx_service_apply(&service, NX_EVENT_READY_CONFIRMED, 0) == NX_STATUS_OK);
+    }
+    if (state == NX_SERVICE_STOPPING) {
+        NX_CHECK(nx_service_apply(&service, NX_EVENT_STOP_REQUESTED, 0) == NX_STATUS_OK);
+    }
+    if (state == NX_SERVICE_FAILED) {
+        NX_CHECK(nx_service_apply(&service, NX_EVENT_START_FAILED, 17) == NX_STATUS_OK);
+        NX_CHECK(nx_service_apply(&service, NX_EVENT_CLEANUP_COMPLETED, 0) == NX_STATUS_OK);
+    }
+
+    NX_CHECK(service.current == state);
+    NX_CHECK(nx_service_invariant_holds(&service));
+    return service;
+}
+
+static void test_complete_transition_matrix(void)
+{
+    static const int expected[NX_SERVICE_STATE_COUNT][NX_EVENT_COUNT] = {
+        {
+            NX_SERVICE_STARTING, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+        },
+        {
+            NX_SERVICE_STARTING, NX_SERVICE_STOPPING, NX_SERVICE_RUNNING,
+            NX_SERVICE_FAILED, NX_SERVICE_FAILED, NX_SERVICE_FAILED,
+            -1, -1, -1, -1, -1, -1, -1,
+        },
+        {
+            NX_SERVICE_RUNNING, NX_SERVICE_STOPPING, -1, -1, -1, -1,
+            NX_SERVICE_FAILED, -1, -1, -1, -1, -1, NX_SERVICE_STOPPED,
+        },
+        {
+            NX_SERVICE_STOPPING, NX_SERVICE_STOPPING, -1, -1, -1, -1,
+            -1, NX_SERVICE_STOPPED, NX_SERVICE_FAILED, -1, -1, -1, -1,
+        },
+        {
+            -1, -1, -1, -1, -1, -1, -1, -1, -1,
+            NX_SERVICE_FAILED, NX_SERVICE_STARTING, NX_SERVICE_STOPPED, -1,
+        },
+    };
+
+    for (int state = 0; state < NX_SERVICE_STATE_COUNT; ++state) {
+        const nx_service baseline = make_service_state((nx_service_state)state);
+        for (int event = 0; event < NX_EVENT_COUNT; ++event) {
+            nx_service candidate = baseline;
+            const nx_service before = candidate;
+            const int expected_state = expected[state][event];
+            const nx_status status =
+                nx_service_apply(&candidate, (nx_service_event)event, 42);
+
+            if (expected_state < 0) {
+                NX_CHECK(status == NX_ERR_ILLEGAL_TRANSITION);
+                NX_CHECK(memcmp(&candidate, &before, sizeof candidate) == 0);
+                continue;
+            }
+
+            NX_CHECK(status == NX_STATUS_OK);
+            NX_CHECK(candidate.current == (nx_service_state)expected_state);
+            NX_CHECK(candidate.transition_count == before.transition_count + 1);
+
+            nx_desired_state desired = before.desired;
+            if (event == NX_EVENT_START_REQUESTED || event == NX_EVENT_RETRY_REQUESTED) {
+                desired = NX_DESIRED_RUNNING;
+            }
+            if (event == NX_EVENT_STOP_REQUESTED || event == NX_EVENT_RESET_REQUESTED) {
+                desired = NX_DESIRED_STOPPED;
+            }
+            NX_CHECK(candidate.desired == desired);
+
+            nx_failure_stage failure_stage = before.failure_stage;
+            if (event == NX_EVENT_START_FAILED || event == NX_EVENT_START_TIMEOUT) {
+                failure_stage = NX_FAILURE_START;
+            }
+            if (event == NX_EVENT_DEPENDENCY_FAILED) {
+                failure_stage = NX_FAILURE_DEPENDENCY;
+            }
+            if (event == NX_EVENT_RUNTIME_EXIT) {
+                failure_stage = NX_FAILURE_RUNTIME;
+            }
+            if (event == NX_EVENT_CLEANUP_FAILED) {
+                failure_stage = NX_FAILURE_STOP_CLEANUP;
+            }
+            if (event == NX_EVENT_STOP_COMPLETED || event == NX_EVENT_RETRY_REQUESTED ||
+                event == NX_EVENT_RESET_REQUESTED) {
+                failure_stage = NX_FAILURE_NONE;
+            }
+            NX_CHECK(candidate.failure_stage == failure_stage);
+
+            bool cleanup_pending = before.cleanup_pending;
+            if (event == NX_EVENT_START_FAILED || event == NX_EVENT_START_TIMEOUT ||
+                event == NX_EVENT_DEPENDENCY_FAILED || event == NX_EVENT_RUNTIME_EXIT ||
+                event == NX_EVENT_CLEANUP_FAILED) {
+                cleanup_pending = true;
+            }
+            if (event == NX_EVENT_STOP_COMPLETED || event == NX_EVENT_CLEANUP_COMPLETED) {
+                cleanup_pending = false;
+            }
+            NX_CHECK(candidate.cleanup_pending == cleanup_pending);
+
+            bool restart_after_stop = before.restart_after_stop;
+            if (state == NX_SERVICE_STOPPING && event == NX_EVENT_START_REQUESTED) {
+                restart_after_stop = true;
+            }
+            if (event == NX_EVENT_STOP_REQUESTED || event == NX_EVENT_RETRY_REQUESTED ||
+                event == NX_EVENT_RESET_REQUESTED) {
+                restart_after_stop = false;
+            }
+            NX_CHECK(candidate.restart_after_stop == restart_after_stop);
+            NX_CHECK(nx_service_invariant_holds(&candidate));
+        }
+    }
+}
+
 int main(void)
 {
     test_start_path();
@@ -160,5 +282,6 @@ int main(void)
     test_illegal_events();
     test_failed_invariants();
     test_names();
+    test_complete_transition_matrix();
     return nx_test_result();
 }

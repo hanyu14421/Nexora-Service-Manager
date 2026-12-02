@@ -1,0 +1,6 @@
+[Unit]
+Description=Optional failing dependency
+[Service]
+Type=simple
+ExecStart=/bin/false
+Restart=none

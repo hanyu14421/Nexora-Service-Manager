@@ -1,0 +1,9 @@
+[Unit]
+Description=Clean exit restart policy
+[Service]
+Type=simple
+ExecStart=/bin/sleep 1
+Restart=always
+RestartSec=1s
+StartLimitBurst=1
+StartLimitIntervalSec=10s

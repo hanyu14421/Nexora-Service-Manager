@@ -1,0 +1,7 @@
+[Unit]
+Description=Second dependent worker
+Requires=base
+After=base
+[Service]
+Type=simple
+ExecStart=/bin/sleep 30

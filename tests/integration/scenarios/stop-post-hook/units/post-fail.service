@@ -1,0 +1,6 @@
+[Unit]
+Description=Failing ExecStopPost must not fail stop
+[Service]
+Type=simple
+ExecStart=/bin/sleep 30
+ExecStopPost=/bin/false
