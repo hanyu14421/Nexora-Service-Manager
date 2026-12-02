@@ -16,9 +16,7 @@ jobs:
   build-and-test:
     name: ${{ matrix.distro }} / ${{ matrix.arch }} / ${{ matrix.buildtype }}
     runs-on: ${{ matrix.runner }}
-    container:
-      image: ${{ matrix.image }}
-    timeout-minutes: 40
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -66,42 +64,45 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Alpine toolchain
-        if: matrix.distro == 'alpine'
-        run: |
-          apk update
-          apk add build-base meson ninja bash coreutils linux-headers
-
-      - name: Install Chimera toolchain
-        if: matrix.distro == 'chimera'
-        run: |
-          apk update
-          apk add base-devel clang-devel llvm-lld meson ninja bash coreutils
-
-      - name: Verify target architecture
-        run: |
-          uname -m
-          case "${{ matrix.arch }}" in
-            x86_64) test "$(uname -m)" = x86_64 ;;
-            aarch64) test "$(uname -m)" = aarch64 ;;
-          esac
-
-      - name: Configure
+      - name: Build and test inside musl distribution
         env:
-          CC: ${{ matrix.distro == 'alpine' && 'gcc' || 'clang' }}
-          CXX: ${{ matrix.distro == 'alpine' && 'g++' || 'clang++' }}
+          IMAGE: ${{ matrix.image }}
+          DISTRO: ${{ matrix.distro }}
+          ARCH: ${{ matrix.arch }}
+          BUILD_TYPE: ${{ matrix.buildtype }}
         run: |
-          if [ "${{ matrix.buildtype }}" = release ]; then
-            meson setup bdir/build --buildtype=release -Dc_std=c2x -Db_lto=true -Db_lto_mode=full
-          else
-            meson setup bdir/build --buildtype=debug -Dc_std=c2x
-          fi
+          docker run --rm \
+            -e DISTRO -e ARCH -e BUILD_TYPE \
+            -v "$GITHUB_WORKSPACE:/work" -w /work \
+            "$IMAGE" sh -eu -c '
+              apk update
 
-      - name: Build
-        run: ninja -C bdir/build
+              if [ "$DISTRO" = alpine ]; then
+                apk add build-base meson ninja bash coreutils linux-headers
+                export CC=gcc
+                export CXX=g++
+              else
+                apk add base-devel llvm-clang llvm-clang-devel llvm-lld llvm-runtimes-devel meson ninja bash coreutils pkgconf
+                export CC=clang
+                export CXX=clang++
+              fi
 
-      - name: Test
-        run: meson test -C bdir/build --print-errorlogs
+              case "$ARCH" in
+                x86_64) test "$(uname -m)" = x86_64 ;;
+                aarch64) test "$(uname -m)" = aarch64 ;;
+                *) echo "Unsupported architecture: $ARCH" >&2; exit 2 ;;
+              esac
+
+              "$CC" --version
+              if [ "$BUILD_TYPE" = release ]; then
+                meson setup bdir/build --buildtype=release -Dc_std=c2x -Db_lto=true -Db_lto_mode=full
+              else
+                meson setup bdir/build --buildtype=debug -Dc_std=c2x
+              fi
+
+              ninja -C bdir/build
+              meson test -C bdir/build --print-errorlogs
+            '
 
       - name: Upload Meson test logs
         if: failure()
