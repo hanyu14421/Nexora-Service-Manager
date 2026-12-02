@@ -1,0 +1,255 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include <stdio.h>
+#include <string.h>
+
+#include <nx/ipc.h>
+
+static bool nx_next_token(const char **cursor, char *dst, size_t cap)
+{
+    while (**cursor == ' ' || **cursor == '\t') {
+        (*cursor)++;
+    }
+    if (**cursor == '\0' || **cursor == '\n' || **cursor == '\r') {
+        return false;
+    }
+    size_t used = 0;
+    while (**cursor != '\0' && **cursor != ' ' && **cursor != '\t' &&
+           **cursor != '\n' && **cursor != '\r') {
+        if (used + 1 >= cap) {
+            return false;
+        }
+        dst[used++] = **cursor;
+        (*cursor)++;
+    }
+    dst[used] = '\0';
+    return used > 0;
+}
+
+static bool nx_unit_charset_ok(const char *unit)
+{
+    if (unit[0] == '\0') {
+        return false;
+    }
+    for (const char *p = unit; *p != '\0'; ++p) {
+        const char c = *p;
+        const bool allowed = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                             (c >= '0' && c <= '9') || c == '_' || c == '-' ||
+                             c == '.' || c == ':' || c == '@';
+        if (!allowed) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool nx_parse_op(const char *token, nx_ipc_op *op)
+{
+    if (strcmp(token, "ping") == 0) {
+        *op = NX_IPC_OP_PING;
+    } else if (strcmp(token, "version") == 0) {
+        *op = NX_IPC_OP_VERSION;
+    } else if (strcmp(token, "status") == 0) {
+        *op = NX_IPC_OP_STATUS;
+    } else if (strcmp(token, "start") == 0) {
+        *op = NX_IPC_OP_START;
+    } else if (strcmp(token, "stop") == 0) {
+        *op = NX_IPC_OP_STOP;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+static bool nx_parse_timeout(const char *token, int32_t *out)
+{
+    int32_t value = 0;
+    size_t digits = 0;
+    for (const char *p = token; *p != '\0'; ++p) {
+        if (*p < '0' || *p > '9') {
+            return false;
+        }
+        value = value * 10 + (*p - '0');
+        if (value > NX_IPC_MAX_TIMEOUT_MS) {
+            return false;
+        }
+        digits++;
+    }
+    if (digits == 0) {
+        return false;
+    }
+    *out = value;
+    return true;
+}
+
+int nx_ipc_format_request(const nx_ipc_request *req, char *out, size_t cap)
+{
+    if (req == NULL || out == NULL || cap == 0) {
+        return -1;
+    }
+    const char *unit = req->unit[0] != '\0' ? req->unit : "-";
+    const int written = snprintf(out, cap, "%s %s %s %d\n", NX_IPC_VERSION_TOKEN,
+                                 nx_ipc_op_name(req->op), unit, (int)req->timeout_ms);
+    if (written < 0 || (size_t)written >= cap) {
+        return -1;
+    }
+    return written;
+}
+
+nx_ipc_code nx_ipc_parse_request(const char *line, size_t length, nx_ipc_request *out)
+{
+    if (line == NULL || out == NULL || length == 0 || length >= NX_IPC_MAX_LINE) {
+        return NX_IPC_ERR_BAD_REQUEST;
+    }
+
+    char buffer[NX_IPC_MAX_LINE];
+    memcpy(buffer, line, length);
+    buffer[length] = '\0';
+
+    const char *cursor = buffer;
+    char token[NX_IPC_UNIT_MAX];
+
+    if (!nx_next_token(&cursor, token, sizeof token) ||
+        strcmp(token, NX_IPC_VERSION_TOKEN) != 0) {
+        return NX_IPC_ERR_BAD_REQUEST;
+    }
+
+    nx_ipc_op op = NX_IPC_OP_PING;
+    if (!nx_next_token(&cursor, token, sizeof token) || !nx_parse_op(token, &op)) {
+        return NX_IPC_ERR_BAD_REQUEST;
+    }
+
+    if (!nx_next_token(&cursor, out->unit, NX_IPC_UNIT_MAX)) {
+        return NX_IPC_ERR_BAD_REQUEST;
+    }
+    if (strcmp(out->unit, "-") == 0) {
+        out->unit[0] = '\0';
+    }
+
+    const bool unit_required = op == NX_IPC_OP_START || op == NX_IPC_OP_STOP;
+    if (out->unit[0] == '\0') {
+        if (unit_required) {
+            return NX_IPC_ERR_BAD_REQUEST;
+        }
+    } else if (!nx_unit_charset_ok(out->unit)) {
+        return NX_IPC_ERR_BAD_REQUEST;
+    }
+
+    if (!nx_next_token(&cursor, token, sizeof token) ||
+        !nx_parse_timeout(token, &out->timeout_ms)) {
+        return NX_IPC_ERR_BAD_REQUEST;
+    }
+
+    while (*cursor == ' ' || *cursor == '\t' || *cursor == '\n' || *cursor == '\r') {
+        cursor++;
+    }
+    if (*cursor != '\0') {
+        return NX_IPC_ERR_BAD_REQUEST;
+    }
+
+    out->op = op;
+    return NX_IPC_OK;
+}
+
+int nx_ipc_format_response(const nx_ipc_response *resp, char *out, size_t cap)
+{
+    if (resp == NULL || out == NULL || cap == 0) {
+        return -1;
+    }
+    int written = 0;
+    if (resp->code == NX_IPC_OK) {
+        written = snprintf(out, cap, "%s OK %s\n", NX_IPC_VERSION_TOKEN, resp->payload);
+    } else {
+        written = snprintf(out, cap, "%s ERR %d %s\n", NX_IPC_VERSION_TOKEN,
+                           (int)resp->code, resp->message);
+    }
+    if (written < 0 || (size_t)written >= cap) {
+        return -1;
+    }
+    return written;
+}
+
+nx_ipc_code nx_ipc_parse_response(const char *line, size_t length, nx_ipc_response *out)
+{
+    if (line == NULL || out == NULL || length == 0 || length >= NX_IPC_MAX_LINE) {
+        return NX_IPC_ERR_PROTOCOL;
+    }
+
+    char buffer[NX_IPC_MAX_LINE];
+    memcpy(buffer, line, length);
+    buffer[length] = '\0';
+
+    const char *cursor = buffer;
+    char token[NX_IPC_UNIT_MAX];
+
+    if (!nx_next_token(&cursor, token, sizeof token) ||
+        strcmp(token, NX_IPC_VERSION_TOKEN) != 0) {
+        return NX_IPC_ERR_PROTOCOL;
+    }
+
+    if (!nx_next_token(&cursor, token, sizeof token)) {
+        return NX_IPC_ERR_PROTOCOL;
+    }
+
+    out->message[0] = '\0';
+    out->payload[0] = '\0';
+
+    if (strcmp(token, "OK") == 0) {
+        out->code = NX_IPC_OK;
+        while (*cursor == ' ' || *cursor == '\t') {
+            cursor++;
+        }
+        size_t used = 0;
+        while (*cursor != '\0' && *cursor != '\n' && *cursor != '\r' &&
+               used + 1 < NX_IPC_PAYLOAD_MAX) {
+            out->payload[used++] = *cursor++;
+        }
+        out->payload[used] = '\0';
+        return NX_IPC_OK;
+    }
+
+    if (strcmp(token, "ERR") != 0) {
+        return NX_IPC_ERR_PROTOCOL;
+    }
+
+    int32_t code = 0;
+    if (!nx_next_token(&cursor, token, sizeof token) || !nx_parse_timeout(token, &code) ||
+        code == 0 || code > (int32_t)NX_IPC_ERR_BUSY) {
+        return NX_IPC_ERR_PROTOCOL;
+    }
+    out->code = (nx_ipc_code)code;
+
+    while (*cursor == ' ' || *cursor == '\t') {
+        cursor++;
+    }
+    size_t used = 0;
+    while (*cursor != '\0' && *cursor != '\n' && *cursor != '\r' &&
+           used + 1 < NX_IPC_MESSAGE_MAX) {
+        out->message[used++] = *cursor++;
+    }
+    out->message[used] = '\0';
+    return NX_IPC_OK;
+}
+
+static const char *const nx_op_names[] = {"ping", "version", "status", "start", "stop"};
+
+static const char *const nx_code_names[] = {
+    "OK", "BAD_REQUEST", "UNSUPPORTED", "TIMEOUT", "PERMISSION",
+    "MANAGER", "CONNECT", "PROTOCOL", "IO", "BUSY",
+};
+
+const char *nx_ipc_op_name(nx_ipc_op op)
+{
+    if ((int)op < 0 || (int)op >= (int)(sizeof(nx_op_names) / sizeof(nx_op_names[0]))) {
+        return "<invalid>";
+    }
+    return nx_op_names[op];
+}
+
+const char *nx_ipc_code_name(nx_ipc_code code)
+{
+    if ((int)code < 0 || (int)code >= (int)(sizeof(nx_code_names) / sizeof(nx_code_names[0]))) {
+        return "<invalid>";
+    }
+    return nx_code_names[code];
+}
