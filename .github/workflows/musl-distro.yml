@@ -116,7 +116,7 @@ jobs:
                   export CC=gcc
                   export CXX=g++
                 else
-                  apk add clang lld binutils meson ninja bash coreutils linux-headers
+                  apk add clang lld binutils libgcc meson ninja bash coreutils linux-headers
                   export CC=clang
                   export CXX=clang++
                 fi
@@ -135,7 +135,7 @@ jobs:
               "$CC" --version
               "$CXX" --version
               if [ "$BUILD_TYPE" = release ]; then
-                meson setup bdir/build --buildtype=release -Dc_std=c2x -Db_lto=true -Db_lto_mode=full
+                meson setup bdir/build --buildtype=release -Dc_std=c2x -Db_lto=true -Db_lto_mode=thin
               else
                 meson setup bdir/build --buildtype=debug -Dc_std=c2x
               fi
