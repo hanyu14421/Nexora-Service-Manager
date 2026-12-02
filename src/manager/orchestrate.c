@@ -20,7 +20,7 @@
 
 #define NX_DEPS_DEPTH_MAX 8
 #define NX_RELOAD_TIMEOUT_MS 30000
-#define NX_SHUTDOWN_TIMEOUT_MS 10000
+#define NX_SHUTDOWN_TIMEOUT_MS 65000
 
 static uint64_t nx_now_ms(void)
 {
