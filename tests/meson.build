@@ -22,6 +22,12 @@ test_graph = executable(
   dependencies: [nx_units_dep],
 )
 
+test_graph_adversarial = executable(
+  'test-graph-adversarial',
+  'test_graph_adversarial.cpp',
+  dependencies: [nx_units_dep],
+)
+
 test_public_abi = executable(
   'test-public-abi',
   'test_public_abi.cpp',
@@ -84,6 +90,7 @@ test('unit-parser', test_unit_parser)
 test('registry', test_registry)
 test('operation', test_operation)
 test('graph', test_graph)
+test('graph-adversarial', test_graph_adversarial)
 test('public-abi', test_public_abi)
 test('runtime-process', test_runtime_process, timeout: 10)
 test('cgroup', test_cgroup, timeout: 10)
