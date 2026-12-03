@@ -97,6 +97,9 @@ static pid_t spawn_valid_client(const char *path)
 
 static pid_t spawn_slow_partial_client(const char *path, int event_fd)
 {
+    if (event_fd < 0) {
+        return -1;
+    }
     const int fd = connect_socket(path);
     if (fd < 0) {
         return -1;
@@ -126,6 +129,9 @@ static pid_t spawn_slow_partial_client(const char *path, int event_fd)
 
 static pid_t spawn_valid_client_with_event(const char *path, int event_fd)
 {
+    if (event_fd < 0) {
+        return -1;
+    }
     const pid_t child = fork();
     if (child != 0) {
         return child;
@@ -263,7 +269,7 @@ static void test_slow_client_does_not_block_ready_client(void)
     nx_ipc_server server = {.fd = -1};
     NX_CHECK(nx_ipc_server_open(&server, path) == NX_IPC_OK);
 
-    int events[2];
+    int events[2] = {0, 0};
     NX_CHECK(pipe(events) == 0);
     const pid_t slow = spawn_slow_partial_client(path, events[1]);
     const pid_t fast = spawn_valid_client_with_event(path, events[1]);
