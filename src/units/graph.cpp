@@ -37,6 +37,28 @@ void append_text(char *buffer, size_t cap, size_t *used, const char *text)
     buffer[*used] = '\0';
 }
 
+bool dependency_count_valid(int count)
+{
+    return count >= 0 && count <= NX_UNIT_DEPS_MAX;
+}
+
+bool registry_shape_valid(const nx_unit_registry *registry)
+{
+    if (registry->count > NX_UNIT_MAX) {
+        return false;
+    }
+    for (unsigned i = 0; i < registry->count; ++i) {
+        const auto &definition = registry->units[i].definition;
+        if (!dependency_count_valid(definition.requires_count) ||
+            !dependency_count_valid(definition.wants_count) ||
+            !dependency_count_valid(definition.before_count) ||
+            !dependency_count_valid(definition.after_count)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 struct cycle_validator {
     const nx_unit_registry *registry;
     char color[NX_UNIT_MAX];
@@ -178,6 +200,9 @@ nx_status nx_graph_validate(const nx_unit_registry *registry, char *error, size_
     if (registry == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
+    if (!registry_shape_valid(registry)) {
+        return fail(error, error_cap, "Unit definition dependency count exceeds capacity");
+    }
     if (error != nullptr && error_cap > 0) {
         error[0] = '\0';
     }
@@ -193,6 +218,9 @@ nx_status nx_graph_order_deps(const nx_unit_registry *registry, const nx_unit *u
         required == nullptr || count == nullptr || error == nullptr ||
         error_cap == 0) {
         return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (!registry_shape_valid(registry)) {
+        return fail(error, error_cap, "Unit definition dependency count exceeds capacity");
     }
     error[0] = '\0';
     *count = 0;
