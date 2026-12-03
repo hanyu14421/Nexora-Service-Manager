@@ -207,7 +207,7 @@ static void test_indirect_requires_cycle_is_rejected(void)
 
     char error[128] = {0};
     NX_CHECK(nx_graph_validate(&registry, error, sizeof error) == NX_ERR_INVALID_ARGUMENT);
-    NX_CHECK(error[0] != '\\0');
+    NX_CHECK(error[0] != '\0');
 }
 
 static void test_requires_cycle_is_rejected(void)
