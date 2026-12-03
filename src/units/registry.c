@@ -122,6 +122,17 @@ void nx_unit_definition_rebind(nx_unit_definition *definition)
     definition->envp[NX_UNIT_ENV_MAX] = nullptr;
 }
 
+/* 公开结构体里的 name 未必带终止符，先按字段长度确认再参与比较 */
+static bool nx_name_terminated(const char *name)
+{
+    for (size_t i = 0; i < NX_UNIT_NAME_MAX; ++i) {
+        if (name[i] == '\0') {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool nx_env_entry_ok(const char *entry)
 {
     const char *equals = strchr(entry, '=');
@@ -271,9 +282,28 @@ nx_status nx_unit_registry_merge(nx_unit_registry *dst, const nx_unit_registry *
     if (dst == nullptr || src == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
+    if (src->count > NX_UNIT_MAX || dst->count > NX_UNIT_MAX) {
+        (void)snprintf(error, error_cap, "registry size out of range");
+        return NX_ERR_INVALID_ARGUMENT;
+    }
     if (dst->count + src->count > NX_UNIT_MAX) {
         (void)snprintf(error, error_cap, "registry full");
         return NX_ERR_INVALID_ARGUMENT;
+    }
+    /* src 内部自重名必须整体拒绝，否则写入后才发现会留下半成品 */
+    for (unsigned i = 0; i < src->count; ++i) {
+        if (!nx_name_terminated(src->units[i].definition.name)) {
+            (void)snprintf(error, error_cap, "unterminated unit name in source");
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+        for (unsigned j = i + 1; j < src->count; ++j) {
+            if (strncmp(src->units[i].definition.name, src->units[j].definition.name,
+                        NX_UNIT_NAME_MAX) == 0) {
+                (void)snprintf(error, error_cap, "duplicate unit in source: %s",
+                               src->units[i].definition.name);
+                return NX_ERR_INVALID_ARGUMENT;
+            }
+        }
     }
 
     for (unsigned i = 0; i < src->count; ++i) {
