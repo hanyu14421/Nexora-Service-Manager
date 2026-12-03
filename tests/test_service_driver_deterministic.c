@@ -47,10 +47,14 @@ static nx_stop_params stop_params(nx_kill_mode mode)
 
 static bool drive_start(nx_service_instance *instance)
 {
-    for (unsigned i = 0; i < 100; ++i) {
+    /* Readiness for simple units now has a real probe window, so the driver
+     * needs wall time, not just iteration count. */
+    for (unsigned i = 0; i < 400; ++i) {
         if (nx_service_instance_start_step(instance)) {
             return true;
         }
+        const struct timespec pause = {0, 1 * 1000000L};
+        (void)nanosleep(&pause, nullptr);
     }
     return false;
 }

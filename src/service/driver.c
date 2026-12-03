@@ -14,6 +14,10 @@
 #define NX_DRIVER_KILL_GRACE_MS 500
 #define NX_DRIVER_TERM_GRACE_MS 100
 #define NX_DRIVER_PIDFILE_GRACE_MS 500
+/* Readiness for Type=simple without TimeoutStartSec: a child that has not yet
+ * had a chance to run is not evidence of a successful start. One probe window
+ * separates "alive" from "did not immediately fail". */
+#define NX_DRIVER_MIN_READY_PROBE_MS 100
 
 enum {
     NX_JOB_IDLE = 0,
@@ -407,7 +411,8 @@ static nx_status nx_launch_start(nx_service_instance *instance)
     case NX_SVC_TYPE_EXEC:
     default:
         if (instance->start_params.ready_timeout_ms <= 0) {
-            instance->job_deadline_ms = (uint64_t)nx_now_ms();
+            instance->job_deadline_ms =
+                (uint64_t)nx_now_ms() + NX_DRIVER_MIN_READY_PROBE_MS;
         }
         instance->job_stage = NX_JS_SIMPLE_WAIT;
         break;
@@ -588,6 +593,9 @@ bool nx_service_instance_start_step(nx_service_instance *instance)
                    : instance->job_stage == NX_JOB_IDLE;
     }
     case NX_JS_SIMPLE_WAIT:
+        /* A zombie is still visible in /proc, so "is alive" must mean "reaped
+         * recently and still running", not "has not been collected". */
+        nx_poll_main(instance);
         if (!nx_alive(instance)) {
             nx_poll_main(instance);
             return nx_start_fail(instance, NX_EVENT_START_FAILED, instance->job_code,
