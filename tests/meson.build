@@ -82,6 +82,13 @@ test_service_driver_deterministic = executable(
   dependencies: [nx_service_dep],
 )
 
+test_manager_arbitration = executable(
+  'test-manager-arbitration',
+  ['test_manager_arbitration.c', '../src/manager/orchestrate.c', '../src/manager/control.c', '../src/manager/reload.c', '../src/manager/boot.c', 'support/fake_runtime.c'],
+  link_language: 'cpp',
+  dependencies: [nx_common_dep, nx_ipc_dep, nx_units_dep],
+)
+
 test_service_driver_contracts = executable(
   'test-service-driver-contracts',
   'test_service_driver_contracts.c',
@@ -135,6 +142,7 @@ test('ipc-lifecycle', test_ipc_lifecycle, timeout: 10)
 test('service-driver', test_service_driver, timeout: 15)
 test('service-driver-deterministic', test_service_driver_deterministic, timeout: 10)
 test('service-driver-contracts', test_service_driver_contracts, timeout: 10)
+test('manager-arbitration', test_manager_arbitration, timeout: 10)
 test(
   'integration',
   find_program('sh'),

@@ -52,7 +52,12 @@
   - `STOPPING` + `START`：只登记期望状态，等本次停止真正完成后再启动。
   - `STOPPING` + `RESTART`：合并为一次"停完再起"，不报错、也不打断清理。
   - `RUNNING` + `START`：幂等，不重置代次、不重启进程。
-  - `FAILED` + `START`/`RESTART`：视为显式重试，前提是旧实例资源已释放；仍受启动限流约束。
+  - `FAILED` + `START`/`RESTART`：视为显式重试，前提是旧实例资源已释放；时间窗限流照常生效，
+    但人工重试不消耗、也不受 `StartLimitBurst` 的自动重启配额约束（见 §8）。
+- 请求落入状态机：START/RESTART 在 Unit 已处于 `RUNNING/STARTING/STOPPING` 时，先把
+  `desired=RUNNING`（`STOPPING` 还需置 `restart_after_stop`）写进状态机，再登记调度意图；
+  `STOPPING` 上收到 STOP 则写回 `desired=STOPPED` 并取消排队中的 restart。`inspect` 看到的
+  `current/desired` 因此是请求发生时刻的契约，而不是等操作真正开始后才补写。
 - 请求失败、客户端断连、响应超时只影响该次 IPC 交互；Unit 状态只由状态机事件推进。
 - `restart` 不是第三套启停实现：先完成 STOP 子操作，再执行 START 子操作。
 
@@ -151,6 +156,7 @@ Unit 状态行的 `degraded=` 记录具体原因：`cgroup-off`（无 v2 或根�
   `FAILED`，而是回 `STOPPED` 且保持 `desired=RUNNING`，由重启调度重新拉起；非 `always` 时干净退出
   按 inactive 处理并清空重启意图。非零退出或信号退出记 `FAILED/RUNTIME`。
 - 限流：`StartLimitBurst`（默认 5）在 `StartLimitIntervalSec`（默认 10s）内用完即放弃，
+  该 burst 计数只统计自动重启；显式 START/RESTART 不增加 `auto_restarts`，但仍受时间窗约束。
   两个键均定义在 `[Service]` 段。
   置 `FAILED`、`desired=STOPPED`；窗口滑过计数归零；`0` 表示不限流（会无限重启）。
 - `reset-failed` 清失败、计数、窗口与重启意图，不改变代次（它不是一次生命周期操作）。

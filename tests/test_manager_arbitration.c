@@ -1,0 +1,128 @@
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+#include <nx/control.h>
+
+#include "test_util.h"
+
+static void add_unit(nx_manager_control *control, const char *name)
+{
+    char dir[] = "/tmp/nx-arb-XXXXXX";
+    NX_CHECK(mkdtemp(dir) != nullptr);
+    char path[128];
+    (void)snprintf(path, sizeof path, "%s/%s.service", dir, name);
+    FILE *file = fopen(path, "w");
+    NX_CHECK(file != nullptr);
+    if (file != nullptr) {
+        (void)fprintf(file, "[Service]\nType=simple\nExecStart=/bin/true\n");
+        (void)fclose(file);
+    }
+    char error[128] = {0};
+    const nx_status status = nx_unit_parse_service_file(&control->registry, path, error, sizeof error);
+    (void)unlink(path);
+    (void)rmdir(dir);
+    if (status != NX_STATUS_OK) {
+        (void)fprintf(stderr, "load %s: %s (%s)\n", name, nx_service_status_name(status),
+                      error);
+    }
+    NX_CHECK(status == NX_STATUS_OK);
+}
+
+static nx_unit *unit_of(nx_manager_control *control, const char *name)
+{
+    nx_unit *unit = nx_unit_find(&control->registry, name);
+    NX_CHECK(unit != nullptr);
+    return unit;
+}
+
+static void test_restart_during_stopping_records_desired(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "linger");
+    nx_unit *unit = unit_of(&control, "linger");
+
+    unit->service.current = NX_SERVICE_STOPPING;
+    unit->service.desired = NX_DESIRED_STOPPED;
+
+    const nx_status status = nx_manager_restart_unit(&control, unit);
+    NX_CHECK(status == NX_STATUS_OK);
+    NX_CHECK(unit->service.current == NX_SERVICE_STOPPING);
+    NX_CHECK(unit->service.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(unit->service.restart_after_stop);
+    NX_CHECK(unit->restart_intent);
+    NX_CHECK(!unit->start_intent);
+}
+
+static void test_explicit_stop_cancels_queued_restart(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "linger");
+    nx_unit *unit = unit_of(&control, "linger");
+
+    unit->service.current = NX_SERVICE_STOPPING;
+    unit->service.desired = NX_DESIRED_STOPPED;
+    NX_CHECK(nx_manager_restart_unit(&control, unit) == NX_STATUS_OK);
+
+    NX_CHECK(nx_manager_stop_unit(&control, unit) == NX_STATUS_OK);
+    NX_CHECK(unit->service.desired == NX_DESIRED_STOPPED);
+    NX_CHECK(!unit->service.restart_after_stop);
+    NX_CHECK(!unit->restart_intent);
+    NX_CHECK(unit->stop_intent);
+}
+
+static void test_start_during_stopping_records_desired(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "slow");
+    nx_unit *unit = unit_of(&control, "slow");
+
+    unit->service.current = NX_SERVICE_STOPPING;
+    unit->service.desired = NX_DESIRED_STOPPED;
+    NX_CHECK(nx_manager_start_unit(&control, unit) == NX_STATUS_OK);
+    NX_CHECK(unit->service.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(unit->start_intent);
+}
+
+static void test_duplicate_start_keeps_generation(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "app");
+    nx_unit *unit = unit_of(&control, "app");
+
+    unit->service.current = NX_SERVICE_RUNNING;
+    unit->service.desired = NX_DESIRED_RUNNING;
+    unit->instance.generation_counter = 7;
+    NX_CHECK(nx_manager_start_unit(&control, unit) == NX_STATUS_OK);
+    NX_CHECK(unit->service.current == NX_SERVICE_RUNNING);
+    NX_CHECK(unit->instance.generation_counter == 7);
+}
+
+static void test_failed_start_waits_for_cleanup(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "fail");
+    nx_unit *unit = unit_of(&control, "fail");
+
+    unit->service.current = NX_SERVICE_FAILED;
+    unit->service.cleanup_pending = true;
+    unit->instance.has_process = true;
+    NX_CHECK(nx_manager_start_unit(&control, unit) == NX_ERR_CLEANUP_PENDING);
+    NX_CHECK(unit->service.current == NX_SERVICE_FAILED);
+}
+
+int main(void)
+{
+    test_restart_during_stopping_records_desired();
+    test_explicit_stop_cancels_queued_restart();
+    test_start_during_stopping_records_desired();
+    test_duplicate_start_keeps_generation();
+    test_failed_start_waits_for_cleanup();
+    return nx_test_result();
+}

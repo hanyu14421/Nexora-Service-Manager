@@ -277,6 +277,18 @@ static nx_status nx_mark_start_closure(nx_manager_control *control, nx_unit *uni
     return NX_STATUS_OK;
 }
 
+/* A request accepted while the unit is up or stopping must be reflected in the
+ * state machine's desired state immediately; the scheduling intents alone are
+ * an implementation detail and must not be the only record of the request. */
+static nx_status nx_note_start_request(nx_unit *unit)
+{
+    if (unit->service.current == NX_SERVICE_STOPPED ||
+        unit->service.current == NX_SERVICE_FAILED) {
+        return NX_STATUS_OK;
+    }
+    return nx_service_apply(&unit->service, NX_EVENT_START_REQUESTED, 0);
+}
+
 static nx_status nx_mark_stop_closure(nx_manager_control *control, nx_unit *unit, int depth,
                                       bool reconnect)
 {
@@ -311,6 +323,13 @@ static nx_status nx_mark_stop_closure(nx_manager_control *control, nx_unit *unit
     }
     unit->stop_intent = true;
     unit->start_intent = false;
+    if (!reconnect) {
+        /* An explicit stop cancels a restart that was queued while the
+         * previous stop was still finishing. */
+        unit->restart_intent = false;
+        unit->reconnect_after[0] = '\0';
+        unit->reconnect_generation = 0;
+    }
     return NX_STATUS_OK;
 }
 
@@ -539,6 +558,10 @@ nx_status nx_manager_start_unit(nx_manager_control *control, nx_unit *unit)
             return NX_ERR_CLEANUP_PENDING;
         }
     }
+    const nx_status noted = nx_note_start_request(unit);
+    if (noted != NX_STATUS_OK) {
+        return noted;
+    }
     const nx_status status = nx_mark_start_closure(control, unit);
     if (status != NX_STATUS_OK) {
         return status;
@@ -645,6 +668,16 @@ nx_status nx_manager_stop_unit(nx_manager_control *control, nx_unit *unit)
     if (nx_unit_reloading(unit)) {
         return NX_ERR_ILLEGAL_TRANSITION;
     }
+    if (unit->service.current == NX_SERVICE_STOPPING) {
+        /* Cancel a restart that was queued while the stop was still running:
+         * desired must flip back to STOPPED now that a stop was re-requested.
+         * RUNNING/STARTING stops still go through stop_begin, which requires
+         * those states and raises STOP_REQUESTED itself. */
+        const nx_status noted = nx_service_apply(&unit->service, NX_EVENT_STOP_REQUESTED, 0);
+        if (noted != NX_STATUS_OK) {
+            return noted;
+        }
+    }
     const nx_status status = nx_mark_stop_closure(control, unit, 0, false);
     if (status != NX_STATUS_OK) {
         return status;
@@ -664,7 +697,12 @@ nx_status nx_manager_restart_unit(nx_manager_control *control, nx_unit *unit)
         return nx_manager_start_unit(control, unit);
     case NX_SERVICE_STOPPING:
         /* The stop in flight must finish first; the restart is merged into it
-         * instead of being rejected or interrupting the cleanup. */
+         * instead of being rejected or interrupting the cleanup. The state
+         * machine records the desired state, not just the intent flag. */
+        const nx_status noted = nx_note_start_request(unit);
+        if (noted != NX_STATUS_OK) {
+            return noted;
+        }
         unit->restart_intent = true;
         unit->start_intent = false;
         return NX_STATUS_OK;
