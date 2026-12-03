@@ -79,12 +79,13 @@ static void test_maximum_ready_queue_is_sorted(void)
             return;
         }
     }
-    for (unsigned i = 0; i < NX_GRAPH_MAX_DEPS / 2; ++i) {
+    const unsigned half = static_cast<unsigned>(NX_GRAPH_MAX_DEPS / 2);
+    for (unsigned i = 0; i < half; ++i) {
         char name[NX_UNIT_NAME_MAX];
         (void)std::snprintf(name, sizeof name, "node%02u", i);
         add_name(root->definition.requires_names, &root->definition.requires_count, name);
     }
-    for (unsigned i = NX_GRAPH_MAX_DEPS / 2; i < NX_GRAPH_MAX_DEPS; ++i) {
+    for (unsigned i = half; i < NX_GRAPH_MAX_DEPS; ++i) {
         char name[NX_UNIT_NAME_MAX];
         (void)std::snprintf(name, sizeof name, "node%02u", i);
         add_name(root->definition.wants, &root->definition.wants_count, name);
@@ -101,7 +102,7 @@ static void test_maximum_ready_queue_is_sorted(void)
         char expected[NX_UNIT_NAME_MAX];
         (void)std::snprintf(expected, sizeof expected, "node%02u", i);
         NX_CHECK_STR(ordered[i], expected);
-        NX_CHECK(required[i] == (i < NX_GRAPH_MAX_DEPS / 2));
+        NX_CHECK(required[i] == (i < half));
     }
 }
 
