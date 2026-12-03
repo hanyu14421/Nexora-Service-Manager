@@ -110,6 +110,7 @@ nx_status nx_graph_order_deps(const nx_unit_registry *registry, const nx_unit *u
 
     std::vector<const nx_unit *> members;
     std::vector<bool> required_flag;
+    bool overflow = false;
 
     auto member_index = [&](const std::string &name) -> int {
         for (unsigned i = 0; i < members.size(); ++i) {
@@ -122,7 +123,7 @@ nx_status nx_graph_order_deps(const nx_unit_registry *registry, const nx_unit *u
 
     std::function<void(const std::string &, bool)> add;
     add = [&](const std::string &name, bool is_required) {
-        if (name.empty() || members.size() >= NX_GRAPH_MAX_DEPS) {
+        if (overflow || name.empty()) {
             return;
         }
         const int existing = member_index(name);
@@ -138,6 +139,10 @@ nx_status nx_graph_order_deps(const nx_unit_registry *registry, const nx_unit *u
             for (int i = 0; i < definition.wants_count; ++i) {
                 add(definition.wants[i], false);
             }
+            return;
+        }
+        if (members.size() >= NX_GRAPH_MAX_DEPS) {
+            overflow = true;
             return;
         }
         const nx_unit *target = find_unit(registry, name);
@@ -159,6 +164,10 @@ nx_status nx_graph_order_deps(const nx_unit_registry *registry, const nx_unit *u
     }
     for (int i = 0; i < unit->definition.wants_count; ++i) {
         add(unit->definition.wants[i], false);
+    }
+    if (overflow) {
+        *count = 0;
+        return fail(error, error_cap, "Dependency closure exceeds capacity");
     }
 
     const unsigned n = static_cast<unsigned>(members.size());
@@ -209,10 +218,11 @@ nx_status nx_graph_order_deps(const nx_unit_registry *registry, const nx_unit *u
             ready.push_back(i);
         }
     }
-    std::sort(ready.begin(), ready.end(), [&](unsigned left, unsigned right) {
+    auto ready_less = [&](unsigned left, unsigned right) {
         return std::string_view(members[left]->definition.name) <
                std::string_view(members[right]->definition.name);
-    });
+    };
+    std::sort(ready.begin(), ready.end(), ready_less);
 
     std::vector<unsigned> visited;
     while (!ready.empty()) {
@@ -225,6 +235,7 @@ nx_status nx_graph_order_deps(const nx_unit_registry *registry, const nx_unit *u
             }
             if (indegree[next] == 0) {
                 ready.push_back(next);
+                std::sort(ready.begin(), ready.end(), ready_less);
             }
         }
     }
