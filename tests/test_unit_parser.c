@@ -253,6 +253,36 @@ static void test_environment_file_missing_is_rejected(void)
     NX_CHECK(error[0] != '\0');
 }
 
+static void test_crlf_and_blank_lines_are_accepted(void)
+{
+    nx_unit_registry registry;
+    nx_unit *unit = parse_fixture(
+        "crlf",
+        "# file comment\r\n\r\n[Unit]\r\nDescription=CRLF service\r\n"
+        "\r\n[Service]\r\nExecStart=/bin/true\r\n",
+        &registry);
+    NX_CHECK(unit != nullptr);
+    if (unit != nullptr) {
+        NX_CHECK_STR(unit->definition.description, "CRLF service");
+        NX_CHECK(unit->definition.type == NX_SVC_TYPE_SIMPLE);
+        NX_CHECK(unit->definition.exec_start.argc == 1);
+    }
+}
+
+static void test_empty_file_is_rejected_without_partial_unit(void)
+{
+    char path[192];
+    (void)snprintf(path, sizeof path, "%s/empty.service", test_root);
+    NX_CHECK(write_file(path, "") == 0);
+
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+    char error[256] = {0};
+    NX_CHECK(nx_unit_parse_service_file(&registry, path, error, sizeof error) != NX_STATUS_OK);
+    NX_CHECK(registry.count == 0);
+    NX_CHECK(error[0] != '\0');
+}
+
 static void test_command_parser_boundaries(void)
 {
     nx_unit_command command;
@@ -286,6 +316,8 @@ int main(void)
     test_service_options_and_environment_file();
     test_environment_file_missing_is_rejected();
     test_command_parser_boundaries();
+    test_crlf_and_blank_lines_are_accepted();
+    test_empty_file_is_rejected_without_partial_unit();
 
     char command[192];
     (void)snprintf(command, sizeof(command), "rm -rf '%s'", test_root);
