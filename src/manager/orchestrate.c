@@ -470,6 +470,14 @@ static void nx_schedule_stops(nx_manager_control *control)
             unit->stop_intent = false;
             break;
         case NX_SERVICE_STOPPING:
+            if (unit->instance.operation.kind != NX_OP_KIND_STOP ||
+                nx_operation_is_terminal(&unit->instance.operation)) {
+                if (nx_begin_stop(unit) != NX_STATUS_OK) {
+                    unit->stop_intent = false;
+                }
+            }
+            unit->stop_intent = false;
+            break;
         default:
             break;
         }
@@ -667,6 +675,15 @@ nx_status nx_manager_stop_unit(nx_manager_control *control, nx_unit *unit)
     }
     if (nx_unit_reloading(unit)) {
         return NX_ERR_ILLEGAL_TRANSITION;
+    }
+    if (unit->service.current == NX_SERVICE_RUNNING ||
+        unit->service.current == NX_SERVICE_STARTING) {
+        /* The request itself records desired=STOPPED before any stop operation
+         * starts; stop_begin accepts the resulting STOPPING state. */
+        const nx_status noted = nx_service_apply(&unit->service, NX_EVENT_STOP_REQUESTED, 0);
+        if (noted != NX_STATUS_OK) {
+            return noted;
+        }
     }
     if (unit->service.current == NX_SERVICE_STOPPED &&
         unit->service.desired == NX_DESIRED_RUNNING) {

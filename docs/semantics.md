@@ -56,8 +56,11 @@
     但人工重试不消耗、也不受 `StartLimitBurst` 的自动重启配额约束（见 §8）。
 - 请求落入状态机：START/RESTART 在 Unit 已处于 `RUNNING/STARTING/STOPPING` 时，先把
   `desired=RUNNING`（`STOPPING` 还需置 `restart_after_stop`）写进状态机，再登记调度意图；
-  `STOPPING` 上收到 STOP 则写回 `desired=STOPPED` 并取消排队中的 restart。`inspect` 看到的
-  `current/desired` 因此是请求发生时刻的契约，而不是等操作真正开始后才补写。
+  `STOPPING` 上收到 STOP 则写回 `desired=STOPPED` 并取消排队中的 restart；`RUNNING`/`STARTING`
+  上收到 STOP 同样在请求时刻写回 `desired=STOPPED`，调度器随后从 `STOPPING` 启动停止操作。
+  `nx_service_instance_stop_begin` 因此接受 `STOPPING` 起始状态，并识别“请求已记录”而不再重复发
+  `STOP_REQUESTED`。`inspect` 看到的 `current/desired` 是请求发生时刻的契约，而不是等操作真正开始后
+  才补写。
 - `STOPPED` 上的 STOP：对 `Restart=always` 的干净退出（`STOPPED` + `desired=RUNNING`）是有效请求，
   状态保持 `STOPPED` 但把 `desired` 写回 `STOPPED`，从而取消后续自动重启；对本来已 `desired=STOPPED`
   的 Unit 是幂等。
