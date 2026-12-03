@@ -119,5 +119,6 @@ Compiler selection is made when configuring the Meson build directory, for examp
 Use separate build directories for GCC and Clang; do not reuse a configured build directory with
 a different compiler.
 
-The CI workflow remains manually dispatched until the project owner authorizes restoring
-automatic triggers. Do not start CI or long-running validation without that authorization.
+The five repository workflows currently trigger on `push`, `pull_request`, and
+`workflow_dispatch`. Pushing a branch or opening a pull request therefore starts automated CI;
+manual dispatch remains available as an additional trigger.
