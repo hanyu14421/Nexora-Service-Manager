@@ -19,7 +19,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-ipc-protocol` | Request/response framing, embedded-NUL rejection, numeric overflow, token validation, length bounds, and malformed frames |
 | `test-ipc-server` | Real Unix stream socket, peer credentials, multiple clients per poll, socket collisions, malformed frames, and partial disconnects |
 | `test-runtime-process` | Real spawn/exec failure, process identity, adopt, signal/reap lifecycle including repeated reap and post-exit signal, process groups, and PID files |
-| `test-cgroup` | cgroup create/attach/empty/kill behavior, attach failures, and strict pre-existing-directory ownership preservation |
+| `test-cgroup` | cgroup create/attach/empty/kill behavior, attach failures, and strict pre-existing-directory ownership preservation and path-traversal rejection |
 | `test-notify` | Real Unix datagram socket, sender identity, exact READY field boundaries, multiline readiness, permissions, and cleanup |
 | `test-service-driver` | Real-process start/stop, hooks, oneshot, reload, and cancellation |
 | `test-service-driver-deterministic` | Driver state progression using a controllable fake Runtime, immediate child exit, duplicate start rejection, cancellation, and stop-post hook failure isolation |
