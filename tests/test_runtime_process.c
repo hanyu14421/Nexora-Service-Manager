@@ -10,6 +10,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 #include <nx/capability.h>
 #include <nx/runtime.h>
@@ -63,6 +64,88 @@ static nx_status spawn_argv(const char *const argv[], bool new_group,
         .target_user = nullptr,
     };
     return nx_runtime_spawn(&config, generation, handle, child_errno);
+}
+
+
+static bool wait_for_exit_observable(const nx_process_handle *handle)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+        return false;
+    }
+    const int64_t deadline =
+        (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000 + 3000;
+
+    for (;;) {
+        siginfo_t info = {0};
+        errno = 0;
+        if (waitid(P_PID, (id_t)handle->pid, &info,
+                   WEXITED | WNOHANG | WNOWAIT) == 0 &&
+            info.si_pid == handle->pid) {
+            return true;
+        }
+        if (errno != 0 && errno != EINTR) {
+            return false;
+        }
+        if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+            return false;
+        }
+        const int64_t current =
+            (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+        if (current >= deadline) {
+            return false;
+        }
+        const struct timespec pause = {0, 1000000L};
+        (void)nanosleep(&pause, nullptr);
+    }
+}
+
+static void test_reap_rejects_nonpositive_pid_without_consuming_child(void)
+{
+    const char *const argv[] = {"/bin/sh", "-c", "exit 29", nullptr};
+    nx_process_handle handle = {0};
+    int32_t child_errno = 0;
+    NX_CHECK(spawn_argv(argv, false, 41, &handle, &child_errno) == NX_STATUS_OK);
+    if (handle.pid <= 0 || !wait_for_exit_observable(&handle)) {
+        NX_CHECK(false);
+        return;
+    }
+
+    nx_process_handle invalid = handle;
+    invalid.pid = 0;
+    nx_reap_result result = NX_REAP_RUNNING;
+    int32_t exit_code = -1;
+    NX_CHECK(nx_runtime_reap(&invalid, &result, &exit_code) ==
+             NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(nx_runtime_reap(&handle, &result, &exit_code) == NX_STATUS_OK);
+    NX_CHECK(result == NX_REAP_EXITED);
+    NX_CHECK(exit_code == 29);
+}
+
+static void test_reap_rejects_stale_identity_without_consuming_child(void)
+{
+    if (!nx_capabilities_get()->proc_starttime) {
+        return;
+    }
+
+    const char *const argv[] = {"/bin/sh", "-c", "exit 31", nullptr};
+    nx_process_handle handle = {0};
+    int32_t child_errno = 0;
+    NX_CHECK(spawn_argv(argv, false, 43, &handle, &child_errno) == NX_STATUS_OK);
+    if (handle.pid <= 0 || !wait_for_exit_observable(&handle)) {
+        NX_CHECK(false);
+        return;
+    }
+
+    nx_process_handle stale = handle;
+    stale.start_ticks += 1;
+    nx_reap_result result = NX_REAP_RUNNING;
+    int32_t exit_code = -1;
+    NX_CHECK(nx_runtime_reap(&stale, &result, &exit_code) ==
+             NX_ERR_STALE_INSTANCE);
+    NX_CHECK(nx_runtime_reap(&handle, &result, &exit_code) == NX_STATUS_OK);
+    NX_CHECK(result == NX_REAP_EXITED);
+    NX_CHECK(exit_code == 31);
 }
 
 static void test_spawn_and_reap_exit_code(void)
@@ -322,6 +405,8 @@ static void test_pidfile_parsing(void)
 
 int main(void)
 {
+    test_reap_rejects_nonpositive_pid_without_consuming_child();
+    test_reap_rejects_stale_identity_without_consuming_child();
     test_spawn_and_reap_exit_code();
     test_exec_failure_reports_child_errno();
     test_signal_and_process_identity();

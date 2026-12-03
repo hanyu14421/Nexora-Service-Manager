@@ -133,6 +133,11 @@ static bool nx_name_terminated(const char *name)
     return false;
 }
 
+static bool nx_dependency_name_ok(const char *name)
+{
+    return nx_name_terminated(name) && nx_name_charset_ok(name);
+}
+
 static bool nx_env_entry_ok(const char *entry)
 {
     const char *equals = strchr(entry, '=');
@@ -157,7 +162,11 @@ static nx_status nx_validate_definition(const nx_unit_definition *definition,
         (void)snprintf(error, error_cap, "invalid unit name");
         return NX_ERR_INVALID_ARGUMENT;
     }
-    if (definition->exec_start.argc <= 0 || definition->exec_start.argv[0] == nullptr ||
+    if (definition->exec_start.argc <= 0 || definition->exec_start.argc > NX_UNIT_ARGV_MAX) {
+        (void)snprintf(error, error_cap, "ExecStart argument count out of range");
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (definition->exec_start.argv[0] == nullptr ||
         definition->exec_start.argv[0][0] != '/') {
         (void)snprintf(error, error_cap, "ExecStart must be an absolute path");
         return NX_ERR_INVALID_ARGUMENT;
@@ -213,23 +222,57 @@ static nx_status nx_validate_definition(const nx_unit_definition *definition,
         return NX_ERR_INVALID_ARGUMENT;
     }
     for (int i = 0; i < definition->requires_count; ++i) {
-        if (!nx_name_charset_ok(definition->requires_names[i])) {
-            (void)snprintf(error, error_cap, "invalid unit name in Requires: %s",
-                           definition->requires_names[i]);
+        if (!nx_dependency_name_ok(definition->requires_names[i])) {
+            (void)snprintf(error, error_cap, "invalid unit name in Requires");
             return NX_ERR_INVALID_ARGUMENT;
         }
     }
     for (int i = 0; i < definition->wants_count; ++i) {
-        if (!nx_name_charset_ok(definition->wants[i])) {
-            (void)snprintf(error, error_cap, "invalid unit name in Wants: %s",
-                           definition->wants[i]);
+        if (!nx_dependency_name_ok(definition->wants[i])) {
+            (void)snprintf(error, error_cap, "invalid unit name in Wants");
             return NX_ERR_INVALID_ARGUMENT;
         }
     }
     for (int i = 0; i < definition->after_count; ++i) {
-        if (!nx_name_charset_ok(definition->after[i])) {
-            (void)snprintf(error, error_cap, "invalid unit name in After: %s",
-                           definition->after[i]);
+        if (!nx_dependency_name_ok(definition->after[i])) {
+            (void)snprintf(error, error_cap, "invalid unit name in After");
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+    }
+    for (int i = 0; i < definition->before_count; ++i) {
+        if (!nx_dependency_name_ok(definition->before[i])) {
+            (void)snprintf(error, error_cap, "invalid unit name in Before");
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+    }
+    return NX_STATUS_OK;
+}
+
+static bool nx_definition_counts_ok(const nx_unit_definition *definition)
+{
+    return definition->requires_count >= 0 && definition->requires_count <= NX_UNIT_DEPS_MAX &&
+           definition->wants_count >= 0 && definition->wants_count <= NX_UNIT_DEPS_MAX &&
+           definition->after_count >= 0 && definition->after_count <= NX_UNIT_DEPS_MAX &&
+           definition->before_count >= 0 && definition->before_count <= NX_UNIT_DEPS_MAX;
+}
+
+/* 公开结构体的形状校验入口：遍历前先过这一关 */
+static nx_status nx_registry_shape_check(const nx_unit_registry *registry,
+                                         char *error, size_t error_cap)
+{
+    if (registry->count > NX_UNIT_MAX) {
+        (void)snprintf(error, error_cap, "registry size out of range");
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    for (unsigned i = 0; i < registry->count; ++i) {
+        const nx_unit_definition *definition = &registry->units[i].definition;
+        if (!nx_name_terminated(definition->name)) {
+            (void)snprintf(error, error_cap, "unit %u: unterminated unit name", i);
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+        if (!nx_definition_counts_ok(definition)) {
+            (void)snprintf(error, error_cap, "%s: dependency count out of range",
+                           definition->name);
             return NX_ERR_INVALID_ARGUMENT;
         }
     }
@@ -286,6 +329,10 @@ nx_status nx_unit_registry_merge(nx_unit_registry *dst, const nx_unit_registry *
         (void)snprintf(error, error_cap, "registry size out of range");
         return NX_ERR_INVALID_ARGUMENT;
     }
+    const nx_status dst_shape = nx_registry_shape_check(dst, error, error_cap);
+    if (dst_shape != NX_STATUS_OK) {
+        return dst_shape;
+    }
     if (dst->count + src->count > NX_UNIT_MAX) {
         (void)snprintf(error, error_cap, "registry full");
         return NX_ERR_INVALID_ARGUMENT;
@@ -337,6 +384,10 @@ nx_status nx_unit_registry_validate_deps(nx_unit_registry *registry,
 {
     if (registry == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
+    }
+    const nx_status shape = nx_registry_shape_check(registry, error, error_cap);
+    if (shape != NX_STATUS_OK) {
+        return shape;
     }
     for (unsigned i = 0; i < registry->count; ++i) {
         nx_unit_definition *definition = &registry->units[i].definition;

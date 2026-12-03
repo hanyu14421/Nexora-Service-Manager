@@ -19,9 +19,10 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-unit-parser` | Service-file parsing, CRLF/blank lines, service types, EnvironmentFile precedence, command bounds, malformed/empty files, and atomic directory loading |
 | `test-registry` | Definition validation, owned-pointer rebinding, duplicate rejection, dependency validation, and atomic merge |
 | `test-registry-contracts` | Duplicate definitions inside a merge source must be rejected before destination mutation; exact-capacity merge must preserve every Unit |
+| `test-registry-shape-contracts` | Reject oversized command argument counts, unterminated fixed-size dependency names, malformed dependency counts before traversal, and malformed merge destinations without mutation |
 | `test-ipc-protocol` | Request/response framing, embedded-NUL rejection, numeric overflow, token validation, length bounds, and malformed frames |
 | `test-ipc-server` | Real Unix stream socket, peer credentials, multiple clients per poll, slow-client isolation, socket collisions, malformed frames, and partial disconnects |
-| `test-runtime-process` | Real spawn/exec failure, process identity, adopt, signal/reap lifecycle including repeated reap and post-exit signal, process groups, and PID files |
+| `test-runtime-process` | Real spawn/exec failure, process identity, adopt, signal/reap lifecycle, stale/invalid handle rejection without consuming another child, process groups, and PID files |
 | `test-cgroup` | cgroup create/attach/empty/kill behavior, attach failures, and strict pre-existing-directory ownership preservation and path-traversal rejection |
 | `test-notify` | Real Unix datagram socket, sender identity, exact READY field boundaries, multiline readiness, permissions, and cleanup |
 | `test-service-driver` | Real-process start/stop, TERM-to-KILL process-group escalation, hooks, oneshot, reload, and cancellation |
@@ -62,9 +63,9 @@ suite grows. New scenarios must not depend on state left by another scenario.
 - A failed assertion is a production defect or a test defect to investigate, not a reason to
   weaken the contract.
 - A slow IPC peer must not delay an independent ready peer; graph closure overflow must fail
-  atomically rather than return a truncated dependency set; registry merge must reject duplicate
-  source entries before mutating the destination; and start must not report success while it
-  remains STARTING at the end of its wait deadline.
+  atomically rather than return a truncated dependency set; registry operations must validate
+  public fixed-size structures before traversing or mutating them; and start must not report
+  success while it remains STARTING at the end of its wait deadline.
 - Keep each source file below the project limit of 650 lines. Graph adversarial capacity tests live in a separate executable so boundary coverage does not inflate the main graph test file.
 - Fuzzing is intentionally deferred until the planned product features are implemented.
 
@@ -77,18 +78,24 @@ implementation pass:
    `NX_FAILURE_START`.
 2. Notify readiness must recognize the exact `READY=1` field; substring matching must not accept
    `NOT_READY=1`.
-3. Registry validation must bound `before_count` just as it bounds the other dependency counts.
-4. The documented `ExecStopPost` hook must execute after stop completion, while its failure must
+3. The documented `ExecStopPost` hook must execute after stop completion, while its failure must
    not change the completed stop result.
-5. PID-file parsing must reject values outside the representable `int` PID range.
-6. Public C headers must declare their functions with C linkage when included from C++.
-7. Manager shutdown must stop active Units before releasing Manager-owned resources.
-8. `nx_graph_validate()` must not inspect a diagnostic buffer when `error_cap == 0`; a valid
-   acyclic Registry must still validate successfully.
-9. `nx_graph_order_deps()` must validate all four dependency counts on the supplied Root Unit
-   before traversing its fixed-size dependency arrays, including when the Root is not in Registry.
-10. `nx_unit_registry_merge()` must detect duplicate names within the source Registry during
-    preflight and leave the destination unchanged on rejection.
+4. PID-file parsing must reject values outside the representable `int` PID range.
+5. Public C headers must declare their functions with C linkage when included from C++.
+6. Manager shutdown must stop active Units before releasing Manager-owned resources.
+7. `nx_unit_registry_add()` must reject command argument counts above `NX_UNIT_ARGV_MAX`
+   before storing a malformed command in the Registry.
+8. Registry definition validation must reject dependency names without a NUL terminator inside
+   their fixed-size `NX_UNIT_NAME_MAX` field.
+9. `nx_unit_registry_validate_deps()` must validate Registry and dependency counts before
+   traversing any fixed-size dependency arrays.
+10. `nx_unit_registry_merge()` must validate the destination Registry shape before searching it
+    or adding entries, and must leave it unchanged when the destination is malformed.
+11. Registry definition validation must validate the contents of `Before` names just as it
+    validates `Requires`, `Wants`, and `After` names.
+12. `nx_runtime_reap()` must reject non-positive PIDs and stale process identities before calling
+    `waitpid()`, so an invalid handle cannot reap an unrelated child or consume the real handle's
+    exit status.
 
 These are production-contract items, not allowances for weakening tests. The implementation owner
 should record the corresponding fixes in Issue #2; the test suite retains the strict regression
@@ -101,9 +108,10 @@ grounds for silently skipping or weakening the tests.
 
 ## Verification status
 
-The test sources and Meson registrations have been authored, but the branch has not yet completed
-a full GCC/Clang build and test run. Treat the suite as unverified until the complete matrix passes.
-A successful configure or build alone is not a passing test suite.
+The `main` baseline at `8f79dc9` completed all five repository workflows successfully (CI,
+static analysis, sanitizers, Arch Linux Rolling, and musl distro). The registry-shape suite added
+on this branch has not yet completed a build or test run; treat this branch as unverified until
+the complete matrix passes. A successful configure or build alone is not a passing test suite.
 
 ## Execution
 
