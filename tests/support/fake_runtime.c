@@ -32,6 +32,7 @@ static unsigned next_running_polls;
 static int pidfile_value;
 static int notify_pid;
 static bool notify_ready;
+static bool hold_reap_after_signal;
 static int last_signal;
 static unsigned spawn_count;
 
@@ -57,6 +58,7 @@ void nx_fake_runtime_reset(void)
     pidfile_value = 0;
     notify_pid = 0;
     notify_ready = false;
+    hold_reap_after_signal = false;
     last_signal = 0;
     spawn_count = 0;
 }
@@ -83,6 +85,11 @@ void nx_fake_runtime_set_notify_ready(int pid)
 {
     notify_pid = pid;
     notify_ready = true;
+}
+
+void nx_fake_runtime_hold_reap_after_signal(bool hold)
+{
+    hold_reap_after_signal = hold;
 }
 
 int nx_fake_runtime_last_signal(void)
@@ -190,6 +197,10 @@ nx_status nx_runtime_reap(const nx_process_handle *handle, nx_reap_result *resul
         return NX_ERR_NO_SUCH_PROCESS;
     }
 
+    if (hold_reap_after_signal && process->signal_number != 0) {
+        *result = NX_REAP_RUNNING;
+        return NX_STATUS_OK;
+    }
     if (process->auto_exit && process->running_polls > 0) {
         process->running_polls -= 1;
         *result = NX_REAP_RUNNING;
