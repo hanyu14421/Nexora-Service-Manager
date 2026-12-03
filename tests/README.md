@@ -104,7 +104,7 @@ must remain in the suite and the branch CI must execute it.
 
 | Finding | Regression contract | Test layer | Status on this branch |
 |---|---|---|---|
-| Restart can consume the final generation during STOP and then fail START | A RUNNING origin at `UINT64_MAX - 1` with a RUNNING dependent must reject before changing either Unit's state, desired state, operation, generation, intents, or reconnect gate | Manager arbitration white-box; real Manager cannot practically seed a private 64-bit counter | Added; expected to expose the current preflight gap until production code reserves the complete restart budget |
+| Restart can consume the final generation during STOP and then fail START | A RUNNING origin at `UINT64_MAX - 1` with a RUNNING dependent must reject before changing either Unit's state, desired state, operation, generation, intents, or reconnect gate | Dedicated Manager generation-budget executable (white-box); real Manager cannot practically seed a private 64-bit counter | Added; expected to expose the current preflight gap until production code reserves the complete restart budget |
 | IPC response parser can silently truncate a payload or error message | Exact destination capacity is accepted; one byte beyond capacity is a protocol error, never a successful truncated response | Protocol component test | Added; expected to fail against the current parser until strict length validation is implemented |
 | IPC response parser can ignore bytes after the first line | A response must contain exactly one complete frame; trailing garbage or a second frame is a protocol error | Protocol component test | Added; expected to fail against the current parser until complete-frame validation is implemented |
 | IPC listener setup relies on nonblocking and close-on-exec flags | After successful open, the listening descriptor must have O_NONBLOCK and FD_CLOEXEC | Real Unix-socket server test | Added; verifies success postconditions, not syscall-failure injection |
@@ -118,11 +118,12 @@ decimal token can overflow the signed accumulator. Do not add a false-positive r
 
 ## Verification status
 
-The reviewed `main` baseline is merge commit `22ffaa2e4e5dd9ee921581d1174201fcba624e1d`.
-Its five repository workflows (CI, static analysis, sanitizers, Arch Linux Rolling, and musl
-distro) completed successfully. This branch adds stricter generation-boundary assertions and
-extends the real-Manager black-box arbitration scenario. The branch's own CI is the authority for
-build and runtime verification; do not infer that it has passed from the main baseline.
+The reviewed `main` baseline for this audit is `e0519e32c8345520913fee627825cb69fe936e0b`.
+This branch adds regression tests for the one-generation-remaining restart boundary, IPC response
+truncation and trailing frames, and listener descriptor flags. The branch's own CI is the
+authority for build and runtime verification; do not infer that it has passed from the main
+baseline. Some tests intentionally expose currently identified production defects and are
+expected to remain red until those contracts are implemented.
 
 ## Execution
 
