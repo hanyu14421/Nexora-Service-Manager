@@ -55,22 +55,22 @@ static void test_request_rejects(void)
 static void test_request_length_and_integer_boundaries(void)
 {
     nx_ipc_request parsed;
-    static const char overflow_timeout[] = "NXIP/1 start demo 999999999999999999999999999999\\n";
+    static const char overflow_timeout[] = "NXIP/1 start demo 999999999999999999999999999999\n";
     NX_CHECK(nx_ipc_parse_request(overflow_timeout, sizeof overflow_timeout - 1, &parsed) ==
              NX_IPC_ERR_BAD_REQUEST);
 
     static const char embedded_nul[] = {
-        'N','X','I','P','/','1',' ','p','i','n','g',' ','-',' ','1','\\0',
-        ' ','s','t','a','r','t',' ','d','e','m','o',' ','1','\\n'
+        'N','X','I','P','/','1',' ','p','i','n','g',' ','-',' ','1','\0',
+        ' ','s','t','a','r','t',' ','d','e','m','o',' ','1','\n'
     };
     NX_CHECK(nx_ipc_parse_request(embedded_nul, sizeof embedded_nul, &parsed) ==
              NX_IPC_ERR_BAD_REQUEST);
 
-    static const char zero_timeout[] = "NXIP/1 start demo 0\\n";
+    static const char zero_timeout[] = "NXIP/1 start demo 0\n";
     NX_CHECK(nx_ipc_parse_request(zero_timeout, sizeof zero_timeout - 1, &parsed) == NX_IPC_OK);
     NX_CHECK(parsed.timeout_ms == 0);
 
-    static const char max_timeout[] = "NXIP/1 start demo 60000\\n";
+    static const char max_timeout[] = "NXIP/1 start demo 60000\n";
     NX_CHECK(nx_ipc_parse_request(max_timeout, sizeof max_timeout - 1, &parsed) == NX_IPC_OK);
     NX_CHECK(parsed.timeout_ms == 60000);
 }
