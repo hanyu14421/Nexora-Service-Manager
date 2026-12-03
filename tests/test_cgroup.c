@@ -142,10 +142,10 @@ static void test_preexisting_cgroup_is_not_claimed_or_removed(void)
     NX_CHECK(mkdir(existing, 0755) == 0);
 
     char returned[384] = {0};
-    NX_CHECK(nx_cgroup_create("preexisting", returned, sizeof returned) == NX_STATUS_OK);
-    NX_CHECK_STR(returned, existing);
+    NX_CHECK(nx_cgroup_create("preexisting", returned, sizeof returned) ==
+             NX_ERR_SIGNAL_FAILED);
+    NX_CHECK(returned[0] == '\0');
 
-    nx_cgroup_destroy(returned);
     struct stat metadata;
     NX_CHECK(stat(existing, &metadata) == 0);
 
