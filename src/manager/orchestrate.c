@@ -346,15 +346,16 @@ static nx_status nx_mark_stop_closure(nx_manager_control *control, nx_unit *unit
 static bool nx_required_deps_running(nx_manager_control *control, nx_unit *unit, bool *failed)
 {
     *failed = false;
+    bool all_running = true;
     nx_unit_definition *definition = &unit->definition;
     for (int i = 0; i < definition->requires_count; ++i) {
         nx_unit *dep = nx_unit_find(&control->registry, definition->requires_names[i]);
+        /* Inspect the whole Requires set before deciding: an earlier dependency
+         * that is merely STARTING must not hide a later one that already
+         * FAILED, or the dependent would wait forever. */
         if (dep == nullptr) {
             *failed = true;
             return false;
-        }
-        if (dep->service.current == NX_SERVICE_RUNNING) {
-            continue;
         }
         if (dep->service.current == NX_SERVICE_FAILED) {
             *failed = true;
@@ -364,9 +365,11 @@ static bool nx_required_deps_running(nx_manager_control *control, nx_unit *unit,
             *failed = true;
             return false;
         }
-        return false;
+        if (dep->service.current != NX_SERVICE_RUNNING) {
+            all_running = false;
+        }
     }
-    return true;
+    return all_running;
 }
 
 static void nx_dependency_failed(nx_unit *unit)
