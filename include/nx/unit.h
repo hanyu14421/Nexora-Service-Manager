@@ -97,6 +97,10 @@ typedef struct {
     bool start_intent;
     bool stop_intent;
     bool restart_intent;
+    /* After a dependency restart, a dependent waits until that dependency
+     * actually reached a new generation. */
+    char reconnect_after[NX_UNIT_NAME_MAX];
+    uint64_t reconnect_generation;
     unsigned auto_restarts;
     uint64_t restart_at_ms;
     uint64_t run_since_ms;

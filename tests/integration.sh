@@ -119,6 +119,8 @@ if ! "${CTL}" --socket "${NX_SOCKET_PATH}" list-dependencies app | grep "require
 fi
 check "${CTL}" --socket "${NX_SOCKET_PATH}" restart base
 expect_state base RUNNING
+# 依赖者必须随被依赖者重启回到 RUNNING，而不是被永久断开
+expect_state app RUNNING
 check "${CTL}" --socket "${NX_SOCKET_PATH}" stop app
 expect_state app STOPPED
 check "${CTL}" --socket "${NX_SOCKET_PATH}" stop base
