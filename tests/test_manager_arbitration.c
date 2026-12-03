@@ -170,6 +170,97 @@ static void test_stop_cancels_clean_exit_autorestart(void)
     NX_CHECK(unit->service.restart_after_stop == false);
 }
 
+
+static void test_stop_start_stop_sequence_is_last_request_wins(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "sequence");
+    nx_unit *unit = unit_of(&control, "sequence");
+
+    unit->service.current = NX_SERVICE_STOPPING;
+    unit->service.desired = NX_DESIRED_STOPPED;
+
+    NX_CHECK(nx_manager_start_unit(&control, unit) == NX_STATUS_OK);
+    NX_CHECK(unit->service.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(unit->start_intent);
+
+    NX_CHECK(nx_manager_stop_unit(&control, unit) == NX_STATUS_OK);
+    NX_CHECK(unit->service.current == NX_SERVICE_STOPPING);
+    NX_CHECK(unit->service.desired == NX_DESIRED_STOPPED);
+    NX_CHECK(!unit->service.restart_after_stop);
+    NX_CHECK(!unit->restart_intent);
+    NX_CHECK(!unit->start_intent);
+}
+
+static void test_repeated_stop_while_stopping_is_idempotent(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "repeat");
+    nx_unit *unit = unit_of(&control, "repeat");
+
+    unit->service.current = NX_SERVICE_STOPPING;
+    unit->service.desired = NX_DESIRED_STOPPED;
+
+    NX_CHECK(nx_manager_stop_unit(&control, unit) == NX_STATUS_OK);
+    const uint64_t transitions = unit->service.transition_count;
+    const uint64_t generation = unit->instance.generation_counter;
+    NX_CHECK(unit->service.desired == NX_DESIRED_STOPPED);
+    NX_CHECK(!unit->service.restart_after_stop);
+
+    NX_CHECK(nx_manager_stop_unit(&control, unit) == NX_STATUS_OK);
+    NX_CHECK(unit->service.current == NX_SERVICE_STOPPING);
+    NX_CHECK(unit->service.desired == NX_DESIRED_STOPPED);
+    NX_CHECK(!unit->service.restart_after_stop);
+    NX_CHECK(unit->instance.generation_counter == generation);
+    NX_CHECK(unit->service.transition_count >= transitions);
+}
+
+static void test_start_request_does_not_duplicate_running_generation(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "already-running");
+    nx_unit *unit = unit_of(&control, "already-running");
+
+    unit->service.current = NX_SERVICE_RUNNING;
+    unit->service.desired = NX_DESIRED_RUNNING;
+    unit->instance.generation_counter = 19;
+
+    NX_CHECK(nx_manager_start_unit(&control, unit) == NX_STATUS_OK);
+    NX_CHECK(unit->service.current == NX_SERVICE_RUNNING);
+    NX_CHECK(unit->service.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(unit->instance.generation_counter == 19);
+    NX_CHECK(!unit->start_intent);
+    NX_CHECK(!unit->stop_intent);
+}
+
+static void test_restart_then_explicit_stop_cancels_reconnect_intent(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "restart-stop");
+    nx_unit *unit = unit_of(&control, "restart-stop");
+
+    unit->service.current = NX_SERVICE_STOPPING;
+    unit->service.desired = NX_DESIRED_STOPPED;
+    unit->restart_intent = false;
+    unit->start_intent = false;
+
+    NX_CHECK(nx_manager_restart_unit(&control, unit) == NX_STATUS_OK);
+    NX_CHECK(unit->service.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(unit->service.restart_after_stop);
+    NX_CHECK(unit->restart_intent);
+
+    NX_CHECK(nx_manager_stop_unit(&control, unit) == NX_STATUS_OK);
+    NX_CHECK(unit->service.desired == NX_DESIRED_STOPPED);
+    NX_CHECK(!unit->service.restart_after_stop);
+    NX_CHECK(!unit->restart_intent);
+    NX_CHECK(unit->reconnect_after[0] == '\\0');
+    NX_CHECK(unit->reconnect_generation == 0);
+}
+
 int main(void)
 {
     test_restart_during_stopping_records_desired();
@@ -180,5 +271,9 @@ int main(void)
     test_duplicate_start_keeps_generation();
     test_failed_start_waits_for_cleanup();
     test_stop_cancels_clean_exit_autorestart();
+    test_stop_start_stop_sequence_is_last_request_wins();
+    test_repeated_stop_while_stopping_is_idempotent();
+    test_start_request_does_not_duplicate_running_generation();
+    test_restart_then_explicit_stop_cancels_reconnect_intent();
     return nx_test_result();
 }
