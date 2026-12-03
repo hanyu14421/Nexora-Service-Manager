@@ -22,6 +22,7 @@
 #define NX_DEPS_DEPTH_MAX 8
 #define NX_RELOAD_TIMEOUT_MS 30000
 #define NX_SHUTDOWN_TIMEOUT_MS 65000
+#define NX_SHUTDOWN_COLLECT_MS 2000
 
 static uint64_t nx_now_ms(void)
 {
@@ -86,20 +87,33 @@ static void nx_fill_config(const nx_unit_command *command, const nx_unit_definit
     cfg->target_user = definition->user[0] != '\0' ? definition->user : nullptr;
 }
 
+/* Drive the resources the instance still owns towards a confirmed end: the
+ * driver escalates and reaps, the manager handles the cgroup. Returns OK only
+ * when every resource is confirmed gone, NX_ERR_CLEANUP_PENDING while work
+ * remains. */
+static nx_status nx_manager_collect_resources(nx_unit *unit)
+{
+    if (nx_service_instance_cleanup_step(&unit->instance) != NX_STATUS_OK) {
+        return NX_ERR_CLEANUP_PENDING;
+    }
+    if (unit->cgroup_path[0] != '\0' && !nx_cgroup_empty(unit->cgroup_path)) {
+        (void)nx_cgroup_kill(unit->cgroup_path);
+        return NX_ERR_CLEANUP_PENDING;
+    }
+    return NX_STATUS_OK;
+}
+
 nx_status nx_manager_cleanup_if_idle(nx_unit *unit)
 {
     if (unit == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
-    if (unit->instance.has_process || !unit->service.cleanup_pending) {
+    if (!unit->service.cleanup_pending) {
         return NX_STATUS_OK;
     }
-    if (unit->definition.kill_mode == NX_KILL_CONTROL_GROUP && unit->instance.pgid > 1 &&
-        nx_runtime_group_alive(unit->instance.pgid)) {
-        return NX_STATUS_OK;
-    }
-    if (unit->cgroup_path[0] != '\0' && !nx_cgroup_empty(unit->cgroup_path)) {
-        return NX_STATUS_OK;
+    const nx_status collect = nx_manager_collect_resources(unit);
+    if (collect != NX_STATUS_OK) {
+        return collect;
     }
     return nx_service_apply(&unit->service, NX_EVENT_CLEANUP_COMPLETED, 0);
 }
@@ -411,6 +425,11 @@ static void nx_step_jobs(nx_manager_control *control)
         nx_service_instance *instance = &unit->instance;
         if (nx_operation_is_terminal(&instance->operation) &&
             !nx_service_instance_job_pending(instance)) {
+            /* A failed operation can leave owned resources behind; the cleanup
+             * must keep progressing without any job to step. */
+            if (unit->service.cleanup_pending) {
+                (void)nx_manager_cleanup_if_idle(unit);
+            }
             continue;
         }
         if (instance->operation.kind == NX_OP_KIND_START) {
@@ -671,11 +690,33 @@ static void nx_detect_exit(nx_unit *unit)
         }
         if (nx_runtime_group_alive(unit->instance.pgid)) {
             (void)nx_runtime_kill_group(unit->instance.pgid, SIGKILL);
+            for (int i = 0; i < 20 && nx_runtime_group_alive(unit->instance.pgid); ++i) {
+                struct timespec pause;
+                pause.tv_sec = 0;
+                pause.tv_nsec = 5 * 1000000L;
+                (void)nanosleep(&pause, nullptr);
+            }
+        }
+        if (nx_runtime_group_alive(unit->instance.pgid)) {
+            fprintf(stderr,
+                    "nx-manager: %s: process group %d still alive after SIGKILL; "
+                    "keeping it owned for cleanup\n",
+                    unit->definition.name, unit->instance.pgid);
+            (void)fflush(stderr);
         }
     }
-    unit->instance.pgid = 0;
+    if (unit->instance.pgid <= 0 || !nx_runtime_group_alive(unit->instance.pgid)) {
+        unit->instance.pgid = 0;
+    }
     if (unit->cgroup_path[0] != '\0' && !nx_cgroup_empty(unit->cgroup_path)) {
         (void)nx_cgroup_kill(unit->cgroup_path);
+        if (!nx_cgroup_empty(unit->cgroup_path)) {
+            fprintf(stderr,
+                    "nx-manager: %s: cgroup still not empty after kill; "
+                    "cleanup stays pending\n",
+                    unit->definition.name);
+            (void)fflush(stderr);
+        }
     }
 
     if (result == NX_REAP_EXITED || result == NX_REAP_SIGNALED) {
@@ -752,32 +793,40 @@ void nx_manager_shutdown(nx_manager_control *control)
         }
     }
 
+    const uint64_t collect_deadline = nx_now_ms() + NX_SHUTDOWN_COLLECT_MS;
+    unsigned unresolved = 0;
     for (unsigned i = 0; i < control->registry.count; ++i) {
         nx_unit *unit = &control->registry.units[i];
-        if (unit->instance.has_process) {
-            if (unit->instance.pgid > 0) {
-                (void)nx_runtime_kill_group(unit->instance.pgid, SIGKILL);
-            } else {
-                (void)nx_runtime_signal(&unit->instance.process, SIGKILL);
-            }
-            nx_reap_result reap = NX_REAP_RUNNING;
-            int32_t code = 0;
-            for (int attempt = 0; attempt < 40 && reap == NX_REAP_RUNNING; ++attempt) {
-                if (nx_runtime_reap(&unit->instance.process, &reap, &code) != NX_STATUS_OK) {
-                    break;
-                }
-                if (reap == NX_REAP_RUNNING) {
-                    const struct timespec pause = {0, 5 * 1000000L};
-                    (void)nanosleep(&pause, nullptr);
-                }
-            }
+        nx_status collect = nx_manager_collect_resources(unit);
+        while (collect != NX_STATUS_OK && (int64_t)nx_now_ms() < (int64_t)collect_deadline) {
+            const struct timespec pause = {0, 5 * 1000000L};
+            (void)nanosleep(&pause, nullptr);
+            collect = nx_manager_collect_resources(unit);
+        }
+        if (collect != NX_STATUS_OK) {
+            unresolved += 1;
+            fprintf(stderr,
+                    "nx-manager: %s: shutdown left resources uncollected "
+                    "(has_process=%d hook_active=%d pgid=%d cleanup_pending=%d)\n",
+                    unit->definition.name, (int)unit->instance.has_process,
+                    (int)unit->instance.hook_active, unit->instance.pgid,
+                    (int)unit->service.cleanup_pending);
+            (void)fflush(stderr);
         }
         if (unit->notify_fd >= 0) {
             nx_notify_close(unit->notify_fd, unit->notify_path);
             unit->notify_fd = -1;
             unit->notify_path[0] = '\0';
         }
-        nx_cgroup_release(unit, nullptr);
+        if (collect == NX_STATUS_OK) {
+            nx_cgroup_release(unit, nullptr);
+        }
+    }
+    if (unresolved > 0) {
+        fprintf(stderr, "nx-manager: shutdown finished with %u unit(s) still owning "
+                        "resources; the manager exits without claiming they were cleaned\n",
+                unresolved);
+        (void)fflush(stderr);
     }
 }
 

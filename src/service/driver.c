@@ -219,6 +219,47 @@ bool nx_service_instance_job_pending(const nx_service_instance *instance)
     return instance != nullptr && instance->job_stage != NX_JOB_IDLE;
 }
 
+/* Collect every resource the instance still owns, escalating to SIGKILL.
+ * Returns NX_STATUS_OK only when nothing is owned any more; while a child or
+ * a process group remains unconfirmed the caller must call again. */
+nx_status nx_service_instance_cleanup_step(nx_service_instance *instance)
+{
+    if (instance == nullptr) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    bool owned = false;
+
+    if (instance->hook_active) {
+        (void)nx_runtime_signal(&instance->hook, SIGKILL);
+        nx_status hook = NX_STATUS_OK;
+        bool pending_failure = false;
+        if (!nx_hook_poll(instance, &hook, &pending_failure)) {
+            owned = true;
+        }
+    }
+
+    if (instance->has_process) {
+        if (instance->pgid > 0) {
+            (void)nx_runtime_kill_group(instance->pgid, SIGKILL);
+        } else {
+            (void)nx_runtime_signal(&instance->process, SIGKILL);
+        }
+        nx_poll_main(instance);
+        owned = owned || instance->has_process;
+    }
+
+    if (instance->pgid > 0) {
+        if (nx_group_gone(instance)) {
+            instance->pgid = 0;
+        } else {
+            (void)nx_runtime_kill_group(instance->pgid, SIGKILL);
+            owned = true;
+        }
+    }
+
+    return owned ? NX_ERR_CLEANUP_PENDING : NX_STATUS_OK;
+}
+
 void nx_service_instance_cancel_start(nx_service_instance *instance)
 {
     if (instance == nullptr || instance->operation.kind != NX_OP_KIND_START ||
@@ -400,8 +441,12 @@ static bool nx_start_complete_ok(nx_service_instance *instance)
 
 static bool nx_start_ready(nx_service_instance *instance)
 {
-    const nx_status status = nx_step(instance, NX_PHASE_START_COMPLETE);
-    (void)status;
+    if (nx_step(instance, NX_PHASE_START_COMPLETE) != NX_STATUS_OK) {
+        /* The phase bookkeeping refused the completion; treating the service as
+         * started would hide that. */
+        return nx_start_fail(instance, NX_EVENT_START_FAILED, 0,
+                             NX_ERR_ILLEGAL_PHASE);
+    }
     if (instance->start_params.exec_start_post != nullptr) {
         if (nx_hook_begin(instance, instance->start_params.exec_start_post,
                           instance->start_params.ready_timeout_ms, NX_JS_POST_HOOK) !=
@@ -687,6 +732,13 @@ static bool nx_stop_complete(nx_service_instance *instance)
 
 static bool nx_stop_fail(nx_service_instance *instance, nx_status status)
 {
+    if (instance->has_process || instance->hook_active || instance->pgid > 0) {
+        fprintf(stderr,
+                "nx-manager: stop failed (%d); resources stay owned until the reap is "
+                "confirmed\n",
+                (int)status);
+        (void)fflush(stderr);
+    }
     (void)nx_operation_fail(&instance->operation);
     (void)nx_service_apply(instance->service, NX_EVENT_CLEANUP_FAILED, (int32_t)status);
     instance->job_status = status;
@@ -832,10 +884,18 @@ bool nx_service_instance_stop_step(nx_service_instance *instance)
     }
 
     if (instance->job_stage == NX_JS_STOP_POST) {
-        nx_status ignored = NX_STATUS_OK;
+        nx_status post = NX_STATUS_OK;
         bool pending_failure = false;
-        if (instance->hook_active && !nx_hook_poll(instance, &ignored, &pending_failure)) {
+        if (instance->hook_active && !nx_hook_poll(instance, &post, &pending_failure)) {
             return false;
+        }
+        if (post != NX_STATUS_OK) {
+            /* ExecStopPost does not decide whether the stop succeeded, but its
+             * failure must be recorded instead of silently dropped. */
+            fprintf(stderr, "nx-manager: ExecStopPost failed (%d); stop result unchanged\n",
+                    (int)post);
+            (void)fflush(stderr);
+            instance->job_code = (int32_t)post;
         }
         return nx_stop_complete(instance);
     }
