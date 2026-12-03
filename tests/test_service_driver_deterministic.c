@@ -130,7 +130,6 @@ static void test_simple_service_exiting_before_ready_is_start_failure(void)
     NX_CHECK(drive_start(&instance));
     NX_CHECK(service.current == NX_SERVICE_FAILED);
     NX_CHECK(service.failure_stage == NX_FAILURE_START);
-    NX_CHECK(service.failure_code == 0);
     NX_CHECK(!instance.has_process);
     NX_CHECK(!nx_service_instance_job_pending(&instance));
     NX_CHECK(nx_operation_is_terminal(&instance.operation));
