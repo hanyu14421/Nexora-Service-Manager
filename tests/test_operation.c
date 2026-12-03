@@ -231,7 +231,9 @@ static void test_generation_exhaustion_is_rejected_atomically(void)
         NX_CHECK(nx_operation_begin(&op, exhausted_kinds[i], &generation) ==
                  NX_ERR_ILLEGAL_TRANSITION);
         NX_CHECK(generation == UINT64_MAX);
-        NX_CHECK(memcmp(&op, &before, sizeof op) == 0);
+        NX_CHECK(op.kind == before.kind);
+        NX_CHECK(op.phase == before.phase);
+        NX_CHECK(op.generation == before.generation);
     }
 
     /* The final nonzero generation is valid exactly once. The next lifecycle
@@ -245,7 +247,9 @@ static void test_generation_exhaustion_is_rejected_atomically(void)
     NX_CHECK(nx_operation_begin(&op, NX_OP_KIND_STOP, &generation) ==
              NX_ERR_ILLEGAL_TRANSITION);
     NX_CHECK(generation == UINT64_MAX);
-    NX_CHECK(memcmp(&op, &last_valid, sizeof op) == 0);
+    NX_CHECK(op.kind == last_valid.kind);
+    NX_CHECK(op.phase == last_valid.phase);
+    NX_CHECK(op.generation == last_valid.generation);
 
     /* RELOAD does not consume a lifecycle generation, even at exhaustion. */
     nx_operation_init(&op);
