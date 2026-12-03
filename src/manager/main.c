@@ -73,8 +73,14 @@ static int nx_run_server(nx_manager_control *control)
         int handled = 0;
         nx_manager_tick(control);
 
-        (void)nx_ipc_server_poll(&server, NX_MANAGER_SERVE_POLL_MS, 4,
-                                 nx_manager_handle_request, control, &handled);
+        const nx_ipc_code polled = nx_ipc_server_poll(&server, NX_MANAGER_SERVE_POLL_MS, 4,
+                                                      nx_manager_handle_request, control,
+                                                      &handled);
+        if (polled != NX_IPC_OK) {
+            fprintf(stderr, "nx-manager: management IPC failed: %s\n",
+                    nx_ipc_code_name(polled));
+            break;
+        }
     }
 
     nx_ipc_server_close(&server);
