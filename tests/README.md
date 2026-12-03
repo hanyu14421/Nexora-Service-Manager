@@ -26,6 +26,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-notify` | Real Unix datagram socket, sender identity, exact READY field boundaries, multiline readiness, permissions, and cleanup |
 | `test-service-driver` | Real-process start/stop, TERM-to-KILL process-group escalation, hooks, oneshot, reload, and cancellation |
 | `test-service-driver-deterministic` | Driver state progression using a controllable fake Runtime, immediate child exit, duplicate start rejection, cancellation, and stop-post hook failure isolation |
+| `test-service-driver-contracts` | Reload argument rejection and atomicity; a null Service pointer must be rejected without dereference, operation mutation, or process creation |
 
 The fake Runtime is linked only into the deterministic driver test executable. The real-process
 suite remains separate and verifies the operating-system boundary that a fake cannot prove.
@@ -89,6 +90,9 @@ implementation pass:
    before traversing its fixed-size dependency arrays, including when the Root is not in Registry.
 10. `nx_unit_registry_merge()` must detect duplicate names within the source Registry during
     preflight and leave the destination unchanged on rejection.
+11. `nx_service_instance_reload_begin()` must reject an instance with no associated Service
+    using `NX_ERR_INVALID_ARGUMENT`, without dereferencing the null pointer or mutating operation
+    state.
 
 These are production-contract items, not allowances for weakening tests. The implementation owner
 should record the corresponding fixes in Issue #2; the test suite retains the strict regression
