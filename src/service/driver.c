@@ -435,7 +435,11 @@ static bool nx_start_complete_ok(nx_service_instance *instance)
         if (begin == NX_STATUS_OK) {
             begin = nx_step(instance, NX_PHASE_EXEC_STOP);
         }
-        instance->pgid = 0;
+        /* A finished oneshot says nothing about the group it leaves behind;
+         * keep the pgid while the group is alive so the stop path can collect it. */
+        if (nx_group_gone(instance)) {
+            instance->pgid = 0;
+        }
         instance->job_status = begin;
         if (begin != NX_STATUS_OK) {
             instance->job_stage = NX_JOB_IDLE;
