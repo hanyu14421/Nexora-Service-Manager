@@ -207,6 +207,48 @@ static void test_registry_root_rejects_negative_dependency_counts(void)
     expect_invalid_root_rejected_atomically(&registry, root);
 }
 
+
+static void expect_validate_rejects_invalid_counts(nx_unit_registry *registry,
+                                                   nx_unit *unit)
+{
+    char error[128] = {0};
+    NX_CHECK(nx_graph_validate(registry, error, sizeof error) == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(error[0] != '\\0');
+}
+
+static void test_validate_rejects_negative_and_oversized_counts_for_all_fields(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+    nx_unit *unit = add_unit(&registry, "unit");
+    if (unit == nullptr) {
+        return;
+    }
+
+    unit->definition.requires_count = -1;
+    expect_validate_rejects_invalid_counts(&registry, unit);
+    unit->definition.requires_count = NX_UNIT_DEPS_MAX + 1;
+    expect_validate_rejects_invalid_counts(&registry, unit);
+    unit->definition.requires_count = 0;
+
+    unit->definition.wants_count = -1;
+    expect_validate_rejects_invalid_counts(&registry, unit);
+    unit->definition.wants_count = NX_UNIT_DEPS_MAX + 1;
+    expect_validate_rejects_invalid_counts(&registry, unit);
+    unit->definition.wants_count = 0;
+
+    unit->definition.before_count = -1;
+    expect_validate_rejects_invalid_counts(&registry, unit);
+    unit->definition.before_count = NX_UNIT_DEPS_MAX + 1;
+    expect_validate_rejects_invalid_counts(&registry, unit);
+    unit->definition.before_count = 0;
+
+    unit->definition.after_count = -1;
+    expect_validate_rejects_invalid_counts(&registry, unit);
+    unit->definition.after_count = NX_UNIT_DEPS_MAX + 1;
+    expect_validate_rejects_invalid_counts(&registry, unit);
+}
+
 int main()
 {
     test_validate_zero_capacity_does_not_read_diagnostic_buffer();
@@ -215,5 +257,6 @@ int main()
     test_ordering_cycle_preserves_output_arrays();
     test_equivalent_constraints_add_only_one_ordering_edge();
     test_registry_root_rejects_negative_dependency_counts();
+    test_validate_rejects_negative_and_oversized_counts_for_all_fields();
     return nx_test_result();
 }
