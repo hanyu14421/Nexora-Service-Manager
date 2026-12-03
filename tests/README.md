@@ -43,7 +43,8 @@ root. Scenario fixtures and assertions live together:
 | `restart-always` | Restart=always behavior after clean process exits |
 | `service-control` | Reload, restart, try-restart, stop, and operation generation behavior |
 | `stop-post-hook` | ExecStopPost execution after stop and failure isolation from stop result |
-| `manager-shutdown` | SIGTERM shutdown must stop active Units and run their stop hooks |\n| `start-wait-contract` | A start request still in STARTING at its synchronous wait deadline must report timeout, not success; the Unit can then finish starting and be stopped normally |
+| `manager-shutdown` | SIGTERM shutdown must stop active Units and run their stop hooks |
+| `start-wait-contract` | A start request still in STARTING at its synchronous wait deadline must report timeout, not success; the Unit can then finish starting and be stopped normally |
 
 The original `integration.sh` remains as a broad end-to-end regression test while the scenario
 suite grows. New scenarios must not depend on state left by another scenario.
@@ -57,6 +58,9 @@ suite grows. New scenarios must not depend on state left by another scenario.
   correctness oracle.
 - A failed assertion is a production defect or a test defect to investigate, not a reason to
   weaken the contract.
+- A slow IPC peer must not delay an independent ready peer; graph closure overflow must fail
+  atomically rather than return a truncated dependency set; and start must not report success
+  while it remains STARTING at the end of its wait deadline.
 - Keep each source file below the project limit of 650 lines.
 - Fuzzing is intentionally deferred until the planned product features are implemented.
 
