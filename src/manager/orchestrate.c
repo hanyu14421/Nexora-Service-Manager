@@ -568,12 +568,28 @@ static bool nx_unit_reloading(const nx_unit *unit)
            !nx_operation_is_terminal(&unit->instance.operation);
 }
 
+/* A lifecycle operation consumes one generation (RELOAD does not). A request
+ * that cannot allocate every generation it will need must be refused before
+ * any intent or state changes. */
+static bool nx_generation_budget_at_least(const nx_unit *unit, uint64_t needed)
+{
+    return unit->instance.generation_counter <= UINT64_MAX - needed;
+}
+
 nx_status nx_manager_start_unit(nx_manager_control *control, nx_unit *unit)
 {
     if (control == nullptr || unit == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (nx_unit_reloading(unit)) {
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
+    if ((unit->service.current == NX_SERVICE_STOPPED ||
+         unit->service.current == NX_SERVICE_FAILED ||
+         unit->service.current == NX_SERVICE_STOPPING) &&
+        !nx_generation_budget_at_least(unit, 1)) {
+        /* An explicit start still has to allocate a START generation, either
+         * now or after the in-flight stop finishes. */
         return NX_ERR_ILLEGAL_TRANSITION;
     }
     if (unit->service.current == NX_SERVICE_FAILED) {
@@ -698,6 +714,11 @@ nx_status nx_manager_stop_unit(nx_manager_control *control, nx_unit *unit)
     if (nx_unit_reloading(unit)) {
         return NX_ERR_ILLEGAL_TRANSITION;
     }
+    if ((unit->service.current == NX_SERVICE_RUNNING ||
+         unit->service.current == NX_SERVICE_STARTING) &&
+        !nx_generation_budget_at_least(unit, 1)) {
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
     if (unit->service.current == NX_SERVICE_RUNNING ||
         unit->service.current == NX_SERVICE_STARTING) {
         /* The request itself records desired=STOPPED before any stop operation
@@ -739,17 +760,16 @@ nx_status nx_manager_restart_unit(nx_manager_control *control, nx_unit *unit)
     if (control == nullptr || unit == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
-    if (unit->instance.generation_counter == UINT64_MAX) {
-        /* A restart always needs at least one new lifecycle generation (and a
-         * new one per stop/start leg). Refuse before marking intent or taking
-         * any dependent down: an impossible request must not have side effects. */
-        return NX_ERR_ILLEGAL_TRANSITION;
-    }
     switch (unit->service.current) {
     case NX_SERVICE_STOPPED:
     case NX_SERVICE_FAILED:
         return nx_manager_start_unit(control, unit);
     case NX_SERVICE_STOPPING:
+        /* The in-flight stop already owns its generation; the queued restart
+         * still needs one START generation after it. */
+        if (!nx_generation_budget_at_least(unit, 1)) {
+            return NX_ERR_ILLEGAL_TRANSITION;
+        }
         /* The stop in flight must finish first; the restart is merged into it
          * instead of being rejected or interrupting the cleanup. The state
          * machine records the desired state, not just the intent flag. */
@@ -764,6 +784,11 @@ nx_status nx_manager_restart_unit(nx_manager_control *control, nx_unit *unit)
     case NX_SERVICE_STARTING:
     default:
         break;
+    }
+    if (!nx_generation_budget_at_least(unit, 2)) {
+        /* A RUNNING/STARTING restart is a STOP+START transaction: both legs
+         * need their own generation. Refuse before tearing anything down. */
+        return NX_ERR_ILLEGAL_TRANSITION;
     }
     unit->restart_intent = true;
     unit->start_intent = false;

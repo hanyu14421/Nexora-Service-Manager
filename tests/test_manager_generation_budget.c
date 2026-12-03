@@ -87,8 +87,54 @@ static void test_restart_with_only_one_generation_left_fails_atomically(void)
     NX_CHECK(dependent->reconnect_generation == 0);
 }
 
+/* START and STOP each allocate one generation; at exhaustion they must fail
+ * before changing desired state or operation. */
+static void test_start_at_exhaustion_is_rejected_atomically(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "svc");
+    nx_unit *svc = unit_of(&control, "svc");
+
+    svc->service.current = NX_SERVICE_STOPPED;
+    svc->service.desired = NX_DESIRED_STOPPED;
+    svc->instance.generation_counter = UINT64_MAX;
+
+    NX_CHECK(nx_manager_start_unit(&control, svc) == NX_ERR_ILLEGAL_TRANSITION);
+    NX_CHECK(svc->service.current == NX_SERVICE_STOPPED);
+    NX_CHECK(svc->service.desired == NX_DESIRED_STOPPED);
+    NX_CHECK(svc->instance.generation_counter == UINT64_MAX);
+    NX_CHECK(svc->instance.operation.kind == NX_OP_KIND_NONE);
+    NX_CHECK(!svc->start_intent);
+    NX_CHECK(!svc->stop_intent);
+    NX_CHECK(!svc->restart_intent);
+}
+
+static void test_stop_at_exhaustion_is_rejected_atomically(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "svc");
+    nx_unit *svc = unit_of(&control, "svc");
+
+    svc->service.current = NX_SERVICE_RUNNING;
+    svc->service.desired = NX_DESIRED_RUNNING;
+    svc->instance.generation_counter = UINT64_MAX;
+
+    NX_CHECK(nx_manager_stop_unit(&control, svc) == NX_ERR_ILLEGAL_TRANSITION);
+    NX_CHECK(svc->service.current == NX_SERVICE_RUNNING);
+    NX_CHECK(svc->service.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(svc->instance.generation_counter == UINT64_MAX);
+    NX_CHECK(svc->instance.operation.kind == NX_OP_KIND_NONE);
+    NX_CHECK(!svc->start_intent);
+    NX_CHECK(!svc->stop_intent);
+    NX_CHECK(!svc->restart_intent);
+}
+
 int main(void)
 {
     test_restart_with_only_one_generation_left_fails_atomically();
+    test_start_at_exhaustion_is_rejected_atomically();
+    test_stop_at_exhaustion_is_rejected_atomically();
     return nx_test_result();
 }

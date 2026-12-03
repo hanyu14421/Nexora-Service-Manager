@@ -246,7 +246,7 @@ name=demo state=RUNNING desired=RUNNING gen=3 type=simple policy=on-failure rest
 - 传输：Unix domain `SOCK_STREAM`，单连接单请求，服务端处理完即关闭连接。
 - 请求帧：`NXIP/1 <op> <unit|-> <timeout_ms>\n`，行上限 256 字节。
 - 响应帧：成功 `NXIP/1 OK <payload>\n`，失败 `NXIP/1 ERR <code> <message>\n`，单行，
-  缓冲上限 1024 字节。
+  缓冲上限 1024 字节；解析器拒绝超容量内容、无行结束符以及首帧之后的任何尾随字节。
 - 操作：`ping / version / status / start / stop / restart / reload / reset / daemon-reload / list`。
 - 错误码：`OK / BAD_REQUEST / UNSUPPORTED / TIMEOUT / PERMISSION / MANAGER / CONNECT /
   PROTOCOL / IO / BUSY`。

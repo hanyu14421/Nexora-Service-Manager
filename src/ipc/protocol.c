@@ -242,6 +242,19 @@ int nx_ipc_format_response(const nx_ipc_response *resp, char *out, size_t cap)
     return written;
 }
 
+/* A response is exactly one line. Accept LF or CRLF as its terminator, and
+ * reject any byte after it: trailing data may be a second frame or injection. */
+static bool nx_response_line_end(const char *cursor)
+{
+    if (*cursor == '\r') {
+        cursor++;
+    }
+    if (*cursor != '\n') {
+        return false;
+    }
+    return cursor[1] == '\0';
+}
+
 nx_ipc_code nx_ipc_parse_response(const char *line, size_t length, nx_ipc_response *out)
 {
     if (line == nullptr || out == nullptr || length == 0 || length >= NX_IPC_MAX_LINE) {
@@ -267,20 +280,27 @@ nx_ipc_code nx_ipc_parse_response(const char *line, size_t length, nx_ipc_respon
         return NX_IPC_ERR_PROTOCOL;
     }
 
-    out->message[0] = '\0';
-    out->payload[0] = '\0';
+    char payload[NX_IPC_PAYLOAD_MAX] = {0};
+    char message[NX_IPC_MESSAGE_MAX] = {0};
 
     if (strcmp(token, "OK") == 0) {
-        out->code = NX_IPC_OK;
         while (*cursor == ' ' || *cursor == '\t') {
             cursor++;
         }
         size_t used = 0;
-        while (*cursor != '\0' && *cursor != '\n' && *cursor != '\r' &&
-               used + 1 < NX_IPC_PAYLOAD_MAX) {
-            out->payload[used++] = *cursor++;
+        while (*cursor != '\0' && *cursor != '\n' && *cursor != '\r') {
+            if (used + 1 >= sizeof payload) {
+                return NX_IPC_ERR_PROTOCOL;
+            }
+            payload[used++] = *cursor++;
         }
-        out->payload[used] = '\0';
+        payload[used] = '\0';
+        if (!nx_response_line_end(cursor)) {
+            return NX_IPC_ERR_PROTOCOL;
+        }
+        out->code = NX_IPC_OK;
+        (void)strcpy(out->payload, payload);
+        out->message[0] = '\0';
         return NX_IPC_OK;
     }
 
@@ -293,17 +313,25 @@ nx_ipc_code nx_ipc_parse_response(const char *line, size_t length, nx_ipc_respon
         code == 0 || code > (int32_t)NX_IPC_ERR_BUSY) {
         return NX_IPC_ERR_PROTOCOL;
     }
-    out->code = (nx_ipc_code)code;
 
     while (*cursor == ' ' || *cursor == '\t') {
         cursor++;
     }
     size_t used = 0;
-    while (*cursor != '\0' && *cursor != '\n' && *cursor != '\r' &&
-           used + 1 < NX_IPC_MESSAGE_MAX) {
-        out->message[used++] = *cursor++;
+    while (*cursor != '\0' && *cursor != '\n' && *cursor != '\r') {
+        if (used + 1 >= sizeof message) {
+            return NX_IPC_ERR_PROTOCOL;
+        }
+        message[used++] = *cursor++;
     }
-    out->message[used] = '\0';
+    message[used] = '\0';
+    if (!nx_response_line_end(cursor)) {
+        return NX_IPC_ERR_PROTOCOL;
+    }
+
+    out->code = (nx_ipc_code)code;
+    (void)strcpy(out->message, message);
+    out->payload[0] = '\0';
     return NX_IPC_OK;
 }
 

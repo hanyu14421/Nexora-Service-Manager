@@ -30,7 +30,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-service-driver-deterministic` | Driver state progression using a controllable fake Runtime, immediate child exit, duplicate start rejection, cancellation, stop-post hook failure isolation, and hook-timeout reap ownership |
 | `test-service-driver-contracts` | Reload argument rejection and atomicity; a null Service pointer must be rejected without dereference, operation mutation, or process creation; a forking-start readiness timeout must retain process ownership through termination and reap |
 | `test-manager-arbitration` | Manager request arbitration, reconnect-generation gates, multi-dependent coordination, and dependency-failure convergence; intentionally white-box and complemented by the real-Manager black-box scenario |
-| `test-manager-generation-budget` | Atomic rejection of a two-stage restart at `UINT64_MAX - 1`, preserving origin and dependent state, generation, operation, intents, and reconnect metadata |
+| `test-manager-generation-budget` | Atomic rejection of a two-stage restart at `UINT64_MAX - 1`, plus START/STOP rejection at exhaustion, preserving state, generation, operation, intents, and reconnect metadata |
 
 The fake Runtime is linked only into the deterministic driver test executable. The real-process
 suite remains separate and verifies the operating-system boundary that a fake cannot prove.
@@ -105,9 +105,9 @@ must remain in the suite and the branch CI must execute it.
 
 | Finding | Regression contract | Test layer | Status on this branch |
 |---|---|---|---|
-| Restart can consume the final generation during STOP and then fail START | A RUNNING origin at `UINT64_MAX - 1` with a RUNNING dependent must reject before changing either Unit's state, desired state, operation, generation, intents, or reconnect gate | Dedicated Manager generation-budget executable (white-box); real Manager cannot practically seed a private 64-bit counter | Added; expected to expose the current preflight gap until production code reserves the complete restart budget |
-| IPC response parser can silently truncate a payload or error message | Exact destination capacity is accepted; one byte beyond capacity is a protocol error, never a successful truncated response | Protocol component test | Added; expected to fail against the current parser until strict length validation is implemented |
-| IPC response parser can ignore bytes after the first line | A response must contain exactly one complete frame; trailing garbage or a second frame is a protocol error | Protocol component test | Added; expected to fail against the current parser until complete-frame validation is implemented |
+| Restart can consume the final generation during STOP and then fail START | A RUNNING origin at `UINT64_MAX - 1` with a RUNNING dependent must reject before changing either Unit's state, desired state, operation, generation, intents, or reconnect gate | Dedicated Manager generation-budget executable (white-box); real Manager cannot practically seed a private 64-bit counter | Fixed: production reserves the full restart budget before any state change; regression green |
+| IPC response parser can silently truncate a payload or error message | Exact destination capacity is accepted; one byte beyond capacity is a protocol error, never a successful truncated response | Protocol component test | Fixed: parser rejects overflow before truncation; regression green |
+| IPC response parser can ignore bytes after the first line | A response must contain exactly one complete frame; trailing garbage or a second frame is a protocol error | Protocol component test | Fixed: parser rejects trailing bytes and multiple frames; regression green |
 | IPC listener setup relies on nonblocking and close-on-exec flags | After successful open, both the listening descriptor and every accepted client descriptor must have O_NONBLOCK and FD_CLOEXEC | Real Unix-socket server test | Added; verifies listener and accepted-client postconditions, not syscall-failure injection |
 | IPC accepted-client setup ignores fcntl errors | If setting required flags fails, the connection must be closed/rejected rather than entering a path whose deadlines depend on nonblocking I/O | Requires a narrow injectable syscall seam or equivalent deterministic fault injection | Open audit item; not claimed covered |
 | Process starttime check followed by kill(pid) | Identity validation and signaling must not target a reused PID; prefer pidfd where supported and explicitly test the fallback contract | Real process test + capability-gated kernel test | Open audit item; not claimed fixed |
@@ -123,8 +123,8 @@ The reviewed `main` baseline for this audit is `e0519e32c8345520913fee627825cb69
 This branch adds regression tests for the one-generation-remaining restart boundary, IPC response
 truncation and trailing frames, and listener descriptor flags. The branch's own CI is the
 authority for build and runtime verification; do not infer that it has passed from the main
-baseline. Some tests intentionally expose currently identified production defects and are
-expected to remain red until those contracts are implemented.
+baseline. The restart-budget and strict IPC response contracts are fixed on this branch;
+the remaining static-audit items are still open and are not claimed as covered.
 
 ## Execution
 
