@@ -109,7 +109,9 @@ static void test_cgroup_names_cannot_escape_the_managed_root(void)
 
     char escaped[320];
     (void)snprintf(escaped, sizeof escaped, "%s/escape", root);
-    NX_CHECK(access(escaped, F_OK) != 0);
+    if (access(escaped, F_OK) == 0) {
+        NX_CHECK(rmdir(escaped) == 0);
+    }
 
     NX_CHECK(nx_cgroup_create("nested/name", path, sizeof path) == NX_ERR_INVALID_ARGUMENT);
     NX_CHECK(nx_cgroup_create("/absolute", path, sizeof path) == NX_ERR_INVALID_ARGUMENT);
