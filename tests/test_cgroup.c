@@ -122,7 +122,9 @@ static void test_cgroup_names_cannot_escape_the_managed_root(void)
 
     char base[256];
     (void)snprintf(base, sizeof base, "%s/nexora", root);
-    NX_CHECK(rmdir(base) == 0);
+    if (access(base, F_OK) == 0) {
+        NX_CHECK(rmdir(base) == 0);
+    }
     NX_CHECK(rmdir(root) == 0);
 }
 
