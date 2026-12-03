@@ -111,14 +111,34 @@ nx_status nx_graph_order_deps(const nx_unit_registry *registry, const nx_unit *u
     std::vector<const nx_unit *> members;
     std::vector<bool> required_flag;
 
-    auto add = [&](const std::string &name, bool is_required) {
+    auto member_index = [&](const std::string &name) -> int {
+        for (unsigned i = 0; i < members.size(); ++i) {
+            if (name == members[i]->definition.name) {
+                return (int)i;
+            }
+        }
+        return -1;
+    };
+
+    std::function<void(const std::string &, bool)> add;
+    add = [&](const std::string &name, bool is_required) {
         if (name.empty() || members.size() >= NX_GRAPH_MAX_DEPS) {
             return;
         }
-        for (const nx_unit *member : members) {
-            if (name == member->definition.name) {
+        const int existing = member_index(name);
+        if (existing >= 0) {
+            if (!is_required || required_flag[static_cast<unsigned>(existing)]) {
                 return;
             }
+            required_flag[static_cast<unsigned>(existing)] = true;
+            const auto &definition = members[static_cast<unsigned>(existing)]->definition;
+            for (int i = 0; i < definition.requires_count; ++i) {
+                add(definition.requires_names[i], true);
+            }
+            for (int i = 0; i < definition.wants_count; ++i) {
+                add(definition.wants[i], false);
+            }
+            return;
         }
         const nx_unit *target = find_unit(registry, name);
         if (target == nullptr) {
@@ -126,6 +146,12 @@ nx_status nx_graph_order_deps(const nx_unit_registry *registry, const nx_unit *u
         }
         members.push_back(target);
         required_flag.push_back(is_required);
+        for (int i = 0; i < target->definition.requires_count; ++i) {
+            add(target->definition.requires_names[i], is_required);
+        }
+        for (int i = 0; i < target->definition.wants_count; ++i) {
+            add(target->definition.wants[i], false);
+        }
     };
 
     for (int i = 0; i < unit->definition.requires_count; ++i) {
@@ -137,28 +163,42 @@ nx_status nx_graph_order_deps(const nx_unit_registry *registry, const nx_unit *u
 
     const unsigned n = static_cast<unsigned>(members.size());
     std::vector<std::vector<unsigned>> edges(n);
+    std::vector<std::vector<bool>> linked(n, std::vector<bool>(n, false));
     std::vector<unsigned> indegree(n, 0);
+
+    auto add_edge = [&](unsigned from, unsigned to) {
+        if (from >= n || to >= n || from == to || linked[from][to]) {
+            return;
+        }
+        linked[from][to] = true;
+        edges[from].push_back(to);
+        indegree[to] += 1;
+    };
 
     for (unsigned i = 0; i < n; ++i) {
         const auto &definition = members[i]->definition;
+        for (int d = 0; d < definition.requires_count; ++d) {
+            const int dependency = member_index(definition.requires_names[d]);
+            if (dependency >= 0) {
+                add_edge(static_cast<unsigned>(dependency), i);
+            }
+        }
+        for (int d = 0; d < definition.wants_count; ++d) {
+            const int dependency = member_index(definition.wants[d]);
+            if (dependency >= 0) {
+                add_edge(static_cast<unsigned>(dependency), i);
+            }
+        }
         for (int b = 0; b < definition.before_count; ++b) {
-            const std::string before = definition.before[b];
-            for (unsigned j = 0; j < n; ++j) {
-                if (j != i && before == members[j]->definition.name) {
-                    edges[i].push_back(j);
-                    indegree[j] += 1;
-                    break;
-                }
+            const int before = member_index(definition.before[b]);
+            if (before >= 0) {
+                add_edge(i, static_cast<unsigned>(before));
             }
         }
         for (int a = 0; a < definition.after_count; ++a) {
-            const std::string after = definition.after[a];
-            for (unsigned j = 0; j < n; ++j) {
-                if (j != i && after == members[j]->definition.name) {
-                    edges[j].push_back(i);
-                    indegree[i] += 1;
-                    break;
-                }
+            const int after = member_index(definition.after[a]);
+            if (after >= 0) {
+                add_edge(static_cast<unsigned>(after), i);
             }
         }
     }

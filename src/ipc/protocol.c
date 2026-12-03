@@ -127,6 +127,9 @@ nx_ipc_code nx_ipc_parse_request(const char *line, size_t length, nx_ipc_request
     if (line == nullptr || out == nullptr || length == 0 || length >= NX_IPC_MAX_LINE) {
         return NX_IPC_ERR_BAD_REQUEST;
     }
+    if (memchr(line, '\0', length) != nullptr) {
+        return NX_IPC_ERR_BAD_REQUEST;
+    }
 
     char buffer[NX_IPC_MAX_LINE];
     memcpy(buffer, line, length);
@@ -202,6 +205,9 @@ int nx_ipc_format_response(const nx_ipc_response *resp, char *out, size_t cap)
 nx_ipc_code nx_ipc_parse_response(const char *line, size_t length, nx_ipc_response *out)
 {
     if (line == nullptr || out == nullptr || length == 0 || length >= NX_IPC_MAX_LINE) {
+        return NX_IPC_ERR_PROTOCOL;
+    }
+    if (memchr(line, '\0', length) != nullptr) {
         return NX_IPC_ERR_PROTOCOL;
     }
 

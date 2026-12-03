@@ -206,29 +206,49 @@ nx_ipc_code nx_ipc_server_poll(nx_ipc_server *server, int timeout_ms, int max_co
         *handled = 0;
     }
 
-    struct pollfd pfd;
-    pfd.fd = server->fd;
-    pfd.events = POLLIN;
-    pfd.revents = 0;
-    const int ready = poll(&pfd, 1, timeout_ms);
-    if (ready < 0) {
-        return errno == EINTR ? NX_IPC_OK : NX_IPC_ERR_IO;
-    }
-    if (ready == 0) {
-        return NX_IPC_OK;
-    }
-
     int count = 0;
     const int limit = max_connections > 0 ? max_connections : 1;
+    const int64_t deadline = timeout_ms < 0 ? -1 : nx_now_ms() + timeout_ms;
     while (count < limit) {
-        const int client_fd = accept(server->fd, nullptr, nullptr);
-        if (client_fd < 0) {
+        int wait_ms = -1;
+        if (deadline >= 0) {
+            const int64_t remaining = deadline - nx_now_ms();
+            if (remaining <= 0) {
+                break;
+            }
+            wait_ms = (int)(remaining > 60000 ? 60000 : remaining);
+        }
+
+        struct pollfd pfd;
+        pfd.fd = server->fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        const int ready = poll(&pfd, 1, wait_ms);
+        if (ready < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return NX_IPC_ERR_IO;
+        }
+        if (ready == 0) {
             break;
         }
-        (void)fcntl(client_fd, F_SETFD, FD_CLOEXEC);
-        nx_serve_connection(client_fd, handler, context);
-        (void)close(client_fd);
-        count++;
+
+        bool accepted_any = false;
+        while (count < limit) {
+            const int client_fd = accept(server->fd, nullptr, nullptr);
+            if (client_fd < 0) {
+                break;
+            }
+            accepted_any = true;
+            (void)fcntl(client_fd, F_SETFD, FD_CLOEXEC);
+            nx_serve_connection(client_fd, handler, context);
+            (void)close(client_fd);
+            count++;
+        }
+        if (!accepted_any && deadline >= 0 && nx_now_ms() >= deadline) {
+            break;
+        }
     }
 
     if (handled != nullptr) {

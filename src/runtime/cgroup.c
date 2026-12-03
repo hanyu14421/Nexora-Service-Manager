@@ -68,9 +68,26 @@ bool nx_cgroup_available(void)
     return false;
 }
 
+static bool nx_cgroup_name_ok(const char *name)
+{
+    if (name == nullptr || name[0] == '\0' || strcmp(name, ".") == 0 ||
+        strcmp(name, "..") == 0) {
+        return false;
+    }
+    for (const char *p = name; *p != '\0'; ++p) {
+        const char c = *p;
+        const bool allowed = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                             (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+        if (!allowed) {
+            return false;
+        }
+    }
+    return true;
+}
+
 nx_status nx_cgroup_create(const char *name, char *path, size_t cap)
 {
-    if (name == nullptr || name[0] == '\0' || path == nullptr) {
+    if (path == nullptr || !nx_cgroup_name_ok(name)) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     char base[192];
@@ -84,7 +101,7 @@ nx_status nx_cgroup_create(const char *name, char *path, size_t cap)
     if (written < 0 || (size_t)written >= cap) {
         return NX_ERR_INVALID_ARGUMENT;
     }
-    if (mkdir(path, 0755) != 0 && errno != EEXIST) {
+    if (mkdir(path, 0755) != 0) {
         path[0] = '\0';
         return NX_ERR_SIGNAL_FAILED;
     }

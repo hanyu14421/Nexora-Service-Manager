@@ -27,6 +27,7 @@ nx_status nx_manager_load_units(nx_manager_control *control, const char *path,
                                 char *error, size_t error_cap);
 
 nx_status nx_manager_start_unit(nx_manager_control *control, nx_unit *unit);
+nx_status nx_manager_wait_start_unit(nx_unit *unit, int timeout_ms);
 nx_status nx_manager_stop_unit(nx_manager_control *control, nx_unit *unit);
 nx_status nx_manager_restart_unit(nx_manager_control *control, nx_unit *unit);
 nx_status nx_manager_reload_unit(nx_manager_control *control, nx_unit *unit);

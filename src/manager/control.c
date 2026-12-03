@@ -249,24 +249,27 @@ static nx_ipc_response nx_operation_result(const nx_unit *unit, nx_status status
 
     char message[NX_IPC_MESSAGE_MAX];
     const char *suffix = nx_service_status_name(status);
+    const char *state = nx_service_state_name(unit->service.current);
     switch (status) {
     case NX_ERR_TIMEOUT:
-        (void)snprintf(message, sizeof message, "%s timed out", action);
+        (void)snprintf(message, sizeof message, "%s timed out (state=%s)", action, state);
         return nx_err(NX_IPC_ERR_TIMEOUT, message);
     case NX_ERR_EXEC_FAILED:
     case NX_ERR_SPAWN_FAILED:
-        (void)snprintf(message, sizeof message, "%s failed: %s (code=%d)", action, suffix,
-                       (int)unit->service.failure_code);
+        (void)snprintf(message, sizeof message, "%s failed: %s (code=%d, state=%s)", action,
+                       suffix, (int)unit->service.failure_code, state);
         return nx_err(NX_IPC_ERR_MANAGER, message);
     case NX_ERR_UNSUPPORTED:
-        (void)snprintf(message, sizeof message, "%s unsupported: %s", action, suffix);
+        (void)snprintf(message, sizeof message, "%s unsupported: %s (state=%s)", action, suffix,
+                       state);
         return nx_err(NX_IPC_ERR_UNSUPPORTED, message);
     case NX_ERR_ILLEGAL_TRANSITION:
-        (void)snprintf(message, sizeof message, "%s rejected in state %s: %s", action,
-                       nx_service_state_name(unit->service.current), suffix);
+        (void)snprintf(message, sizeof message, "%s rejected in state %s: %s", action, state,
+                       suffix);
         return nx_err(NX_IPC_ERR_MANAGER, message);
     default:
-        (void)snprintf(message, sizeof message, "%s rejected: %s", action, suffix);
+        (void)snprintf(message, sizeof message, "%s rejected: %s (state=%s)", action, suffix,
+                       state);
         return nx_err(NX_IPC_ERR_MANAGER, message);
     }
 }
@@ -544,6 +547,9 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
         switch (request->op) {
         case NX_IPC_OP_START:
             status = nx_manager_start_unit(control, unit);
+            if (status == NX_STATUS_OK) {
+                status = nx_manager_wait_start_unit(unit, 250);
+            }
             action = "start";
             break;
         case NX_IPC_OP_STOP:

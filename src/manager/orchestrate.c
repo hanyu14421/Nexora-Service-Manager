@@ -437,6 +437,8 @@ static void nx_step_jobs(nx_manager_control *control)
     }
 }
 
+static void nx_detect_exit(nx_unit *unit);
+
 static void nx_run_jobs(nx_manager_control *control)
 {
     nx_step_jobs(control);
@@ -468,6 +470,38 @@ nx_status nx_manager_start_unit(nx_manager_control *control, nx_unit *unit)
     }
     nx_run_jobs(control);
     return NX_STATUS_OK;
+}
+
+nx_status nx_manager_wait_start_unit(nx_unit *unit, int timeout_ms)
+{
+    if (unit == nullptr) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (unit->service.current != NX_SERVICE_STARTING &&
+        unit->service.current != NX_SERVICE_RUNNING) {
+        return unit->service.current == NX_SERVICE_FAILED ? NX_ERR_EXEC_FAILED : NX_STATUS_OK;
+    }
+
+    const int64_t deadline = (int64_t)nx_now_ms() + (timeout_ms > 0 ? timeout_ms : 1);
+    bool observed_running = false;
+    int64_t running_at = 0;
+    while ((int64_t)nx_now_ms() <= deadline) {
+        nx_detect_exit(unit);
+        if (unit->service.current == NX_SERVICE_FAILED) {
+            return NX_ERR_EXEC_FAILED;
+        }
+        if (unit->service.current == NX_SERVICE_RUNNING && unit->instance.has_process) {
+            if (!observed_running) {
+                observed_running = true;
+                running_at = nx_now_ms();
+            } else if (nx_now_ms() - running_at >= 30) {
+                return NX_STATUS_OK;
+            }
+        }
+        const struct timespec pause = {0, 5 * 1000000L};
+        (void)nanosleep(&pause, nullptr);
+    }
+    return unit->service.current == NX_SERVICE_FAILED ? NX_ERR_EXEC_FAILED : NX_STATUS_OK;
 }
 
 nx_status nx_manager_stop_unit(nx_manager_control *control, nx_unit *unit)
