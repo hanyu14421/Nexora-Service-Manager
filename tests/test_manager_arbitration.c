@@ -117,6 +117,21 @@ static void test_failed_start_waits_for_cleanup(void)
     NX_CHECK(unit->service.current == NX_SERVICE_FAILED);
 }
 
+static void test_stop_cancels_clean_exit_autorestart(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "flap");
+    nx_unit *unit = unit_of(&control, "flap");
+
+    unit->service.current = NX_SERVICE_STOPPED;
+    unit->service.desired = NX_DESIRED_RUNNING;
+    unit->definition.restart_policy = NX_RESTART_ALWAYS;
+    NX_CHECK(nx_manager_stop_unit(&control, unit) == NX_STATUS_OK);
+    NX_CHECK(unit->service.desired == NX_DESIRED_STOPPED);
+    NX_CHECK(unit->service.restart_after_stop == false);
+}
+
 int main(void)
 {
     test_restart_during_stopping_records_desired();
@@ -124,5 +139,6 @@ int main(void)
     test_start_during_stopping_records_desired();
     test_duplicate_start_keeps_generation();
     test_failed_start_waits_for_cleanup();
+    test_stop_cancels_clean_exit_autorestart();
     return nx_test_result();
 }
