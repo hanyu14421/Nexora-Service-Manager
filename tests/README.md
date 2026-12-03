@@ -12,12 +12,12 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 |---|---|
 | `test-state-machine` | Complete documented state/event legality matrix, transition atomicity, cleanup guards, invalid enum/state/desired/failure values, and explicit side-effect contract cases |
 | `test-operation` | Operation phase sequences, terminal states, rejection atomicity, stale-generation checks, and cross-operation generation accounting |
-| `test-graph` | Multi-level and shared Requires/Wants closure, Before/After ordering, registration-order-independent tie-breaking, and direct/indirect dependency cycles |
+| `test-graph` | Multi-level and shared Requires/Wants closure, exact/over-capacity dependency closure, deterministic ready-queue ordering, Before/After ordering, registration-order-independent tie-breaking, and direct/indirect dependency cycles |
 | `test-public-abi` | C++ inclusion and linking against the public C API headers |
 | `test-unit-parser` | Service-file parsing, CRLF/blank lines, service types, EnvironmentFile precedence, command bounds, malformed/empty files, and atomic directory loading |
 | `test-registry` | Definition validation, owned-pointer rebinding, duplicate rejection, dependency validation, and atomic merge |
 | `test-ipc-protocol` | Request/response framing, embedded-NUL rejection, numeric overflow, token validation, length bounds, and malformed frames |
-| `test-ipc-server` | Real Unix stream socket, peer credentials, multiple clients per poll, socket collisions, malformed frames, and partial disconnects |
+| `test-ipc-server` | Real Unix stream socket, peer credentials, multiple clients per poll, slow-client isolation, socket collisions, malformed frames, and partial disconnects |
 | `test-runtime-process` | Real spawn/exec failure, process identity, adopt, signal/reap lifecycle including repeated reap and post-exit signal, process groups, and PID files |
 | `test-cgroup` | cgroup create/attach/empty/kill behavior, attach failures, and strict pre-existing-directory ownership preservation and path-traversal rejection |
 | `test-notify` | Real Unix datagram socket, sender identity, exact READY field boundaries, multiline readiness, permissions, and cleanup |
@@ -43,7 +43,7 @@ root. Scenario fixtures and assertions live together:
 | `restart-always` | Restart=always behavior after clean process exits |
 | `service-control` | Reload, restart, try-restart, stop, and operation generation behavior |
 | `stop-post-hook` | ExecStopPost execution after stop and failure isolation from stop result |
-| `manager-shutdown` | SIGTERM shutdown must stop active Units and run their stop hooks |
+| `manager-shutdown` | SIGTERM shutdown must stop active Units and run their stop hooks |\n| `start-wait-contract` | A start request still in STARTING at its synchronous wait deadline must report timeout, not success; the Unit can then finish starting and be stopped normally |
 
 The original `integration.sh` remains as a broad end-to-end regression test while the scenario
 suite grows. New scenarios must not depend on state left by another scenario.
