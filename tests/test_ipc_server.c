@@ -12,6 +12,7 @@
 #include <sys/types.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <nx/ipc.h>
@@ -89,6 +90,60 @@ static pid_t spawn_valid_client(const char *path)
     const nx_ipc_code code = nx_ipc_client_call(path, &request, &response, 2000);
     if (code != NX_IPC_OK || response.code != NX_IPC_OK ||
         strcmp(response.payload, "accepted:demo") != 0) {
+        _exit(1);
+    }
+    _exit(0);
+}
+
+static pid_t spawn_slow_partial_client(const char *path, int event_fd)
+{
+    const pid_t child = fork();
+    if (child != 0) {
+        return child;
+    }
+
+    const int fd = connect_socket(path);
+    if (fd < 0) {
+        _exit(1);
+    }
+    static const char partial[] = "NXIP/1 start";
+    if (send(fd, partial, sizeof partial - 1, MSG_NOSIGNAL) !=
+        (ssize_t)(sizeof partial - 1)) {
+        (void)close(fd);
+        _exit(1);
+    }
+
+    const struct timespec pause = {0, 600 * 1000000L};
+    (void)nanosleep(&pause, nullptr);
+    const char event = 'S';
+    if (write(event_fd, &event, 1) != 1) {
+        (void)close(fd);
+        _exit(1);
+    }
+    (void)close(fd);
+    _exit(0);
+}
+
+static pid_t spawn_valid_client_with_event(const char *path, int event_fd)
+{
+    const pid_t child = fork();
+    if (child != 0) {
+        return child;
+    }
+
+    nx_ipc_request request = {
+        .op = NX_IPC_OP_START,
+        .unit = "fast",
+        .timeout_ms = 500,
+    };
+    nx_ipc_response response;
+    const nx_ipc_code code = nx_ipc_client_call(path, &request, &response, 2000);
+    if (code != NX_IPC_OK || response.code != NX_IPC_OK ||
+        strcmp(response.payload, "accepted:fast") != 0) {
+        _exit(1);
+    }
+    const char event = 'V';
+    if (write(event_fd, &event, 1) != 1) {
         _exit(1);
     }
     _exit(0);
@@ -198,6 +253,46 @@ static void test_server_handles_multiple_clients_in_one_poll(void)
     NX_CHECK(rmdir(root) == 0);
 }
 
+static void test_slow_client_does_not_block_ready_client(void)
+{
+    char root[] = "/tmp/nx-ipc-slow-XXXXXX";
+    NX_CHECK(mkdtemp(root) != nullptr);
+
+    char path[128];
+    (void)snprintf(path, sizeof path, "%s/control.sock", root);
+    nx_ipc_server server = {.fd = -1};
+    NX_CHECK(nx_ipc_server_open(&server, path) == NX_IPC_OK);
+
+    int events[2];
+    NX_CHECK(pipe(events) == 0);
+    const pid_t slow = spawn_slow_partial_client(path, events[1]);
+    const pid_t fast = spawn_valid_client_with_event(path, events[1]);
+    NX_CHECK(slow > 0);
+    NX_CHECK(fast > 0);
+    (void)close(events[1]);
+
+    int calls = 0;
+    int handled = 0;
+    NX_CHECK(nx_ipc_server_poll(&server, 2000, 2, handle_request, &calls, &handled) ==
+             NX_IPC_OK);
+    NX_CHECK(wait_child_success(slow));
+    NX_CHECK(wait_child_success(fast));
+
+    char order[3] = {0};
+    const ssize_t received = read(events[0], order, sizeof order - 1);
+    NX_CHECK(received == 2);
+    if (received == 2) {
+        NX_CHECK(order[0] == 'V');
+        NX_CHECK(order[1] == 'S');
+    }
+    NX_CHECK(calls == 1);
+    NX_CHECK(handled == 2);
+
+    (void)close(events[0]);
+    nx_ipc_server_close(&server);
+    NX_CHECK(rmdir(root) == 0);
+}
+
 static void test_server_does_not_replace_existing_socket(void)
 {
     char root[] = "/tmp/nx-ipc-existing-XXXXXX";
@@ -289,6 +384,7 @@ int main(void)
 {
     test_server_client_roundtrip();
     test_server_handles_multiple_clients_in_one_poll();
+    test_slow_client_does_not_block_ready_client();
     test_server_does_not_replace_existing_socket();
     test_server_rejects_malformed_frame();
     test_server_ignores_disconnected_partial_frame();
