@@ -11,6 +11,7 @@ run_scenario() (
     MPID=
 
     cleanup() {
+        trap - EXIT
         cleanup_status=0
         if [ -n "${MPID}" ]; then
             if kill -0 "${MPID}" 2>/dev/null; then
