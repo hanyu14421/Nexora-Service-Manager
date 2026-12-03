@@ -316,7 +316,7 @@ static const char *const nx_code_names[] = {
 
 const char *nx_ipc_op_name(nx_ipc_op op)
 {
-    if ((int)op < 0 || (int)op >= (int)(sizeof nx_op_names / sizeof nx_op_names[0])) {
+    if ((int)op < 0 || (int)op >= (int)(sizeof(nx_op_names) / sizeof(nx_op_names[0]))) {
         return "<invalid>";
     }
     return nx_op_names[op];
@@ -324,7 +324,7 @@ const char *nx_ipc_op_name(nx_ipc_op op)
 
 const char *nx_ipc_code_name(nx_ipc_code code)
 {
-    if ((int)code < 0 || (int)code >= (int)(sizeof nx_code_names / sizeof nx_code_names[0])) {
+    if ((int)code < 0 || (int)code >= (int)(sizeof(nx_code_names) / sizeof(nx_code_names[0]))) {
         return "<invalid>";
     }
     return nx_code_names[code];
