@@ -53,8 +53,8 @@ static void test_restart_with_only_one_generation_left_fails_atomically(void)
 
     nx_unit *origin = unit_of(&control, "origin");
     nx_unit *dependent = unit_of(&control, "dependent");
-    const char *requires[] = {"origin"};
-    dependent->definition.requires_names = requires;
+    (void)snprintf(dependent->definition.requires_names[0],
+                   sizeof dependent->definition.requires_names[0], "%s", "origin");
     dependent->definition.requires_count = 1;
 
     origin->service.current = NX_SERVICE_RUNNING;
