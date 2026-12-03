@@ -479,7 +479,8 @@ bool nx_service_instance_start_step(nx_service_instance *instance)
         const nx_status status = nx_runtime_reap(&instance->process, &reap, &code);
         if (status == NX_STATUS_OK && reap == NX_REAP_RUNNING) {
             if (nx_now_ms() >= (int64_t)instance->job_deadline_ms) {
-                instance->has_process = false;
+                /* Keep the handle so nx_start_fail() terminates the launcher and
+                 * enters NX_JS_CLEANUP; dropping it here orphans the process. */
                 return nx_start_fail(instance, NX_EVENT_START_TIMEOUT, 0, NX_ERR_TIMEOUT);
             }
             return false;
