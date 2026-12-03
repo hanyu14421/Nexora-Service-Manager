@@ -138,6 +138,41 @@ static void test_simple_start_stop_and_generation(void)
     NX_CHECK(nx_service_invariant_holds(&service));
 }
 
+static const char *const ignore_term_argv[] = {
+    "/bin/sh", "-c", "trap '' TERM; while :; do sleep 1; done", nullptr,
+};
+static const nx_spawn_config ignore_term_command = {
+    .argv = ignore_term_argv,
+    .new_process_group = true,
+    .target_uid = -1,
+    .target_gid = -1,
+};
+
+static void test_stop_escalates_to_kill_for_term_ignoring_group(void)
+{
+    nx_service service;
+    nx_service_instance instance;
+    nx_service_init(&service);
+    nx_service_instance_init(&instance, &service);
+
+    const nx_start_params start = simple_start_params(&ignore_term_command);
+    NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
+    NX_CHECK(drive_start(&instance, 2000));
+    NX_CHECK(service.current == NX_SERVICE_RUNNING);
+    const int process_group = instance.pgid;
+    NX_CHECK(process_group > 1);
+    NX_CHECK(nx_runtime_group_alive(process_group));
+
+    nx_stop_params stop = default_stop_params();
+    stop.stop_timeout_ms = 100;
+    NX_CHECK(nx_service_instance_stop_begin(&instance, &stop) == NX_STATUS_OK);
+    NX_CHECK(drive_stop(&instance, 3000));
+    NX_CHECK(service.current == NX_SERVICE_STOPPED);
+    NX_CHECK(!instance.has_process);
+    NX_CHECK(!nx_runtime_group_alive(process_group));
+    NX_CHECK(instance.operation.phase == NX_PHASE_STOP_COMPLETE);
+}
+
 static void test_start_exec_failure_is_terminal(void)
 {
     nx_service service;
@@ -306,6 +341,7 @@ static void test_stop_cancels_pre_hook(void)
 int main(void)
 {
     test_simple_start_stop_and_generation();
+    test_stop_escalates_to_kill_for_term_ignoring_group();
     test_start_exec_failure_is_terminal();
     test_oneshot_remain_after_exit();
     test_oneshot_without_remain_stops_automatically();
