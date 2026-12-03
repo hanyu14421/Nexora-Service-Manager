@@ -92,6 +92,8 @@ bool nx_service_instance_reload_step(nx_service_instance *instance);
 bool nx_service_instance_poll_exit(nx_service_instance *instance,
                                    nx_reap_result *result, int32_t *code);
 
+nx_status nx_service_instance_cleanup_step(nx_service_instance *instance);
+
 #ifdef __cplusplus
 }
 #endif
