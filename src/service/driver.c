@@ -765,7 +765,8 @@ bool nx_service_instance_stop_step(nx_service_instance *instance)
 nx_status nx_service_instance_reload_begin(nx_service_instance *instance,
                                            const nx_reload_params *params)
 {
-    if (instance == nullptr || params == nullptr || params->exec_reload == nullptr) {
+    if (instance == nullptr || instance->service == nullptr || params == nullptr ||
+        params->exec_reload == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (instance->service->current != NX_SERVICE_RUNNING) {
