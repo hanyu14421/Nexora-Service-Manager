@@ -105,6 +105,12 @@ static void test_response_rejects(void)
     NX_CHECK(nx_ipc_parse_response("NXIP/1 OK\n", strlen("NXIP/1 OK\n"), &parsed) == NX_IPC_OK);
     NX_CHECK(nx_ipc_parse_response("NXIP/1 ERR message\n", strlen("NXIP/1 ERR message\n"), &parsed) == NX_IPC_ERR_PROTOCOL);
     NX_CHECK(nx_ipc_parse_response("", 0, &parsed) == NX_IPC_ERR_PROTOCOL);
+
+    static const char embedded_nul[] = {
+        'N','X','I','P','/','1',' ','O','K','\0',' ','a','d','d','i','t','i','o','n','a','l','\n'
+    };
+    NX_CHECK(nx_ipc_parse_response(embedded_nul, sizeof embedded_nul, &parsed) ==
+             NX_IPC_ERR_PROTOCOL);
 }
 
 static void test_names(void)
