@@ -257,7 +257,7 @@ static void test_restart_then_explicit_stop_cancels_reconnect_intent(void)
     NX_CHECK(unit->service.desired == NX_DESIRED_STOPPED);
     NX_CHECK(!unit->service.restart_after_stop);
     NX_CHECK(!unit->restart_intent);
-    NX_CHECK(unit->reconnect_after[0] == '\\0');
+    NX_CHECK(unit->reconnect_after[0] == '\0');
     NX_CHECK(unit->reconnect_generation == 0);
 }
 
