@@ -44,7 +44,10 @@
 ## 3. 操作仲裁
 
 - 同一 Unit 同一时刻只有一个操作在跑（`operation` 非终态），由 Manager 串行推进，不存在并发交错。
-- 每次操作 `generation+1`；退出、清理、钩子结果都带代次校验，旧代次只被丢弃。
+- 每次操作 `generation+1`；退出、清理、钩子结果都带代次校验，旧代次只被丢弃。计数值到达
+  `UINT64_MAX` 时拒绝开启新操作（不会回绕到 0 让旧代次重新匹配）。
+- 成功终态（`START_COMPLETE/STOP_COMPLETE`）之后的迟到失败只返回 `NX_ERR_ILLEGAL_PHASE`，
+  不把已完成的操作改写成 `FAILED`。
 - 重复 START/RUNNING、重复 STOP/STOPPING 是幂等；冲突请求（STARTING 收到 STOP、
   STOPPING 收到 START/RESTART）按第 2 节表处理，不新开第二个操作。
 - 仲裁细则（P38 固化，集成测试锁定）：
