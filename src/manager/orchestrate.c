@@ -501,7 +501,10 @@ nx_status nx_manager_wait_start_unit(nx_unit *unit, int timeout_ms)
         const struct timespec pause = {0, 5 * 1000000L};
         (void)nanosleep(&pause, nullptr);
     }
-    return unit->service.current == NX_SERVICE_FAILED ? NX_ERR_EXEC_FAILED : NX_STATUS_OK;
+    if (unit->service.current == NX_SERVICE_FAILED) {
+        return NX_ERR_EXEC_FAILED;
+    }
+    return unit->service.current == NX_SERVICE_STARTING ? NX_ERR_TIMEOUT : NX_STATUS_OK;
 }
 
 nx_status nx_manager_stop_unit(nx_manager_control *control, nx_unit *unit)
@@ -645,7 +648,6 @@ void nx_unit_supervise(nx_unit *unit, uint64_t now_ms)
 
 static void nx_detect_exit(nx_unit *unit)
 {
-
     if (unit->service.current != NX_SERVICE_RUNNING &&
         unit->service.current != NX_SERVICE_STARTING) {
         return;
