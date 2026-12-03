@@ -807,7 +807,6 @@ static void test_dependency_restart_at_generation_exhaustion_fails_closed(void)
     NX_CHECK(dependent->reconnect_generation == 0);
 }
 
-
 int main(void)
 {
     test_dependency_restart_at_generation_exhaustion_fails_closed();
