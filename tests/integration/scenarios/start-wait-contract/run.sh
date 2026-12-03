@@ -17,7 +17,7 @@ if [ "${status}" -ne 1 ]; then
     exit 1
 fi
 if ! grep "timed out" "${output}" >/dev/null ||
-   ! grep "state=STARTING" "${output" >/dev/null; then
+   ! grep "state=STARTING" "${output}" >/dev/null; then
     echo "pending start did not report an explicit STARTING timeout" >&2
     cat "${output}" >&2
     exit 1
