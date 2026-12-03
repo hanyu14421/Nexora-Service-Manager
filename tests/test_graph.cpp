@@ -360,8 +360,13 @@ static void test_dependency_closure_over_capacity_is_rejected_atomically(void)
         }
     }
 
-    const char *ordered[NX_GRAPH_MAX_DEPS] = {};
-    bool required[NX_GRAPH_MAX_DEPS] = {};
+    const char *const sentinel = "untouched";
+    const char *ordered[NX_GRAPH_MAX_DEPS];
+    bool required[NX_GRAPH_MAX_DEPS];
+    for (unsigned i = 0; i < NX_GRAPH_MAX_DEPS; ++i) {
+        ordered[i] = sentinel;
+        required[i] = true;
+    }
     unsigned count = 99;
     char error[128] = {0};
     const nx_status status = nx_graph_order_deps(
@@ -369,6 +374,10 @@ static void test_dependency_closure_over_capacity_is_rejected_atomically(void)
     NX_CHECK(status == NX_ERR_INVALID_ARGUMENT);
     NX_CHECK(count == 0);
     NX_CHECK(error[0] != '\0');
+    for (unsigned i = 0; i < NX_GRAPH_MAX_DEPS; ++i) {
+        NX_CHECK(ordered[i] == sentinel);
+        NX_CHECK(required[i]);
+    }
 }
 
 
