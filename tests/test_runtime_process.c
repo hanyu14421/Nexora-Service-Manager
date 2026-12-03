@@ -78,6 +78,7 @@ static bool wait_for_exit_observable(const nx_process_handle *handle)
 
     for (;;) {
         siginfo_t info = {0};
+        errno = 0;
         if (waitid(P_PID, (id_t)handle->pid, &info,
                    WEXITED | WNOHANG | WNOWAIT) == 0 &&
             info.si_pid == handle->pid) {
