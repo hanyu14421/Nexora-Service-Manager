@@ -144,6 +144,72 @@ static void test_order_is_deterministic_without_edges(void)
     expect_order(&registry, api, expected, 2);
 }
 
+static void test_multilevel_shared_dependency_and_registration_order(void)
+{
+    nx_unit_registry first;
+    nx_unit_registry second;
+    nx_unit_registry_init(&first);
+    nx_unit_registry_init(&second);
+
+    nx_unit *db1 = add_unit(&first, "db");
+    nx_unit *api1 = add_unit(&first, "api");
+    nx_unit *cache1 = add_unit(&first, "cache");
+    nx_unit *app1 = add_unit(&first, "app");
+    nx_unit *app2 = add_unit(&second, "app");
+    nx_unit *cache2 = add_unit(&second, "cache");
+    nx_unit *api2 = add_unit(&second, "api");
+    nx_unit *db2 = add_unit(&second, "db");
+    if (db1 == nullptr || api1 == nullptr || cache1 == nullptr || app1 == nullptr ||
+        app2 == nullptr || cache2 == nullptr || api2 == nullptr || db2 == nullptr) {
+        return;
+    }
+
+    add_name(api1->definition.requires_names, &api1->definition.requires_count, "db");
+    add_name(cache1->definition.requires_names, &cache1->definition.requires_count, "db");
+    add_name(app1->definition.requires_names, &app1->definition.requires_count, "api");
+    add_name(app1->definition.requires_names, &app1->definition.requires_count, "cache");
+
+    add_name(api2->definition.requires_names, &api2->definition.requires_count, "db");
+    add_name(cache2->definition.requires_names, &cache2->definition.requires_count, "db");
+    add_name(app2->definition.requires_names, &app2->definition.requires_count, "api");
+    add_name(app2->definition.requires_names, &app2->definition.requires_count, "cache");
+
+    const char *expected[] = {"db", "api", "cache"};
+    expect_order(&first, app1, expected, 3);
+    expect_order(&second, app2, expected, 3);
+
+    const char *ordered[NX_GRAPH_MAX_DEPS] = {};
+    bool required[NX_GRAPH_MAX_DEPS] = {};
+    unsigned count = 0;
+    char error[128] = {0};
+    NX_CHECK(nx_graph_order_deps(&first, app1, ordered, required, &count,
+                                 error, sizeof error) == NX_STATUS_OK);
+    NX_CHECK(count == 3);
+    for (unsigned i = 0; i < count; ++i) {
+        NX_CHECK(required[i]);
+    }
+}
+
+static void test_indirect_requires_cycle_is_rejected(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+    nx_unit *a = add_unit(&registry, "a");
+    nx_unit *b = add_unit(&registry, "b");
+    nx_unit *c = add_unit(&registry, "c");
+    if (a == nullptr || b == nullptr || c == nullptr) {
+        return;
+    }
+
+    add_name(a->definition.requires_names, &a->definition.requires_count, "b");
+    add_name(b->definition.requires_names, &b->definition.requires_count, "c");
+    add_name(c->definition.requires_names, &c->definition.requires_count, "a");
+
+    char error[128] = {0};
+    NX_CHECK(nx_graph_validate(&registry, error, sizeof error) == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(error[0] != '\\0');
+}
+
 static void test_requires_cycle_is_rejected(void)
 {
     nx_unit_registry registry;
@@ -222,6 +288,8 @@ int main()
     test_requires_and_wants_are_both_in_closure();
     test_before_and_after_edges();
     test_order_is_deterministic_without_edges();
+    test_multilevel_shared_dependency_and_registration_order();
+    test_indirect_requires_cycle_is_rejected();
     test_requires_cycle_is_rejected();
     test_ordering_cycle_is_rejected();
     test_registry_rejects_unknown_dependency();
