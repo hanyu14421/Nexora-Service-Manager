@@ -27,7 +27,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-notify` | Real Unix datagram socket, sender identity, exact READY field boundaries, multiline readiness, permissions, and cleanup |
 | `test-service-driver` | Real-process start/stop, TERM-to-KILL process-group escalation, hooks, oneshot, reload, and cancellation |
 | `test-service-driver-deterministic` | Driver state progression using a controllable fake Runtime, immediate child exit, duplicate start rejection, cancellation, and stop-post hook failure isolation |
-| `test-service-driver-contracts` | Reload argument rejection and atomicity; a null Service pointer must be rejected without dereference, operation mutation, or process creation |
+| `test-service-driver-contracts` | Reload argument rejection and atomicity; a null Service pointer must be rejected without dereference, operation mutation, or process creation; a forking-start readiness timeout must retain process ownership through termination and reap |
 
 The fake Runtime is linked only into the deterministic driver test executable. The real-process
 suite remains separate and verifies the operating-system boundary that a fake cannot prove.
@@ -97,6 +97,9 @@ implementation pass:
 12. `nx_runtime_reap()` must reject non-positive PIDs and stale process identities before calling
     `waitpid()`, so an invalid handle cannot reap an unrelated child or consume the real handle's
     exit status.
+13. A forking service whose launcher does not exit before the readiness deadline must not drop
+    the launcher process handle before termination and reaping; timeout cleanup must not orphan
+    a live child or leave an unreaped child behind.
 
 These are production-contract items, not allowances for weakening tests. The implementation owner
 should record the corresponding fixes in Issue #2; the test suite retains the strict regression
