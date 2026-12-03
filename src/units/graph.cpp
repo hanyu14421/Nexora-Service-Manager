@@ -128,7 +128,7 @@ nx_status validate_cycles(const nx_unit_registry *registry, char *error, size_t 
             if (validator.visit(i)) {
                 return NX_ERR_INVALID_ARGUMENT;
             }
-            if (error != nullptr && error[0] != '\0') {
+            if (error != nullptr && cap > 0 && error[0] != '\0') {
                 return NX_ERR_INVALID_ARGUMENT;
             }
         }
@@ -220,6 +220,12 @@ nx_status nx_graph_order_deps(const nx_unit_registry *registry, const nx_unit *u
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (!registry_shape_valid(registry)) {
+        return fail(error, error_cap, "Unit definition dependency count exceeds capacity");
+    }
+    if (!dependency_count_valid(unit->definition.requires_count) ||
+        !dependency_count_valid(unit->definition.wants_count) ||
+        !dependency_count_valid(unit->definition.before_count) ||
+        !dependency_count_valid(unit->definition.after_count)) {
         return fail(error, error_cap, "Unit definition dependency count exceeds capacity");
     }
     error[0] = '\0';
