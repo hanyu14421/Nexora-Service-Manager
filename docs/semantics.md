@@ -58,6 +58,9 @@
   `desired=RUNNING`（`STOPPING` 还需置 `restart_after_stop`）写进状态机，再登记调度意图；
   `STOPPING` 上收到 STOP 则写回 `desired=STOPPED` 并取消排队中的 restart。`inspect` 看到的
   `current/desired` 因此是请求发生时刻的契约，而不是等操作真正开始后才补写。
+- `STOPPED` 上的 STOP：对 `Restart=always` 的干净退出（`STOPPED` + `desired=RUNNING`）是有效请求，
+  状态保持 `STOPPED` 但把 `desired` 写回 `STOPPED`，从而取消后续自动重启；对本来已 `desired=STOPPED`
+  的 Unit 是幂等。
 - 请求失败、客户端断连、响应超时只影响该次 IPC 交互；Unit 状态只由状态机事件推进。
 - `restart` 不是第三套启停实现：先完成 STOP 子操作，再执行 START 子操作。
 

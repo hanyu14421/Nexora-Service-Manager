@@ -17,6 +17,9 @@ typedef struct {
 static const nx_rule nx_rules[] = {
 
     {NX_SERVICE_STOPPED, NX_EVENT_START_REQUESTED, NX_SERVICE_STARTING, NX_GUARD_NONE},
+    /* A stop on an already-stopped unit must still clear desired, so a unit
+     * that exited cleanly under Restart=always is not pulled up again. */
+    {NX_SERVICE_STOPPED, NX_EVENT_STOP_REQUESTED, NX_SERVICE_STOPPED, NX_GUARD_NONE},
     {NX_SERVICE_STARTING, NX_EVENT_START_REQUESTED, NX_SERVICE_STARTING, NX_GUARD_NONE},
     {NX_SERVICE_STARTING, NX_EVENT_READY_CONFIRMED, NX_SERVICE_RUNNING, NX_GUARD_NONE},
     {NX_SERVICE_STARTING, NX_EVENT_START_FAILED, NX_SERVICE_FAILED, NX_GUARD_NONE},

@@ -668,6 +668,15 @@ nx_status nx_manager_stop_unit(nx_manager_control *control, nx_unit *unit)
     if (nx_unit_reloading(unit)) {
         return NX_ERR_ILLEGAL_TRANSITION;
     }
+    if (unit->service.current == NX_SERVICE_STOPPED &&
+        unit->service.desired == NX_DESIRED_RUNNING) {
+        /* Clean exit under Restart=always leaves STOPPED with desired=RUNNING;
+         * an explicit stop must cancel that, not just clear the intent flag. */
+        const nx_status noted = nx_service_apply(&unit->service, NX_EVENT_STOP_REQUESTED, 0);
+        if (noted != NX_STATUS_OK) {
+            return noted;
+        }
+    }
     if (unit->service.current == NX_SERVICE_STOPPING) {
         /* Cancel a restart that was queued while the stop was still running:
          * desired must flip back to STOPPED now that a stop was re-requested.

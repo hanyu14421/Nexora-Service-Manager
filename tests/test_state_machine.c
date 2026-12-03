@@ -116,7 +116,8 @@ static void test_illegal_events(void)
 {
     nx_service svc;
     nx_service_init(&svc);
-    NX_CHECK(nx_service_apply(&svc, NX_EVENT_STOP_REQUESTED, 0) == NX_ERR_ILLEGAL_TRANSITION);
+    /* STOPPED + STOP is the "cancel desired=RUNNING after a clean exit" path. */
+    expect_ok(&svc, NX_EVENT_STOP_REQUESTED, NX_SERVICE_STOPPED, NX_DESIRED_STOPPED);
     NX_CHECK(nx_service_apply(&svc, NX_EVENT_READY_CONFIRMED, 0) == NX_ERR_ILLEGAL_TRANSITION);
     NX_CHECK(nx_service_apply(&svc, (nx_service_event)NX_EVENT_COUNT, 0) ==
              NX_ERR_INVALID_ARGUMENT);
@@ -262,7 +263,7 @@ static void test_complete_transition_matrix(void)
 {
     static const int expected[NX_SERVICE_STATE_COUNT][NX_EVENT_COUNT] = {
         {
-            NX_SERVICE_STARTING, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+            NX_SERVICE_STARTING, NX_SERVICE_STOPPED, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
         },
         {
             NX_SERVICE_STARTING, NX_SERVICE_STOPPING, NX_SERVICE_RUNNING,
