@@ -7,13 +7,34 @@ CTL=$2
 ROOT=$(mktemp -d)
 MPID=
 cleanup() {
+    original_status=$?
+    trap - EXIT
+    cleanup_status=0
     if [ -n "${MPID}" ]; then
-        kill "${MPID}" 2>/dev/null || true
-        wait "${MPID}" 2>/dev/null || true
+        if kill -0 "${MPID}" 2>/dev/null; then
+            if ! kill -TERM "${MPID}"; then
+                echo "failed to send SIGTERM to Manager pid ${MPID}" >&2
+                cleanup_status=1
+            fi
+        fi
+        if ! wait "${MPID}"; then
+            manager_status=$?
+            echo "Manager exited with status ${manager_status} during cleanup" >&2
+            cat "${ROOT}/manager.log" >&2
+            cleanup_status=1
+        fi
     fi
-    rm -rf "${ROOT}"
+    if ! rm -rf "${ROOT}"; then
+        echo "failed to remove integration temporary directory ${ROOT}" >&2
+        cleanup_status=1
+    fi
+    if [ "${cleanup_status}" -ne 0 ]; then
+        exit 1
+    fi
+    exit "${original_status}"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 1' INT TERM
 
 mkdir -p "${ROOT}/units" "${ROOT}/boot"
 cat > "${ROOT}/units/base.service" <<'UNIT'
