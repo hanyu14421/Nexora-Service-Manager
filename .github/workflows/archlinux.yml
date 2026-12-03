@@ -1,0 +1,95 @@
+name: archlinux-rolling
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: archlinux-rolling-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.distro }} / ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: archlinux
+            arch: x86_64
+            platform: linux/amd64
+            keyring: archlinux
+            runner: ubuntu-24.04
+          - distro: archlinux-arm
+            arch: aarch64
+            platform: linux/arm64
+            keyring: archlinuxarm
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and test on rolling Arch Linux
+        env:
+          IMAGE: menci/archlinuxarm:base-devel
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+          KEYRING: ${{ matrix.keyring }}
+        run: |
+          docker run --rm \
+            --platform "$PLATFORM" \
+            -e ARCH -e KEYRING \
+            -v "$GITHUB_WORKSPACE:/work" -w /work \
+            "$IMAGE" bash -euc '
+              pacman-key --init
+              pacman-key --populate "$KEYRING"
+              pacman -Syu --noconfirm --needed clang llvm meson ninja pkgconf
+
+              test "$(uname -m)" = "$ARCH"
+              gcc --version
+              clang --version
+              meson --version
+
+              build_and_test() {
+                compiler="$1"
+                buildtype="$2"
+                build_dir="bdir/arch-$ARCH-$compiler-$buildtype"
+
+                if [ "$compiler" = gcc ]; then
+                  export CC=gcc
+                  export CXX=g++
+                  unset AR RANLIB
+                else
+                  export CC=clang
+                  export CXX=clang++
+                  export AR=llvm-ar
+                  export RANLIB=llvm-ranlib
+                fi
+
+                if [ "$buildtype" = release ]; then
+                  meson setup "$build_dir" --buildtype=release -Dc_std=c2x -Db_lto=true -Db_lto_mode=full
+                else
+                  meson setup "$build_dir" --buildtype=debug -Dc_std=c2x
+                fi
+
+                ninja -C "$build_dir"
+                meson test -C "$build_dir" --print-errorlogs
+              }
+
+              build_and_test gcc debug
+              build_and_test gcc release
+              build_and_test clang debug
+            '
+
+      - name: Upload Meson test logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: archlinux-logs-${{ matrix.arch }}
+          path: bdir/arch-*/meson-logs/
+          if-no-files-found: ignore
