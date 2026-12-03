@@ -382,6 +382,54 @@ static void test_server_ignores_disconnected_partial_frame(void)
     NX_CHECK(rmdir(root) == 0);
 }
 
+
+static void test_server_accepted_client_flags(void)
+{
+    char root[] = "/tmp/nx-ipc-client-flags-XXXXXX";
+    NX_CHECK(mkdtemp(root) != nullptr);
+
+    char path[128];
+    (void)snprintf(path, sizeof path, "%s/control.sock", root);
+    nx_ipc_server server = {.fd = -1};
+    NX_CHECK(nx_ipc_server_open(&server, path) == NX_IPC_OK);
+
+    const int client = connect_socket(path);
+    NX_CHECK(client >= 0);
+    static const char partial[] = "NXIP/1 start";
+    if (client >= 0) {
+        NX_CHECK(send(client, partial, sizeof partial - 1, MSG_NOSIGNAL) ==
+                 (ssize_t)(sizeof partial - 1));
+    }
+
+    int calls = 0;
+    int handled = 0;
+    NX_CHECK(nx_ipc_server_poll(&server, 0, 1, handle_request, &calls, &handled) ==
+             NX_IPC_OK);
+    NX_CHECK(server.pending_count == 1);
+    if (server.pending_count == 1) {
+        const int fd = server.pending_fds[0];
+        const int status_flags = fcntl(fd, F_GETFL);
+        const int descriptor_flags = fcntl(fd, F_GETFD);
+        NX_CHECK(status_flags >= 0);
+        NX_CHECK(descriptor_flags >= 0);
+        if (status_flags >= 0) {
+            NX_CHECK((status_flags & O_NONBLOCK) != 0);
+        }
+        if (descriptor_flags >= 0) {
+            NX_CHECK((descriptor_flags & FD_CLOEXEC) != 0);
+        }
+    }
+    NX_CHECK(calls == 0);
+    NX_CHECK(handled == 0);
+
+    if (client >= 0) {
+        (void)close(client);
+    }
+    nx_ipc_server_close(&server);
+    NX_CHECK(access(path, F_OK) != 0);
+    NX_CHECK(rmdir(root) == 0);
+}
+
 static void test_server_argument_validation(void)
 {
     nx_ipc_server server = {.fd = -1};
@@ -406,6 +454,7 @@ int main(void)
     test_server_does_not_replace_existing_socket();
     test_server_rejects_malformed_frame();
     test_server_ignores_disconnected_partial_frame();
+    test_server_accepted_client_flags();
     test_server_argument_validation();
     return nx_test_result();
 }
