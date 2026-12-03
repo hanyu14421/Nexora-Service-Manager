@@ -46,7 +46,7 @@ jobs:
             -e ARCH -e KEYRING \
             -v "$GITHUB_WORKSPACE:/work" -w /work \
             "$IMAGE" bash -euc '
-              sed -i 's/#DisableSandbox/DisableSandbox/g' /etc/pacman.conf
+              sed -i "s/#DisableSandbox/DisableSandbox/g" /etc/pacman.conf
               pacman-key --init
               pacman-key --populate "$KEYRING"
               pacman -Syu --noconfirm --needed clang llvm meson ninja pkgconf
