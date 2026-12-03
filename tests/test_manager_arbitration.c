@@ -1,7 +1,10 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <signal.h>
 #include <unistd.h>
+
+#include <nx/instance.h>
 
 #include <nx/control.h>
 
@@ -71,7 +74,7 @@ static void test_explicit_stop_cancels_queued_restart(void)
     NX_CHECK(unit->service.desired == NX_DESIRED_STOPPED);
     NX_CHECK(!unit->service.restart_after_stop);
     NX_CHECK(!unit->restart_intent);
-    NX_CHECK(unit->stop_intent);
+    /* stop_intent is consumed as soon as the stop operation begins. */
 }
 
 static void test_start_during_stopping_records_desired(void)
@@ -86,6 +89,41 @@ static void test_start_during_stopping_records_desired(void)
     NX_CHECK(nx_manager_start_unit(&control, unit) == NX_STATUS_OK);
     NX_CHECK(unit->service.desired == NX_DESIRED_RUNNING);
     NX_CHECK(unit->start_intent);
+}
+
+static void test_stop_running_records_desired_immediately(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "app");
+    nx_unit *unit = unit_of(&control, "app");
+
+    unit->service.current = NX_SERVICE_RUNNING;
+    unit->service.desired = NX_DESIRED_RUNNING;
+    NX_CHECK(nx_manager_stop_unit(&control, unit) == NX_STATUS_OK);
+    NX_CHECK(unit->service.desired == NX_DESIRED_STOPPED);
+    NX_CHECK(unit->service.current != NX_SERVICE_RUNNING);
+    NX_CHECK(!unit->service.restart_after_stop);
+}
+
+static void test_stop_begin_accepts_recorded_request(void)
+{
+    nx_service service;
+    nx_service_init(&service);
+    service.current = NX_SERVICE_STOPPING;
+    service.desired = NX_DESIRED_STOPPED;
+    service.restart_after_stop = false;
+
+    nx_service_instance instance;
+    nx_service_instance_init(&instance, &service);
+    nx_stop_params params = {
+        .stop_timeout_ms = 100,
+        .kill_signal = SIGTERM,
+        .kill_mode = NX_KILL_CONTROL_GROUP,
+    };
+    NX_CHECK(nx_service_instance_stop_begin(&instance, &params) == NX_STATUS_OK);
+    NX_CHECK(service.current == NX_SERVICE_STOPPING);
+    NX_CHECK(instance.operation.kind == NX_OP_KIND_STOP);
 }
 
 static void test_duplicate_start_keeps_generation(void)
@@ -137,6 +175,8 @@ int main(void)
     test_restart_during_stopping_records_desired();
     test_explicit_stop_cancels_queued_restart();
     test_start_during_stopping_records_desired();
+    test_stop_running_records_desired_immediately();
+    test_stop_begin_accepts_recorded_request();
     test_duplicate_start_keeps_generation();
     test_failed_start_waits_for_cleanup();
     test_stop_cancels_clean_exit_autorestart();

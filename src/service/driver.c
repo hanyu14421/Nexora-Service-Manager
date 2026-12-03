@@ -815,9 +815,14 @@ nx_status nx_service_instance_stop_begin(nx_service_instance *instance,
         return NX_ERR_INVALID_ARGUMENT;
     }
     const nx_service_state state = instance->service->current;
-    if (state != NX_SERVICE_RUNNING && state != NX_SERVICE_STARTING) {
+    /* A stop request may already have been recorded by the caller (manager
+     * writes desired=STOPPED at request time); in that case the state machine
+     * has already moved to STOPPING and this call must not reject it. */
+    if (state != NX_SERVICE_RUNNING && state != NX_SERVICE_STARTING &&
+        state != NX_SERVICE_STOPPING) {
         return NX_ERR_ILLEGAL_TRANSITION;
     }
+    const bool request_recorded = state == NX_SERVICE_STOPPING;
 
     nx_hook_cancel(instance);
     nx_status status = nx_operation_begin(&instance->operation, NX_OP_KIND_STOP,
@@ -826,9 +831,11 @@ nx_status nx_service_instance_stop_begin(nx_service_instance *instance,
         return status;
     }
     instance->stop_params = *params;
-    status = nx_raise(instance, NX_EVENT_STOP_REQUESTED, 0);
-    if (status != NX_STATUS_OK) {
-        return nx_operation_finish(instance, status, 0);
+    if (!request_recorded) {
+        status = nx_raise(instance, NX_EVENT_STOP_REQUESTED, 0);
+        if (status != NX_STATUS_OK) {
+            return nx_operation_finish(instance, status, 0);
+        }
     }
     status = nx_step(instance, NX_PHASE_EXEC_STOP);
     if (status != NX_STATUS_OK) {
