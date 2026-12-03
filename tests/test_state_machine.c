@@ -187,6 +187,77 @@ static bool same_service_state(const nx_service *left, const nx_service *right)
            left->transition_count == right->transition_count;
 }
 
+static void test_cleanup_guards_are_atomic(void)
+{
+    nx_service svc;
+    nx_service_init(&svc);
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_START_REQUESTED, 0) == NX_STATUS_OK);
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_START_FAILED, 23) == NX_STATUS_OK);
+    NX_CHECK(svc.current == NX_SERVICE_FAILED);
+    NX_CHECK(svc.cleanup_pending);
+
+    const nx_service before_retry = svc;
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_RETRY_REQUESTED, 0) == NX_ERR_CLEANUP_PENDING);
+    NX_CHECK(same_service_state(&svc, &before_retry));
+
+    const nx_service before_reset = svc;
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_RESET_REQUESTED, 0) == NX_ERR_CLEANUP_PENDING);
+    NX_CHECK(same_service_state(&svc, &before_reset));
+
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_CLEANUP_COMPLETED, 0) == NX_STATUS_OK);
+    NX_CHECK(svc.current == NX_SERVICE_FAILED);
+    NX_CHECK(!svc.cleanup_pending);
+    NX_CHECK(svc.failure_stage == NX_FAILURE_START);
+    NX_CHECK(svc.failure_code == 23);
+
+    const uint64_t transitions_before_retry = svc.transition_count;
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_RETRY_REQUESTED, 0) == NX_STATUS_OK);
+    NX_CHECK(svc.current == NX_SERVICE_STARTING);
+    NX_CHECK(svc.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(svc.transition_count == transitions_before_retry + 1);
+
+    nx_service_init(&svc);
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_START_REQUESTED, 0) == NX_STATUS_OK);
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_START_FAILED, 31) == NX_STATUS_OK);
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_CLEANUP_COMPLETED, 0) == NX_STATUS_OK);
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_RESET_REQUESTED, 0) == NX_STATUS_OK);
+    NX_CHECK(svc.current == NX_SERVICE_STOPPED);
+    NX_CHECK(svc.desired == NX_DESIRED_STOPPED);
+    NX_CHECK(svc.failure_stage == NX_FAILURE_NONE);
+    NX_CHECK(svc.failure_code == 0);
+    NX_CHECK(!svc.cleanup_pending);
+}
+
+static void test_invalid_service_values_are_atomic(void)
+{
+    nx_service svc;
+    nx_service_init(&svc);
+    const nx_service initial = svc;
+
+    NX_CHECK(nx_service_apply(&svc, (nx_service_event)-1, 0) == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(same_service_state(&svc, &initial));
+    NX_CHECK(nx_service_apply(&svc, (nx_service_event)NX_EVENT_COUNT, 0) ==
+             NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(same_service_state(&svc, &initial));
+
+    svc.desired = (nx_desired_state)NX_DESIRED_COUNT;
+    const nx_service invalid_desired = svc;
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_START_REQUESTED, 0) == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(same_service_state(&svc, &invalid_desired));
+
+    nx_service_init(&svc);
+    svc.failure_stage = (nx_failure_stage)NX_FAILURE_STAGE_COUNT;
+    const nx_service invalid_failure_stage = svc;
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_START_REQUESTED, 0) == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(same_service_state(&svc, &invalid_failure_stage));
+
+    nx_service_init(&svc);
+    svc.current = (nx_service_state)NX_SERVICE_STATE_COUNT;
+    const nx_service invalid_state = svc;
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_START_REQUESTED, 0) == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(same_service_state(&svc, &invalid_state));
+}
+
 static void test_complete_transition_matrix(void)
 {
     static const int expected[NX_SERVICE_STATE_COUNT][NX_EVENT_COUNT] = {
@@ -293,6 +364,8 @@ int main(void)
     test_illegal_events();
     test_failed_invariants();
     test_names();
+    test_cleanup_guards_are_atomic();
+    test_invalid_service_values_are_atomic();
     test_complete_transition_matrix();
     return nx_test_result();
 }
