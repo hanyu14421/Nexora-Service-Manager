@@ -210,6 +210,18 @@ static void test_server_client_roundtrip(void)
     nx_ipc_server server = {.fd = -1};
     NX_CHECK(nx_ipc_server_open(&server, path) == NX_IPC_OK);
 
+    /* The server's deadline and accept-loop guarantees require both flags. */
+    const int status_flags = fcntl(server.fd, F_GETFL);
+    const int descriptor_flags = fcntl(server.fd, F_GETFD);
+    NX_CHECK(status_flags >= 0);
+    NX_CHECK(descriptor_flags >= 0);
+    if (status_flags >= 0) {
+        NX_CHECK((status_flags & O_NONBLOCK) != 0);
+    }
+    if (descriptor_flags >= 0) {
+        NX_CHECK((descriptor_flags & FD_CLOEXEC) != 0);
+    }
+
     struct stat metadata;
     NX_CHECK(stat(path, &metadata) == 0);
     NX_CHECK((metadata.st_mode & 0777) == 0600);
