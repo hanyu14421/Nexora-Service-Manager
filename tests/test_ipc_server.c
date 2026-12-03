@@ -169,6 +169,54 @@ static void test_server_client_roundtrip(void)
     NX_CHECK(rmdir(root) == 0);
 }
 
+static void test_server_handles_multiple_clients_in_one_poll(void)
+{
+    char root[] = "/tmp/nx-ipc-multi-XXXXXX";
+    NX_CHECK(mkdtemp(root) != nullptr);
+
+    char path[128];
+    (void)snprintf(path, sizeof path, "%s/control.sock", root);
+    nx_ipc_server server = {.fd = -1};
+    NX_CHECK(nx_ipc_server_open(&server, path) == NX_IPC_OK);
+
+    int calls = 0;
+    const pid_t first = spawn_valid_client(path);
+    const pid_t second = spawn_valid_client(path);
+    NX_CHECK(first > 0);
+    NX_CHECK(second > 0);
+
+    int handled = 0;
+    NX_CHECK(nx_ipc_server_poll(&server, 2000, 2, handle_request, &calls, &handled) ==
+             NX_IPC_OK);
+    NX_CHECK(handled == 2);
+    NX_CHECK(calls == 2);
+    NX_CHECK(wait_child_success(first));
+    NX_CHECK(wait_child_success(second));
+
+    nx_ipc_server_close(&server);
+    NX_CHECK(access(path, F_OK) != 0);
+    NX_CHECK(rmdir(root) == 0);
+}
+
+static void test_server_does_not_replace_existing_socket(void)
+{
+    char root[] = "/tmp/nx-ipc-existing-XXXXXX";
+    NX_CHECK(mkdtemp(root) != nullptr);
+
+    char path[128];
+    (void)snprintf(path, sizeof path, "%s/control.sock", root);
+    nx_ipc_server first = {.fd = -1};
+    nx_ipc_server second = {.fd = -1};
+    NX_CHECK(nx_ipc_server_open(&first, path) == NX_IPC_OK);
+    NX_CHECK(nx_ipc_server_open(&second, path) == NX_IPC_ERR_IO);
+    NX_CHECK(first.fd >= 0);
+    NX_CHECK(access(path, F_OK) == 0);
+
+    nx_ipc_server_close(&first);
+    NX_CHECK(access(path, F_OK) != 0);
+    NX_CHECK(rmdir(root) == 0);
+}
+
 static void test_server_rejects_malformed_frame(void)
 {
     char root[] = "/tmp/nx-ipc-bad-XXXXXX";
@@ -240,6 +288,8 @@ static void test_server_argument_validation(void)
 int main(void)
 {
     test_server_client_roundtrip();
+    test_server_handles_multiple_clients_in_one_poll();
+    test_server_does_not_replace_existing_socket();
     test_server_rejects_malformed_frame();
     test_server_ignores_disconnected_partial_frame();
     test_server_argument_validation();
