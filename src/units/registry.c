@@ -309,9 +309,7 @@ nx_status nx_unit_registry_add(nx_unit_registry *registry, const nx_unit_definit
 
     nx_unit_definition_rebind(&unit->definition);
 
-    if (unit->definition.restart_delay_ms == 0) {
-        unit->definition.restart_delay_ms = 1000;
-    }
+    /* 默认值由解析器给出（1000ms）；此处不能再把显式 RestartSec=0 改回 1s。 */
     unit->notify_fd = -1;
     nx_service_init(&unit->service);
     nx_service_instance_init(&unit->instance, &unit->service);

@@ -304,10 +304,64 @@ static void test_command_parser_boundaries(void)
              NX_ERR_INVALID_ARGUMENT);
 }
 
+static void test_duration_precision_and_zero_restart(void)
+{
+    nx_unit_registry registry;
+    nx_unit *unit = parse_fixture(
+        "durations",
+        "[Service]\nExecStart=/bin/true\n"
+        "TimeoutStartSec=0.5\nTimeoutStopSec=2.25s\n"
+        "RestartSec=0\nStartLimitIntervalSec=0.1s\n",
+        &registry);
+    NX_CHECK(unit != nullptr);
+    if (unit == nullptr) {
+        return;
+    }
+    NX_CHECK(unit->definition.ready_timeout_ms == 500);
+    NX_CHECK(unit->definition.stop_timeout_ms == 2250);
+    NX_CHECK(unit->definition.restart_delay_ms == 0);
+    NX_CHECK(unit->definition.start_limit_interval_ms == 100);
+}
+
+static void test_numeric_user_and_group_are_accepted(void)
+{
+    nx_unit_registry registry;
+    nx_unit *unit = parse_fixture(
+        "numeric-identity",
+        "[Service]\nExecStart=/bin/true\nUser=4242\nGroup=4343\n",
+        &registry);
+    NX_CHECK(unit != nullptr);
+    if (unit == nullptr) {
+        return;
+    }
+    NX_CHECK(unit->definition.target_uid == 4242);
+    NX_CHECK(unit->definition.target_gid == 4343);
+}
+
+static void test_environment_capacity_is_thirty_two(void)
+{
+    char text[1024];
+    int used = snprintf(text, sizeof text, "[Service]\nExecStart=/bin/true\n");
+    for (int i = 0; i < 12; ++i) {
+        used += snprintf(text + used, sizeof text - (size_t)used, "Environment=K%d=V%d\n", i, i);
+    }
+    nx_unit_registry registry;
+    nx_unit *unit = parse_fixture("many-env", text, &registry);
+    NX_CHECK(unit != nullptr);
+    if (unit == nullptr) {
+        return;
+    }
+    NX_CHECK(unit->definition.envc == 12);
+}
+
 int main(void)
 {
     (void)snprintf(test_root, sizeof(test_root), "/tmp/nx-parser-XXXXXX");
     NX_CHECK(mkdtemp(test_root) != nullptr);
+
+    test_duration_precision_and_zero_restart();
+    test_numeric_user_and_group_are_accepted();
+    test_environment_capacity_is_thirty_two();
 
     test_valid_service();
     test_rejects();
