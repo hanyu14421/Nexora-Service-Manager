@@ -133,32 +133,26 @@ static nx_status nx_hook_begin(nx_service_instance *instance, const nx_spawn_con
     return NX_STATUS_OK;
 }
 
-static bool nx_hook_poll(nx_service_instance *instance, nx_status *result)
+static bool nx_hook_poll(nx_service_instance *instance, nx_status *result, bool *timed_out)
 {
     nx_reap_result reap = NX_REAP_RUNNING;
     int32_t code = 0;
     const nx_status status = nx_runtime_reap(&instance->hook, &reap, &code);
     if (status == NX_STATUS_OK && reap == NX_REAP_RUNNING) {
         if (nx_now_ms() < (int64_t)instance->job_deadline_ms) {
+            *timed_out = false;
             return false;
         }
+        /* A delivered signal is not a terminated child. Keep polling until
+         * wait/reap reports a terminal state; hook_active is the only record
+         * of this process, so it must survive until that confirmation. */
         (void)nx_runtime_signal(&instance->hook, SIGKILL);
-        for (int i = 0; i < 40; ++i) {
-            const nx_status again = nx_runtime_reap(&instance->hook, &reap, &code);
-            if (again == NX_STATUS_OK && reap != NX_REAP_RUNNING) {
-                break;
-            }
-            if (again == NX_ERR_NO_SUCH_PROCESS) {
-                break;
-            }
-            struct timespec pause = {0, 5 * 1000000L};
-            (void)nanosleep(&pause, nullptr);
-        }
-        instance->hook_active = false;
+        *timed_out = true;
         *result = NX_ERR_TIMEOUT;
-        return true;
+        return false;
     }
     instance->hook_active = false;
+    *timed_out = false;
     if (status != NX_STATUS_OK || reap == NX_REAP_SIGNALED || code != 0) {
         *result = NX_ERR_EXEC_FAILED;
     } else {
@@ -169,6 +163,31 @@ static bool nx_hook_poll(nx_service_instance *instance, nx_status *result)
 
 static void nx_hook_cancel(nx_service_instance *instance);
 static void nx_cleanup_process(nx_service_instance *instance);
+
+/* Mark the start operation failed as soon as the hook deadline passes, while the
+ * hook handle stays owned: the job remains pending until its reap is confirmed. */
+static void nx_hook_report_timeout_failure(nx_service_instance *instance)
+{
+    if (nx_operation_is_terminal(&instance->operation) &&
+        instance->job_status == NX_ERR_TIMEOUT) {
+        return;
+    }
+    (void)nx_operation_fail(&instance->operation);
+    (void)nx_service_apply(instance->service, NX_EVENT_START_FAILED, (int32_t)NX_ERR_TIMEOUT);
+    instance->job_status = NX_ERR_TIMEOUT;
+}
+
+/* True when the failure was already reported and only the pending hook reap
+ * remains; the job can then be closed without reporting the failure twice. */
+static bool nx_hook_timeout_finished(nx_service_instance *instance)
+{
+    if (!nx_operation_is_terminal(&instance->operation) ||
+        instance->job_status != NX_ERR_TIMEOUT) {
+        return false;
+    }
+    instance->job_stage = NX_JOB_IDLE;
+    return true;
+}
 
 bool nx_service_instance_job_pending(const nx_service_instance *instance)
 {
@@ -436,10 +455,17 @@ bool nx_service_instance_start_step(nx_service_instance *instance)
     switch (instance->job_stage) {
     case NX_JS_PRE_HOOK: {
         nx_status hook = NX_STATUS_OK;
-        if (!nx_hook_poll(instance, &hook)) {
+        bool timed_out = false;
+        if (!nx_hook_poll(instance, &hook, &timed_out)) {
+            if (timed_out) {
+                nx_hook_report_timeout_failure(instance);
+            }
             return false;
         }
         if (hook != NX_STATUS_OK) {
+            if (nx_hook_timeout_finished(instance)) {
+                return true;
+            }
             return nx_start_fail(instance, NX_EVENT_START_FAILED, instance->job_code, hook);
         }
         return nx_launch_start(instance) == NX_STATUS_OK
@@ -535,10 +561,17 @@ bool nx_service_instance_start_step(nx_service_instance *instance)
     }
     case NX_JS_POST_HOOK: {
         nx_status hook = NX_STATUS_OK;
-        if (!nx_hook_poll(instance, &hook)) {
+        bool timed_out = false;
+        if (!nx_hook_poll(instance, &hook, &timed_out)) {
+            if (timed_out) {
+                nx_hook_report_timeout_failure(instance);
+            }
             return false;
         }
         if (hook != NX_STATUS_OK) {
+            if (nx_hook_timeout_finished(instance)) {
+                return true;
+            }
             return nx_start_fail(instance, NX_EVENT_START_FAILED, instance->job_code, hook);
         }
         if (nx_raise(instance, NX_EVENT_READY_CONFIRMED, 0) != NX_STATUS_OK) {
@@ -690,7 +723,8 @@ bool nx_service_instance_stop_step(nx_service_instance *instance)
         instance->job_stage == NX_JS_ONESHOT_STOP) {
         if (instance->hook_active) {
             nx_status hook = NX_STATUS_OK;
-            if (!nx_hook_poll(instance, &hook)) {
+            bool timed_out = false;
+            if (!nx_hook_poll(instance, &hook, &timed_out)) {
                 return false;
             }
             if (hook == NX_ERR_TIMEOUT) {
@@ -757,7 +791,8 @@ bool nx_service_instance_stop_step(nx_service_instance *instance)
 
     if (instance->job_stage == NX_JS_STOP_POST) {
         nx_status ignored = NX_STATUS_OK;
-        if (instance->hook_active && !nx_hook_poll(instance, &ignored)) {
+        bool timed_out = false;
+        if (instance->hook_active && !nx_hook_poll(instance, &ignored, &timed_out)) {
             return false;
         }
         return nx_stop_complete(instance);
@@ -806,7 +841,8 @@ bool nx_service_instance_reload_step(nx_service_instance *instance)
         return true;
     }
     nx_status result = NX_STATUS_OK;
-    if (!nx_hook_poll(instance, &result)) {
+    bool timed_out = false;
+    if (!nx_hook_poll(instance, &result, &timed_out)) {
         return false;
     }
     instance->job_stage = NX_JOB_IDLE;
