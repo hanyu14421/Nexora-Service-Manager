@@ -745,7 +745,11 @@ static void nx_stop_signal(nx_service_instance *instance, int signal_number)
 static bool nx_stop_gone(nx_service_instance *instance)
 {
     nx_poll_main(instance);
-    if (instance->stop_params.kill_mode == NX_KILL_CONTROL_GROUP) {
+    /* KillMode=mixed stops the main process gracefully, then the whole group:
+     * the group is still owned after the main pid is gone, so "gone" must
+     * include the group for both group-owning modes. */
+    if (instance->stop_params.kill_mode == NX_KILL_CONTROL_GROUP ||
+        instance->stop_params.kill_mode == NX_KILL_MIXED) {
         return !instance->has_process && nx_group_gone(instance);
     }
     return !instance->has_process;
@@ -776,7 +780,11 @@ static bool nx_stop_complete(nx_service_instance *instance)
         instance->job_stage = NX_JOB_IDLE;
         return true;
     }
-    instance->pgid = 0;
+    /* Only drop the group id once the group is confirmed gone: clearing it
+     * earlier would make any survivor unreachable. */
+    if (nx_group_gone(instance)) {
+        instance->pgid = 0;
+    }
     instance->has_process = false;
     const nx_status status = nx_raise(instance, NX_EVENT_STOP_COMPLETED, 0);
     instance->job_status = status;
@@ -911,7 +919,12 @@ bool nx_service_instance_stop_step(nx_service_instance *instance)
             nx_step(instance, NX_PHASE_WAIT_EXIT) != NX_STATUS_OK) {
             return nx_stop_fail(instance, NX_ERR_ILLEGAL_TRANSITION);
         }
-        if (!nx_stop_gone(instance) && nx_now_ms() < (int64_t)instance->job_deadline_ms) {
+        /* mixed: once the main pid is gone there is nothing left to wait for
+         * gracefully — remaining group members must be killed now. */
+        const bool escalate_now = instance->stop_params.kill_mode == NX_KILL_MIXED &&
+                                  !instance->has_process && instance->pgid > 0;
+        if (!nx_stop_gone(instance) && !escalate_now &&
+            nx_now_ms() < (int64_t)instance->job_deadline_ms) {
             return false;
         }
         instance->job_stage = NX_JS_STOP_KILL;
