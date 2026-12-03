@@ -176,6 +176,17 @@ static nx_service make_service_state(nx_service_state state)
     return service;
 }
 
+static bool same_service_state(const nx_service *left, const nx_service *right)
+{
+    return left->current == right->current &&
+           left->desired == right->desired &&
+           left->failure_stage == right->failure_stage &&
+           left->failure_code == right->failure_code &&
+           left->cleanup_pending == right->cleanup_pending &&
+           left->restart_after_stop == right->restart_after_stop &&
+           left->transition_count == right->transition_count;
+}
+
 static void test_complete_transition_matrix(void)
 {
     static const int expected[NX_SERVICE_STATE_COUNT][NX_EVENT_COUNT] = {
@@ -212,7 +223,7 @@ static void test_complete_transition_matrix(void)
 
             if (expected_state < 0) {
                 NX_CHECK(status == NX_ERR_ILLEGAL_TRANSITION);
-                NX_CHECK(memcmp(&candidate, &before, sizeof candidate) == 0);
+                NX_CHECK(same_service_state(&candidate, &before));
                 continue;
             }
 
