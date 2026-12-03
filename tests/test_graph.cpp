@@ -272,6 +272,105 @@ static void test_registry_rejects_unknown_dependency(void)
     NX_CHECK(error[0] != '\0');
 }
 
+static void test_ready_queue_is_reordered_after_each_insertion(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+    nx_unit *alpha = add_unit(&registry, "alpha");
+    nx_unit *zeta = add_unit(&registry, "zeta");
+    nx_unit *aardvark = add_unit(&registry, "aardvark");
+    nx_unit *root = add_unit(&registry, "root");
+    if (alpha == nullptr || zeta == nullptr || aardvark == nullptr || root == nullptr) {
+        return;
+    }
+
+    add_name(root->definition.requires_names, &root->definition.requires_count, "alpha");
+    add_name(root->definition.requires_names, &root->definition.requires_count, "zeta");
+    add_name(root->definition.requires_names, &root->definition.requires_count, "aardvark");
+    add_name(aardvark->definition.requires_names, &aardvark->definition.requires_count, "alpha");
+
+    const char *expected[] = {"alpha", "aardvark", "zeta"};
+    expect_order(&registry, root, expected, 3);
+}
+
+static void test_dependency_closure_exactly_at_capacity(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+    nx_unit *root = add_unit(&registry, "root");
+    if (root == nullptr) {
+        return;
+    }
+
+    char direct_names[4][NX_UNIT_NAME_MAX];
+    char leaf_names[4][NX_UNIT_NAME_MAX];
+    for (unsigned i = 0; i < 4; ++i) {
+        (void)std::snprintf(direct_names[i], NX_UNIT_NAME_MAX, "dep%u", i);
+        (void)std::snprintf(leaf_names[i], NX_UNIT_NAME_MAX, "leaf%u", i);
+        nx_unit *direct = add_unit(&registry, direct_names[i]);
+        nx_unit *leaf = add_unit(&registry, leaf_names[i]);
+        if (direct == nullptr || leaf == nullptr) {
+            return;
+        }
+        add_name(root->definition.requires_names, &root->definition.requires_count,
+                 direct_names[i]);
+        add_name(direct->definition.requires_names, &direct->definition.requires_count,
+                 leaf_names[i]);
+    }
+
+    const char *ordered[NX_GRAPH_MAX_DEPS] = {};
+    bool required[NX_GRAPH_MAX_DEPS] = {};
+    unsigned count = 0;
+    char error[128] = {0};
+    NX_CHECK(nx_graph_order_deps(&registry, root, ordered, required, &count,
+                                 error, sizeof error) == NX_STATUS_OK);
+    NX_CHECK(count == NX_GRAPH_MAX_DEPS);
+    for (unsigned i = 0; i < count; ++i) {
+        NX_CHECK(required[i]);
+    }
+}
+
+static void test_dependency_closure_over_capacity_is_rejected_atomically(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+    nx_unit *root = add_unit(&registry, "root");
+    if (root == nullptr) {
+        return;
+    }
+
+    for (unsigned i = 0; i < 4; ++i) {
+        char direct_name[NX_UNIT_NAME_MAX];
+        (void)std::snprintf(direct_name, sizeof direct_name, "dep%u", i);
+        nx_unit *direct = add_unit(&registry, direct_name);
+        if (direct == nullptr) {
+            return;
+        }
+        add_name(root->definition.requires_names, &root->definition.requires_count,
+                 direct_name);
+        for (unsigned j = 0; j < 2; ++j) {
+            char leaf_name[NX_UNIT_NAME_MAX];
+            (void)std::snprintf(leaf_name, sizeof leaf_name, "leaf%u%u", i, j);
+            nx_unit *leaf = add_unit(&registry, leaf_name);
+            if (leaf == nullptr) {
+                return;
+            }
+            add_name(direct->definition.requires_names, &direct->definition.requires_count,
+                     leaf_name);
+        }
+    }
+
+    const char *ordered[NX_GRAPH_MAX_DEPS] = {};
+    bool required[NX_GRAPH_MAX_DEPS] = {};
+    unsigned count = 99;
+    char error[128] = {0};
+    const nx_status status = nx_graph_order_deps(
+        &registry, root, ordered, required, &count, error, sizeof error);
+    NX_CHECK(status == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(count == 0);
+    NX_CHECK(error[0] != '\0');
+}
+
 static void test_invalid_arguments(void)
 {
     nx_unit_registry registry;
@@ -288,7 +387,10 @@ int main()
     test_requires_and_wants_are_both_in_closure();
     test_before_and_after_edges();
     test_order_is_deterministic_without_edges();
+    test_ready_queue_is_reordered_after_each_insertion();
     test_multilevel_shared_dependency_and_registration_order();
+    test_dependency_closure_exactly_at_capacity();
+    test_dependency_closure_over_capacity_is_rejected_atomically();
     test_indirect_requires_cycle_is_rejected();
     test_requires_cycle_is_rejected();
     test_ordering_cycle_is_rejected();
