@@ -67,6 +67,26 @@ static void test_add_rejects_unterminated_dependency_field(void)
     NX_CHECK(error[0] != '\0');
 }
 
+
+static void test_add_rejects_invalid_before_name(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+
+    nx_unit_definition definition;
+    init_definition(&definition, "bad-before");
+    definition.before_count = 1;
+    (void)snprintf(definition.before[0], NX_UNIT_NAME_MAX, "bad name");
+
+    char error[128] = {0};
+    const nx_status status =
+        nx_unit_registry_add(&registry, &definition, error, sizeof error);
+
+    NX_CHECK(status == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(registry.count == 0);
+    NX_CHECK(error[0] != '\\0');
+}
+
 static void test_validate_deps_checks_shape_before_reading_dependency_arrays(void)
 {
     nx_unit_registry registry;
@@ -128,6 +148,7 @@ int main(void)
 {
     test_add_rejects_command_argc_above_fixed_capacity();
     test_add_rejects_unterminated_dependency_field();
+    test_add_rejects_invalid_before_name();
     test_validate_deps_checks_shape_before_reading_dependency_arrays();
     test_merge_rejects_malformed_destination_atomically();
     return nx_test_result();
