@@ -107,6 +107,66 @@ static void test_generation_validation(void)
     NX_CHECK(nx_operation_charge(nullptr, 5) == NX_ERR_INVALID_ARGUMENT);
 }
 
+static void test_rejected_operation_changes_are_atomic(void)
+{
+    nx_operation op;
+    uint64_t generation = 12;
+    nx_operation_init(&op);
+    NX_CHECK(nx_operation_begin(&op, NX_OP_KIND_START, &generation) == NX_STATUS_OK);
+
+    const nx_operation before_invalid_advance = op;
+    NX_CHECK(nx_operation_advance(&op, NX_PHASE_EXEC_START) == NX_ERR_ILLEGAL_PHASE);
+    NX_CHECK(op.kind == before_invalid_advance.kind);
+    NX_CHECK(op.phase == before_invalid_advance.phase);
+    NX_CHECK(op.generation == before_invalid_advance.generation);
+
+    const nx_operation before_stale_charge = op;
+    NX_CHECK(nx_operation_charge(&op, generation - 1) == NX_ERR_STALE_GENERATION);
+    NX_CHECK(op.kind == before_stale_charge.kind);
+    NX_CHECK(op.phase == before_stale_charge.phase);
+    NX_CHECK(op.generation == before_stale_charge.generation);
+
+    const uint64_t counter_before_unsupported = generation;
+    NX_CHECK(nx_operation_begin(&op, NX_OP_KIND_RESTART, &generation) == NX_ERR_UNSUPPORTED);
+    NX_CHECK(generation == counter_before_unsupported);
+    NX_CHECK(op.kind == before_stale_charge.kind);
+    NX_CHECK(op.phase == before_stale_charge.phase);
+    NX_CHECK(op.generation == before_stale_charge.generation);
+
+    NX_CHECK(nx_operation_fail(&op) == NX_STATUS_OK);
+    const nx_operation terminal = op;
+    NX_CHECK(nx_operation_advance(&op, NX_PHASE_WAIT_DEPS) == NX_ERR_ILLEGAL_PHASE);
+    NX_CHECK(op.kind == terminal.kind);
+    NX_CHECK(op.phase == terminal.phase);
+    NX_CHECK(op.generation == terminal.generation);
+    NX_CHECK(nx_operation_fail(&op) == NX_ERR_ILLEGAL_PHASE);
+    NX_CHECK(op.kind == terminal.kind);
+    NX_CHECK(op.phase == terminal.phase);
+    NX_CHECK(op.generation == terminal.generation);
+}
+
+static void test_generation_accounting_across_operations(void)
+{
+    nx_operation op;
+    uint64_t generation = 0;
+    nx_operation_init(&op);
+
+    NX_CHECK(nx_operation_begin(&op, NX_OP_KIND_START, &generation) == NX_STATUS_OK);
+    NX_CHECK(generation == 1);
+    NX_CHECK(op.generation == 1);
+    NX_CHECK(nx_operation_fail(&op) == NX_STATUS_OK);
+
+    NX_CHECK(nx_operation_begin(&op, NX_OP_KIND_STOP, &generation) == NX_STATUS_OK);
+    NX_CHECK(generation == 2);
+    NX_CHECK(op.generation == 2);
+    NX_CHECK(op.kind == NX_OP_KIND_STOP);
+
+    NX_CHECK(nx_operation_begin(&op, NX_OP_KIND_RELOAD, &generation) == NX_STATUS_OK);
+    NX_CHECK(generation == 2);
+    NX_CHECK(op.generation == 2);
+    NX_CHECK(op.kind == NX_OP_KIND_RELOAD);
+}
+
 static void test_invalid_arguments_and_kinds(void)
 {
     nx_operation op;
@@ -138,5 +198,7 @@ int main(void)
     test_invalid_phase_transitions();
     test_generation_validation();
     test_invalid_arguments_and_kinds();
+    test_rejected_operation_changes_are_atomic();
+    test_generation_accounting_across_operations();
     return nx_test_result();
 }
