@@ -76,6 +76,12 @@ test_service_driver_deterministic = executable(
   dependencies: [nx_service_dep],
 )
 
+test_service_driver_contracts = executable(
+  'test-service-driver-contracts',
+  'test_service_driver_contracts.c',
+  dependencies: [nx_service_dep],
+)
+
 test_unit_parser = executable(
   'test-unit-parser',
   'test_unit_parser.c',
@@ -113,6 +119,7 @@ test('notify', test_notify, timeout: 10)
 test('ipc-server', test_ipc_server, timeout: 10)
 test('service-driver', test_service_driver, timeout: 15)
 test('service-driver-deterministic', test_service_driver_deterministic, timeout: 10)
+test('service-driver-contracts', test_service_driver_contracts, timeout: 10)
 test(
   'integration',
   find_program('sh'),
