@@ -54,28 +54,64 @@ static bool nx_unit_name_from_path(const char *path, char *name, size_t cap)
     return true;
 }
 
-static nx_status nx_parse_seconds_ms(const char *value, int min_s, int max_s, int *out_ms,
+static nx_status nx_parse_seconds_ms(const char *value, int min_ms, int max_ms, int *out_ms,
                                      char *error, size_t error_cap)
 {
-    errno = 0;
-    char *end = nullptr;
-    const long parsed = strtol(value, &end, 10);
-    if (errno != 0 || end == value) {
+    /* Accepts what systemd accepts for these keys: an optional decimal
+     * fraction and an optional "s" suffix, e.g. 0 / 0.5 / 1.25s / 10. */
+    if (value[0] == '\0' || value[0] == '-') {
         (void)snprintf(error, error_cap, "invalid duration: %s", value);
         return NX_ERR_INVALID_ARGUMENT;
     }
-    if (*end == 's' && end[1] == '\0') {
-
-    } else if (*end != '\0') {
+    long whole = 0;
+    long fraction = 0;
+    unsigned fraction_digits = 0;
+    const char *cursor = value;
+    while (*cursor >= '0' && *cursor <= '9') {
+        whole = whole * 10 + (*cursor - '0');
+        if (whole > 100000) {
+            (void)snprintf(error, error_cap, "duration out of range: %s", value);
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+        cursor++;
+    }
+    if (whole == 0 && cursor == value) {
         (void)snprintf(error, error_cap, "invalid duration: %s", value);
         return NX_ERR_INVALID_ARGUMENT;
     }
-    if (parsed < min_s || parsed > max_s) {
-        (void)snprintf(error, error_cap, "duration out of range (%d..%ds): %s",
-                       min_s, max_s, value);
+    if (*cursor == '.') {
+        cursor++;
+        const char *digits = cursor;
+        while (*cursor >= '0' && *cursor <= '9') {
+            if (fraction_digits < 3) {
+                fraction = fraction * 10 + (*cursor - '0');
+                fraction_digits++;
+            }
+            cursor++;
+        }
+        if (cursor == digits) {
+            (void)snprintf(error, error_cap, "invalid duration: %s", value);
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+        while (fraction_digits < 3) {
+            fraction *= 10;
+            fraction_digits++;
+        }
+    }
+    if (*cursor == 's') {
+        cursor++;
+    }
+    if (*cursor != '\0') {
+        (void)snprintf(error, error_cap, "invalid duration: %s", value);
         return NX_ERR_INVALID_ARGUMENT;
     }
-    *out_ms = (int)parsed * 1000;
+    const long ms = whole * 1000 + fraction;
+    if (ms < min_ms || ms > max_ms) {
+        (void)snprintf(error, error_cap, "duration out of range (%d..%dms): %s", min_ms, max_ms,
+                       value);
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    *out_ms = (int)ms;
     return NX_STATUS_OK;
 }
 
@@ -303,9 +339,9 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
     ssize_t length = 0;
     unsigned line_number = 0;
     nx_service_file_section section = NX_SECTION_NONE;
-    int ready_seconds = 0;
-    int stop_seconds = 2;
-    int restart_seconds = 1;
+    int ready_ms = 0;
+    int stop_ms = 2000;
+    int restart_ms = 1000;
     nx_restart_policy restart = NX_RESTART_NONE;
     bool type_set = false;
     nx_status status = NX_STATUS_OK;
@@ -412,7 +448,8 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
             }
         } else if (strcmp(line, "StartLimitIntervalSec") == 0) {
             int interval_ms = 0;
-            status = nx_parse_seconds_ms(value, 0, 3600, &interval_ms, detail, sizeof detail);
+            status = nx_parse_seconds_ms(value, 0, 3600 * 1000, &interval_ms, detail,
+                                         sizeof detail);
             definition.start_limit_interval_ms = interval_ms;
         } else if (strcmp(line, "Type") == 0) {
             if (type_set) {
@@ -517,18 +554,11 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
                 status = NX_ERR_UNSUPPORTED;
             }
         } else if (strcmp(line, "TimeoutStartSec") == 0) {
-            if (value[0] == '0' && value[1] == '\0') {
-                ready_seconds = 0;
-                status = NX_STATUS_OK;
-            } else {
-                int ready_ms = 0;
-                status = nx_parse_seconds_ms(value, 1, 60, &ready_ms, detail, sizeof detail);
-                ready_seconds = ready_ms / 1000;
-            }
+            status = nx_parse_seconds_ms(value, 0, 3600 * 1000, &ready_ms, detail,
+                                         sizeof detail);
         } else if (strcmp(line, "TimeoutStopSec") == 0) {
-            int stop_ms = 0;
-            status = nx_parse_seconds_ms(value, 1, 60, &stop_ms, detail, sizeof detail);
-            stop_seconds = stop_ms / 1000;
+            status = nx_parse_seconds_ms(value, 0, 3600 * 1000, &stop_ms, detail,
+                                         sizeof detail);
         } else if (strcmp(line, "KillSignal") == 0) {
             status = nx_parse_signal(value, &definition.kill_signal, detail, sizeof detail);
         } else if (strcmp(line, "Restart") == 0) {
@@ -546,9 +576,8 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
                 status = NX_ERR_INVALID_ARGUMENT;
             }
         } else if (strcmp(line, "RestartSec") == 0) {
-            int restart_ms = 0;
-            status = nx_parse_seconds_ms(value, 1, 60, &restart_ms, detail, sizeof detail);
-            restart_seconds = restart_ms / 1000;
+            status = nx_parse_seconds_ms(value, 0, 3600 * 1000, &restart_ms, detail,
+                                         sizeof detail);
         } else if (strcmp(line, "WorkingDirectory") == 0) {
             if (value[0] != '/' || strlen(value) >= sizeof definition.working_dir) {
                 (void)snprintf(detail, sizeof detail, "WorkingDirectory must be an absolute path");
@@ -588,29 +617,48 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
     definition.target_gid = -1;
     if (definition.user[0] != '\0') {
         struct passwd *account = getpwnam(definition.user);
-        if (account == nullptr) {
-            (void)snprintf(error, error_cap, "%s: unknown User: %s", path, definition.user);
-            return NX_ERR_INVALID_ARGUMENT;
+        if (account != nullptr) {
+            definition.target_uid = (int)account->pw_uid;
+            definition.target_gid = (int)account->pw_gid;
+        } else {
+            /* Numeric uid is allowed, same as systemd. */
+            errno = 0;
+            char *end = nullptr;
+            const long numeric = strtol(definition.user, &end, 10);
+            if (errno != 0 || end == definition.user || *end != '\0' || numeric < 0 ||
+                numeric > 2147483647L) {
+                (void)snprintf(error, error_cap, "%s: unknown User: %s", path, definition.user);
+                return NX_ERR_INVALID_ARGUMENT;
+            }
+            definition.target_uid = (int)numeric;
+            definition.target_gid = -1;
         }
-        definition.target_uid = (int)account->pw_uid;
-        definition.target_gid = (int)account->pw_gid;
     }
     if (definition.group[0] != '\0') {
         struct group *account = getgrnam(definition.group);
-        if (account == nullptr) {
-            (void)snprintf(error, error_cap, "%s: unknown Group: %s", path, definition.group);
-            return NX_ERR_INVALID_ARGUMENT;
+        if (account != nullptr) {
+            definition.target_gid = (int)account->gr_gid;
+        } else {
+            errno = 0;
+            char *end = nullptr;
+            const long numeric = strtol(definition.group, &end, 10);
+            if (errno != 0 || end == definition.group || *end != '\0' || numeric < 0 ||
+                numeric > 2147483647L) {
+                (void)snprintf(error, error_cap, "%s: unknown Group: %s", path,
+                               definition.group);
+                return NX_ERR_INVALID_ARGUMENT;
+            }
+            definition.target_gid = (int)numeric;
         }
-        definition.target_gid = (int)account->gr_gid;
     }
     if (definition.exec_start.argc == 0) {
         (void)snprintf(error, error_cap, "%s: ExecStart is required", path);
         return NX_ERR_INVALID_ARGUMENT;
     }
 
-    definition.ready_timeout_ms = ready_seconds * 1000;
-    definition.stop_timeout_ms = stop_seconds * 1000;
+    definition.ready_timeout_ms = ready_ms;
+    definition.stop_timeout_ms = stop_ms;
     definition.restart_policy = restart;
-    definition.restart_delay_ms = restart_seconds * 1000;
+    definition.restart_delay_ms = restart_ms;
     return nx_unit_registry_add(registry, &definition, error, error_cap);
 }

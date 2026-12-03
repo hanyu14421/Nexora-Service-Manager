@@ -38,7 +38,10 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 - **重启限流**：`StartLimitIntervalSec`（默认 10s）× `StartLimitBurst`（默认 5 次）。窗口内
   达到 burst 即放弃重启、置 `FAILED` 且 `desired=STOPPED`；窗口滑过后计数归零。
   `StartLimitIntervalSec=0` 表示不做限流（会无限重启，慎用）。
-- **环境**：`Environment=KEY=VALUE ...`（最多 8 条），仅对服务主进程生效。
+- **环境**：`Environment=KEY=VALUE ...`（最多 32 条）与 `EnvironmentFile=`，仅对服务主进程生效。
+- **时长语义**：`TimeoutStartSec` / `TimeoutStopSec` / `RestartSec` / `StartLimitIntervalSec`
+  接受小数与 `s` 后缀（`0.5`、`2.25s`），`0` 表示"不额外等待/用默认"，内部按毫秒保存。
+- **身份**：`User=` / `Group=` 支持用户名与数字 UID/GID。
 - **原子加载**：目录内任一 `*.service` 非法则整批拒绝，不留下半加载注册表。
 - **测试**：状态机全转换矩阵、IPC 编码/解码与非法帧、Unit 解析与整目录原子拒绝、
   Manager + `nx-ctl` 的启停/依赖/失败重置/daemon-reload/enable 集成测试。
