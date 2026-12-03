@@ -807,9 +807,54 @@ static void test_dependency_restart_at_generation_exhaustion_fails_closed(void)
     NX_CHECK(dependent->reconnect_generation == 0);
 }
 
+
+/* A restart is a two-operation transaction (STOP then START). With one
+ * generation left, accepting it can stop the origin and dependents before
+ * the START generation is rejected. The entire closure must remain intact. */
+static void test_restart_with_only_one_generation_left_fails_atomically(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "origin");
+    add_unit(&control, "dependent");
+    nx_unit *origin = unit_of(&control, "origin");
+    nx_unit *dependent = unit_of(&control, "dependent");
+    require_unit(dependent, "origin");
+
+    origin->service.current = NX_SERVICE_RUNNING;
+    origin->service.desired = NX_DESIRED_RUNNING;
+    origin->instance.generation_counter = UINT64_MAX - 1;
+    dependent->service.current = NX_SERVICE_RUNNING;
+    dependent->service.desired = NX_DESIRED_RUNNING;
+    dependent->instance.generation_counter = 17;
+
+    const nx_status status = nx_manager_restart_unit(&control, origin);
+    NX_CHECK(status == NX_ERR_ILLEGAL_TRANSITION);
+
+    NX_CHECK(origin->service.current == NX_SERVICE_RUNNING);
+    NX_CHECK(origin->service.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(origin->instance.generation_counter == UINT64_MAX - 1);
+    NX_CHECK(origin->instance.operation.kind == NX_OP_KIND_NONE);
+    NX_CHECK(!origin->restart_intent);
+    NX_CHECK(!origin->stop_intent);
+    NX_CHECK(!origin->start_intent);
+    NX_CHECK(!origin->service.restart_after_stop);
+
+    NX_CHECK(dependent->service.current == NX_SERVICE_RUNNING);
+    NX_CHECK(dependent->service.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(dependent->instance.generation_counter == 17);
+    NX_CHECK(dependent->instance.operation.kind == NX_OP_KIND_NONE);
+    NX_CHECK(!dependent->restart_intent);
+    NX_CHECK(!dependent->stop_intent);
+    NX_CHECK(!dependent->start_intent);
+    NX_CHECK(dependent->reconnect_after[0] == '\0');
+    NX_CHECK(dependent->reconnect_generation == 0);
+}
+
 int main(void)
 {
     test_dependency_restart_at_generation_exhaustion_fails_closed();
+    test_restart_with_only_one_generation_left_fails_atomically();
     test_restart_during_stopping_records_desired();
     test_explicit_stop_cancels_queued_restart();
     test_start_during_stopping_records_desired();
