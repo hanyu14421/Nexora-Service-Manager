@@ -82,6 +82,13 @@ static void test_spawn_and_reap_exit_code(void)
     NX_CHECK(result == NX_REAP_EXITED);
     NX_CHECK(exit_code == 23);
     NX_CHECK(!nx_runtime_is_alive(&handle));
+
+    nx_reap_result repeated_result = NX_REAP_RUNNING;
+    int32_t repeated_code = -1;
+    NX_CHECK(nx_runtime_reap(&handle, &repeated_result, &repeated_code) ==
+             NX_ERR_NO_SUCH_PROCESS);
+    NX_CHECK(!nx_runtime_is_alive(&handle));
+    NX_CHECK(nx_runtime_signal(&handle, SIGTERM) == NX_ERR_NO_SUCH_PROCESS);
 }
 
 static void test_exec_failure_reports_child_errno(void)
@@ -121,6 +128,7 @@ static void test_signal_and_process_identity(void)
     NX_CHECK(wait_for_exit(&handle, &result, &exit_code));
     NX_CHECK(result == NX_REAP_SIGNALED);
     NX_CHECK(exit_code == SIGTERM);
+    NX_CHECK(nx_runtime_signal(&handle, SIGTERM) == NX_ERR_NO_SUCH_PROCESS);
 }
 
 static void test_adopt_preserves_process_identity(void)
