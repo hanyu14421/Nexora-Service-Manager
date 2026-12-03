@@ -82,11 +82,11 @@ expect_success() {
     fail "$label exited with status $status"
 }
 
-expect_cancelled_start() {
+expect_exit_one() {
     pid=$1
     label=$2
     if wait "$pid"; then
-        fail "$label unexpectedly reported success after cancellation"
+        fail "$label unexpectedly reported success"
     else
         status=$?
     fi
@@ -107,7 +107,8 @@ if ctl --timeout 0 ping >/dev/null 2>&1; then fail "zero timeout was accepted"; 
     [ "$status" -eq 2 ] || fail "zero timeout returned $status, expected usage 2"
 fi
 
-# STARTING -> STOP: the real ExecStartPre child is cancelled; ExecStart must not run.
+# STARTING -> STOP: the start client first reaches its 250ms wait deadline; the Manager's
+# asynchronous start remains live and is then cancelled through a separate STOP request.
 ctl start start-gated >"${NX_TEST_ROOT}/start-cancel.out" 2>&1 &
 start_pid=$!
 wait_file "${NX_TEST_ROOT}/start-entered"
@@ -135,7 +136,7 @@ stop_last=$!
 expect_field stop-gated desired STOPPED
 : >"${NX_TEST_ROOT}/release-stop"
 expect_success "$stop_first" "first stop"
-expect_cancelled_start "$start_queued" "queued start cancelled by final stop"
+expect_exit_one "$start_queued" "queued start cancelled by final stop"
 expect_success "$stop_last" "final stop"
 expect_state stop-gated STOPPED
 
@@ -150,7 +151,7 @@ ctl start stop-gated >"${NX_TEST_ROOT}/start-after-stop.out" 2>&1 &
 start_after_stop=$!
 expect_field stop-gated desired RUNNING
 : >"${NX_TEST_ROOT}/release-stop"
-expect_cancelled_start "$stop_restart" "stop superseded by queued start"
+expect_exit_one "$stop_restart" "stop superseded by queued start"
 expect_success "$start_after_stop" "queued start"
 expect_state stop-gated RUNNING
 ctl stop stop-gated
@@ -190,7 +191,7 @@ wait_file "${NX_TEST_ROOT}/dependency-start-entered"
 expect_state a-slow STARTING
 expect_state z-broken FAILED
 expect_state dependent FAILED
-expect_cancelled_start "$dependent_start" "dependent start with failed Requires"
+expect_exit_one "$dependent_start" "dependent start with failed Requires"
 : >"${NX_TEST_ROOT}/release-dependency-start"
 expect_state a-slow RUNNING
 ctl stop a-slow
