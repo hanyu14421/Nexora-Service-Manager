@@ -13,8 +13,20 @@ run_scenario() (
     cleanup() {
         cleanup_status=0
         if [ -n "${MPID}" ]; then
-            kill "${MPID}" 2>/dev/null || true
-            wait "${MPID}" 2>/dev/null || true
+            if kill -0 "${MPID}" 2>/dev/null; then
+                if ! kill -TERM "${MPID}"; then
+                    echo "failed to send SIGTERM to Manager pid ${MPID}" >&2
+                    cleanup_status=1
+                fi
+            fi
+            if ! wait "${MPID}"; then
+                manager_status=$?
+                echo "Manager exited with status ${manager_status} during scenario cleanup" >&2
+                if [ -f "${ROOT}/manager.log" ]; then
+                    cat "${ROOT}/manager.log" >&2
+                fi
+                cleanup_status=1
+            fi
         fi
         if [ -f "${ROOT}/expect-manager-stop" ] &&
            [ ! -f "${ROOT}/manager-stop-ran" ]; then
@@ -24,12 +36,20 @@ run_scenario() (
             fi
             if [ -f "${ROOT}/service.pid" ]; then
                 service_pid=$(cat "${ROOT}/service.pid")
-                kill "${service_pid}" 2>/dev/null || true
+                if kill -0 "${service_pid}" 2>/dev/null; then
+                    if ! kill -TERM "${service_pid}"; then
+                        echo "failed to stop leaked service pid ${service_pid}" >&2
+                        cleanup_status=1
+                    fi
+                fi
             fi
             cleanup_status=1
         fi
         if [ -n "${ROOT}" ] && [ -d "${ROOT}" ]; then
-            rm -rf "${ROOT}"
+            if ! rm -rf "${ROOT}"; then
+                echo "failed to remove scenario temporary directory ${ROOT}" >&2
+                cleanup_status=1
+            fi
         fi
         if [ "${cleanup_status}" -ne 0 ]; then
             exit 1
