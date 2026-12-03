@@ -227,25 +227,25 @@ static void test_validate_rejects_negative_and_oversized_counts_for_all_fields(v
     unit->definition.requires_count = -1;
     expect_validate_rejects_invalid_counts(&registry);
     unit->definition.requires_count = NX_UNIT_DEPS_MAX + 1;
-    expect_validate_rejects_invalid_counts(&registry, unit);
+    expect_validate_rejects_invalid_counts(&registry);
     unit->definition.requires_count = 0;
 
     unit->definition.wants_count = -1;
-    expect_validate_rejects_invalid_counts(&registry, unit);
+    expect_validate_rejects_invalid_counts(&registry);
     unit->definition.wants_count = NX_UNIT_DEPS_MAX + 1;
-    expect_validate_rejects_invalid_counts(&registry, unit);
+    expect_validate_rejects_invalid_counts(&registry);
     unit->definition.wants_count = 0;
 
     unit->definition.before_count = -1;
-    expect_validate_rejects_invalid_counts(&registry, unit);
+    expect_validate_rejects_invalid_counts(&registry);
     unit->definition.before_count = NX_UNIT_DEPS_MAX + 1;
-    expect_validate_rejects_invalid_counts(&registry, unit);
+    expect_validate_rejects_invalid_counts(&registry);
     unit->definition.before_count = 0;
 
     unit->definition.after_count = -1;
-    expect_validate_rejects_invalid_counts(&registry, unit);
+    expect_validate_rejects_invalid_counts(&registry);
     unit->definition.after_count = NX_UNIT_DEPS_MAX + 1;
-    expect_validate_rejects_invalid_counts(&registry, unit);
+    expect_validate_rejects_invalid_counts(&registry);
 }
 
 int main()
