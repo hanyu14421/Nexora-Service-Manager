@@ -705,7 +705,9 @@ static void nx_detect_exit(nx_unit *unit)
         return;
     }
 
-    if (unit->definition.kill_mode == NX_KILL_CONTROL_GROUP && unit->instance.pgid > 1 &&
+    if ((unit->definition.kill_mode == NX_KILL_CONTROL_GROUP ||
+         unit->definition.kill_mode == NX_KILL_MIXED) &&
+        unit->instance.pgid > 1 &&
         nx_runtime_group_alive(unit->instance.pgid)) {
         (void)nx_runtime_kill_group(unit->instance.pgid, SIGTERM);
         for (int i = 0; i < 20 && nx_runtime_group_alive(unit->instance.pgid); ++i) {

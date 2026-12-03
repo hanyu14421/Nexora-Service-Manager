@@ -76,7 +76,8 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 - 停止：按反向 `Requires` 先停依赖者，再停被依赖者。也就是说“依赖者不能比依赖活得久”。
 - 停止信号按 `KillMode`：
   - `control-group`（默认）：整组 TERM→KILL，等组消失才算停止完成。
-  - `mixed`：TERM 只发主进程，超过 `TimeoutStopSec` 后 KILL 整组。
+  - `mixed`：TERM 只发主进程；主进程退出后立即 KILL 整组，整组消失才算停止完成。组 ID 在确认消失前
+    一直保留，管理器仍按"持有资源"收尾。
   - `process`：TERM/KILL 都只针对主进程，刻意保留的子进程不属于本 Unit 的清理责任。
   - `none`：不发任何信号；只有进程在 `TimeoutStopSec` 内自行退出才算 `STOPPED`，否则停止超时进入
     `FAILED(STOP_CLEANUP)`，Manager 不会替它决定生死。

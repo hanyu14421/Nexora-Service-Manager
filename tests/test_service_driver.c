@@ -338,6 +338,51 @@ static void test_stop_cancels_pre_hook(void)
     NX_CHECK(!nx_service_instance_job_pending(&instance));
 }
 
+static const char *const fork_child_argv[] = {
+    "/bin/sh", "-c", "sleep 30 & exit 0", nullptr,
+};
+static const nx_spawn_config fork_child_command = {
+    .argv = fork_child_argv,
+    .new_process_group = true,
+    .target_uid = -1,
+    .target_gid = -1,
+};
+
+/* KillMode=mixed stops the main pid gracefully and then kills the whole
+ * group. The main pid exiting must not make the group's survivors unowned. */
+static void test_mixed_keeps_ownership_after_main_exits(void)
+{
+    nx_service service;
+    nx_service_instance instance;
+    nx_service_init(&service);
+    nx_service_instance_init(&instance, &service);
+
+    nx_start_params start = simple_start_params(&fork_child_command);
+    start.type = NX_SVC_TYPE_ONESHOT;
+    start.remain_after_exit = true;
+    start.kill_mode = NX_KILL_MIXED;
+    NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
+    NX_CHECK(drive_start(&instance, 2000));
+    NX_CHECK(service.current == NX_SERVICE_RUNNING);
+    NX_CHECK(!instance.has_process);
+    const int process_group = instance.pgid;
+    NX_CHECK(process_group > 1);
+    NX_CHECK(nx_runtime_group_alive(process_group));
+
+    nx_stop_params stop = default_stop_params();
+    stop.kill_mode = NX_KILL_MIXED;
+    stop.stop_timeout_ms = 200;
+    NX_CHECK(nx_service_instance_stop_begin(&instance, &stop) == NX_STATUS_OK);
+    NX_CHECK(drive_stop(&instance, 3000));
+
+    /* Invariant: never report a finished stop while the owned group is still
+     * alive; if it survives the grace window the handle must stay owned. */
+    NX_CHECK(!nx_runtime_group_alive(process_group) || instance.pgid > 0);
+    if (service.current == NX_SERVICE_STOPPED) {
+        NX_CHECK(!nx_runtime_group_alive(process_group));
+    }
+}
+
 int main(void)
 {
     test_simple_start_stop_and_generation();
@@ -349,5 +394,6 @@ int main(void)
     test_reload_does_not_change_lifecycle_or_generation();
     test_stop_cancels_starting_service();
     test_stop_cancels_pre_hook();
+    test_mixed_keeps_ownership_after_main_exits();
     return nx_test_result();
 }
