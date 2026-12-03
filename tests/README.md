@@ -81,6 +81,10 @@ implementation pass:
 5. PID-file parsing must reject values outside the representable `int` PID range.
 6. Public C headers must declare their functions with C linkage when included from C++.
 7. Manager shutdown must stop active Units before releasing Manager-owned resources.
+8. `nx_graph_validate()` must not inspect a diagnostic buffer when `error_cap == 0`; a valid
+   acyclic Registry must still validate successfully.
+9. `nx_graph_order_deps()` must validate all four dependency counts on the supplied Root Unit
+   before traversing its fixed-size dependency arrays, including when the Root is not in Registry.
 
 These are production-contract items, not allowances for weakening tests. The implementation owner
 should record the corresponding fixes in Issue #2; the test suite retains the strict regression
