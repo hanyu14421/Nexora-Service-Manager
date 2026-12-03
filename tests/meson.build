@@ -90,10 +90,18 @@ test_registry = executable(
   dependencies: [nx_units_dep],
 )
 
+test_registry_contracts = executable(
+  'test-registry-contracts',
+  'test_registry_contracts.c',
+  link_language: 'cpp',
+  dependencies: [nx_units_dep],
+)
+
 test('state-machine', test_state_machine)
 test('ipc-protocol', test_ipc_protocol)
 test('unit-parser', test_unit_parser)
 test('registry', test_registry)
+test('registry-contracts', test_registry_contracts)
 test('operation', test_operation)
 test('graph', test_graph)
 test('graph-adversarial', test_graph_adversarial)

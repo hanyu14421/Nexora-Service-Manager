@@ -18,6 +18,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-public-abi` | C++ inclusion and linking against the public C API headers |
 | `test-unit-parser` | Service-file parsing, CRLF/blank lines, service types, EnvironmentFile precedence, command bounds, malformed/empty files, and atomic directory loading |
 | `test-registry` | Definition validation, owned-pointer rebinding, duplicate rejection, dependency validation, and atomic merge |
+| `test-registry-contracts` | Duplicate definitions inside a merge source must be rejected before destination mutation; exact-capacity merge must preserve every Unit |
 | `test-ipc-protocol` | Request/response framing, embedded-NUL rejection, numeric overflow, token validation, length bounds, and malformed frames |
 | `test-ipc-server` | Real Unix stream socket, peer credentials, multiple clients per poll, slow-client isolation, socket collisions, malformed frames, and partial disconnects |
 | `test-runtime-process` | Real spawn/exec failure, process identity, adopt, signal/reap lifecycle including repeated reap and post-exit signal, process groups, and PID files |
@@ -45,7 +46,7 @@ root. Scenario fixtures and assertions live together:
 | `restart-always` | Restart=always behavior after clean process exits |
 | `service-control` | Reload, restart, try-restart, stop, and operation generation behavior |
 | `stop-post-hook` | ExecStopPost execution after stop and failure isolation from stop result |
-| `manager-shutdown` | SIGTERM shutdown must stop active Units and run their stop hooks |
+| `manager-shutdown` | SIGTERM shutdown must stop active Units before releasing Manager-owned resources |
 | `start-wait-contract` | A start request still in STARTING at its synchronous wait deadline must report timeout, not success; the Unit can then finish starting and be stopped normally |
 
 The original `integration.sh` remains as a broad end-to-end regression test while the scenario
@@ -61,8 +62,9 @@ suite grows. New scenarios must not depend on state left by another scenario.
 - A failed assertion is a production defect or a test defect to investigate, not a reason to
   weaken the contract.
 - A slow IPC peer must not delay an independent ready peer; graph closure overflow must fail
-  atomically rather than return a truncated dependency set; and start must not report success
-  while it remains STARTING at the end of its wait deadline.
+  atomically rather than return a truncated dependency set; registry merge must reject duplicate
+  source entries before mutating the destination; and start must not report success while it
+  remains STARTING at the end of its wait deadline.
 - Keep each source file below the project limit of 650 lines. Graph adversarial capacity tests live in a separate executable so boundary coverage does not inflate the main graph test file.
 - Fuzzing is intentionally deferred until the planned product features are implemented.
 
@@ -85,6 +87,8 @@ implementation pass:
    acyclic Registry must still validate successfully.
 9. `nx_graph_order_deps()` must validate all four dependency counts on the supplied Root Unit
    before traversing its fixed-size dependency arrays, including when the Root is not in Registry.
+10. `nx_unit_registry_merge()` must detect duplicate names within the source Registry during
+    preflight and leave the destination unchanged on rejection.
 
 These are production-contract items, not allowances for weakening tests. The implementation owner
 should record the corresponding fixes in Issue #2; the test suite retains the strict regression
