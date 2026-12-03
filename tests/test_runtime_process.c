@@ -127,7 +127,7 @@ static void test_reap_rejects_stale_identity_without_consuming_child(void)
     if (!nx_capabilities_get()->proc_starttime) {
         (void)fprintf(stderr,
                       "SKIP test_reap_rejects_stale_identity_without_consuming_child: "
-                      "procfs starttime identity is unavailable\\n");
+                      "procfs starttime identity is unavailable\n");
         return;
     }
 
@@ -209,7 +209,7 @@ static void test_signal_and_process_identity(void)
     } else {
         (void)fprintf(stderr,
                       "SKIP stale process identity assertions: "
-                      "procfs starttime identity is unavailable\\n");
+                      "procfs starttime identity is unavailable\n");
     }
 
     NX_CHECK(nx_runtime_signal(&handle, SIGTERM) == NX_STATUS_OK);
