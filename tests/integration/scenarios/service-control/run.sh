@@ -13,7 +13,7 @@ expect_state() {
         i=$((i + 1))
         sleep 0.1
     done
-    ctl status demo >&2 || true
+    ctl status demo >&2
     echo "demo did not reach $state" >&2
     return 1
 }
