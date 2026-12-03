@@ -443,6 +443,61 @@ static void test_stop_start_restart_stop_final_request_is_stop(void)
     NX_CHECK(unit->service.current != NX_SERVICE_RUNNING);
 }
 
+
+static void test_failed_reconnect_dependency_does_not_leave_intent_stuck(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "origin");
+    add_unit(&control, "dependent");
+    nx_unit *origin = unit_of(&control, "origin");
+    nx_unit *dependent = unit_of(&control, "dependent");
+    require_unit(dependent, "origin");
+
+    origin->service.current = NX_SERVICE_FAILED;
+    origin->service.failure_stage = NX_FAILURE_RUNTIME;
+    dependent->service.current = NX_SERVICE_STOPPED;
+    dependent->service.desired = NX_DESIRED_RUNNING;
+    dependent->start_intent = true;
+    (void)snprintf(dependent->reconnect_after, sizeof dependent->reconnect_after,
+                   "%s", "origin");
+    dependent->reconnect_generation = 8;
+
+    nx_manager_pump(&control);
+    NX_CHECK(dependent->service.current == NX_SERVICE_FAILED);
+    NX_CHECK(dependent->service.failure_stage == NX_FAILURE_DEPENDENCY);
+    NX_CHECK(!dependent->start_intent);
+}
+
+static void test_explicit_dependency_stop_cancels_queued_reconnect(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "origin");
+    add_unit(&control, "dependent");
+    nx_unit *origin = unit_of(&control, "origin");
+    nx_unit *dependent = unit_of(&control, "dependent");
+    require_unit(dependent, "origin");
+
+    origin->service.current = NX_SERVICE_RUNNING;
+    origin->service.desired = NX_DESIRED_RUNNING;
+    origin->instance.generation_counter = 8;
+    dependent->service.current = NX_SERVICE_STOPPED;
+    dependent->service.desired = NX_DESIRED_RUNNING;
+    dependent->start_intent = true;
+    dependent->restart_intent = true;
+    (void)snprintf(dependent->reconnect_after, sizeof dependent->reconnect_after,
+                   "%s", "origin");
+    dependent->reconnect_generation = 9;
+
+    NX_CHECK(nx_manager_stop_unit(&control, origin) == NX_STATUS_OK);
+    NX_CHECK(dependent->service.desired == NX_DESIRED_STOPPED);
+    NX_CHECK(!dependent->start_intent);
+    NX_CHECK(!dependent->restart_intent);
+    NX_CHECK(dependent->reconnect_after[0] == '\0');
+    NX_CHECK(dependent->reconnect_generation == 0);
+}
+
 int main(void)
 {
     test_restart_during_stopping_records_desired();
@@ -463,5 +518,7 @@ int main(void)
     test_failed_required_dependency_fails_waiting_dependent();
     test_start_during_starting_does_not_replace_generation();
     test_stop_start_restart_stop_final_request_is_stop();
+    test_failed_reconnect_dependency_does_not_leave_intent_stuck();
+    test_explicit_dependency_stop_cancels_queued_reconnect();
     return nx_test_result();
 }
