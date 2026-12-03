@@ -3,11 +3,17 @@ set -eu
 CTL=$1
 ctl() { "${CTL}" --socket "${NX_SOCKET_PATH}" "$@"; }
 
-ctl start short >/dev/null 2>&1 || true
+start_output="${NX_TEST_ROOT}/restart-always-start.out"
+if ! ctl start short >"${start_output}" 2>&1; then
+    start_status=$?
+    echo "Restart=always initial start returned ${start_status}" >&2
+    cat "${start_output}" >&2
+    exit 1
+fi
 
 i=0
 while [ "$i" -lt 100 ]; do
-    state=$(ctl status short 2>/dev/null || true)
+    state=$(ctl status short)
     if printf '%s\n' "$state" | grep "state=STOPPED" | grep "desired=STOPPED" | grep "restarts=1" >/dev/null; then
         exit 0
     fi
@@ -16,5 +22,5 @@ while [ "$i" -lt 100 ]; do
 done
 
 echo "Restart=always did not restart a clean exit exactly within its budget" >&2
-ctl inspect short >&2 || true
+ctl inspect short >&2
 exit 1
