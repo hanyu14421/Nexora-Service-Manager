@@ -78,26 +78,24 @@ implementation pass:
    `NX_FAILURE_START`.
 2. Notify readiness must recognize the exact `READY=1` field; substring matching must not accept
    `NOT_READY=1`.
-3. Registry validation must bound `before_count` just as it bounds the other dependency counts.
-4. The documented `ExecStopPost` hook must execute after stop completion, while its failure must
+3. The documented `ExecStopPost` hook must execute after stop completion, while its failure must
    not change the completed stop result.
-5. PID-file parsing must reject values outside the representable `int` PID range.
-6. Public C headers must declare their functions with C linkage when included from C++.
-7. Manager shutdown must stop active Units before releasing Manager-owned resources.
-8. `nx_unit_registry_add()` must reject command argument counts above `NX_UNIT_ARGV_MAX`
+4. PID-file parsing must reject values outside the representable `int` PID range.
+5. Public C headers must declare their functions with C linkage when included from C++.
+6. Manager shutdown must stop active Units before releasing Manager-owned resources.
+7. `nx_unit_registry_add()` must reject command argument counts above `NX_UNIT_ARGV_MAX`
    before storing a malformed command in the Registry.
-9. Registry definition validation must reject dependency names without a NUL terminator inside
+8. Registry definition validation must reject dependency names without a NUL terminator inside
    their fixed-size `NX_UNIT_NAME_MAX` field.
-10. `nx_unit_registry_validate_deps()` must validate Registry and dependency counts before
-    traversing any fixed-size dependency arrays.
-11. `nx_unit_registry_merge()` must validate the destination Registry shape before searching it
+9. `nx_unit_registry_validate_deps()` must validate Registry and dependency counts before
+   traversing any fixed-size dependency arrays.
+10. `nx_unit_registry_merge()` must validate the destination Registry shape before searching it
     or adding entries, and must leave it unchanged when the destination is malformed.
-12. Registry definition validation must validate the contents of `Before` names just as it
+11. Registry definition validation must validate the contents of `Before` names just as it
     validates `Requires`, `Wants`, and `After` names.
-13. `nx_runtime_reap()` must reject non-positive PIDs and stale process identities before calling
+12. `nx_runtime_reap()` must reject non-positive PIDs and stale process identities before calling
     `waitpid()`, so an invalid handle cannot reap an unrelated child or consume the real handle's
     exit status.
-
 
 These are production-contract items, not allowances for weakening tests. The implementation owner
 should record the corresponding fixes in Issue #2; the test suite retains the strict regression
