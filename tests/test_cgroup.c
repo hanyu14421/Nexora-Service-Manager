@@ -98,6 +98,50 @@ static void test_kill_fallback_on_empty_group(void)
     NX_CHECK(rmdir(root) == 0);
 }
 
+static void test_preexisting_cgroup_is_not_claimed_or_removed(void)
+{
+    char root[] = "/tmp/nx-cgroup-owned-XXXXXX";
+    NX_CHECK(mkdtemp(root) != nullptr);
+    NX_CHECK(setenv("NX_CGROUP_ROOT", root, 1) == 0);
+
+    char base[256];
+    char existing[320];
+    (void)snprintf(base, sizeof base, "%s/nexora", root);
+    NX_CHECK(mkdir(base, 0755) == 0);
+    (void)snprintf(existing, sizeof existing, "%s/preexisting", base);
+    NX_CHECK(mkdir(existing, 0755) == 0);
+
+    char returned[384] = {0};
+    NX_CHECK(nx_cgroup_create("preexisting", returned, sizeof returned) == NX_STATUS_OK);
+    NX_CHECK_STR(returned, existing);
+
+    nx_cgroup_destroy(returned);
+    struct stat metadata;
+    NX_CHECK(stat(existing, &metadata) == 0);
+
+    NX_CHECK(rmdir(existing) == 0);
+    NX_CHECK(rmdir(base) == 0);
+    NX_CHECK(rmdir(root) == 0);
+}
+
+static void test_attach_requires_existing_control_file(void)
+{
+    char root[] = "/tmp/nx-cgroup-no-procs-XXXXXX";
+    NX_CHECK(mkdtemp(root) != nullptr);
+    NX_CHECK(setenv("NX_CGROUP_ROOT", root, 1) == 0);
+
+    char path[256] = {0};
+    NX_CHECK(nx_cgroup_create("missing-procs", path, sizeof path) == NX_STATUS_OK);
+    NX_CHECK(nx_cgroup_attach(path, (int)getpid()) == NX_ERR_SIGNAL_FAILED);
+    NX_CHECK(!nx_cgroup_empty(path));
+
+    nx_cgroup_destroy(path);
+    char base[256];
+    (void)snprintf(base, sizeof base, "%s/nexora", root);
+    NX_CHECK(rmdir(base) == 0);
+    NX_CHECK(rmdir(root) == 0);
+}
+
 static void test_invalid_arguments(void)
 {
     char root[] = "/tmp/nx-cgroup-invalid-XXXXXX";
@@ -126,5 +170,7 @@ int main(void)
     test_create_attach_empty_and_destroy();
     test_kill_fallback_on_empty_group();
     test_invalid_arguments();
+    test_preexisting_cgroup_is_not_claimed_or_removed();
+    test_attach_requires_existing_control_file();
     return nx_test_result();
 }
