@@ -219,6 +219,12 @@ bool nx_service_instance_job_pending(const nx_service_instance *instance)
     return instance != nullptr && instance->job_stage != NX_JOB_IDLE;
 }
 
+bool nx_service_instance_owns_resources(const nx_service_instance *instance)
+{
+    return instance != nullptr &&
+           (instance->has_process || instance->hook_active || instance->pgid > 0);
+}
+
 /* Collect every resource the instance still owns, escalating to SIGKILL.
  * Returns NX_STATUS_OK only when nothing is owned any more; while a child or
  * a process group remains unconfirmed the caller must call again. */
@@ -284,7 +290,11 @@ void nx_service_instance_cancel_start(nx_service_instance *instance)
          * progression, not this cancellation path, finishes it. */
         if (released) {
             instance->has_process = false;
-            instance->pgid = 0;
+            /* Only drop the group when it is confirmed gone; a survivor keeps
+             * the pgid owned so cleanup can still collect it. */
+            if (nx_group_gone(instance)) {
+                instance->pgid = 0;
+            }
         }
     }
     (void)nx_operation_fail(&instance->operation);

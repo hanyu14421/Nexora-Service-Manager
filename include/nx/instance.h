@@ -94,6 +94,10 @@ bool nx_service_instance_poll_exit(nx_service_instance *instance,
 
 nx_status nx_service_instance_cleanup_step(nx_service_instance *instance);
 
+/* True while the instance still holds a process, a hook or a process group.
+ * Cleanup is the only path allowed to turn this false. */
+bool nx_service_instance_owns_resources(const nx_service_instance *instance);
+
 #ifdef __cplusplus
 }
 #endif
