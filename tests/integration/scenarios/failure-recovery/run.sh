@@ -36,14 +36,14 @@ if [ "$i" -ge 100 ]; then
 fi
 
 failures=$(ctl failures)
-printf "%s\\n" "${failures}" | grep "failed=fail" >/dev/null
+printf "%s\n" "${failures}" | grep "failed=fail" >/dev/null
 ctl reset-failed fail
 status=$(ctl status fail)
-printf "%s\\n" "${status}" | grep "state=STOPPED" >/dev/null
+printf "%s\n" "${status}" | grep "state=STOPPED" >/dev/null
 inspection=$(ctl inspect fail)
-printf "%s\\n" "${inspection}" | grep "restarts=0" >/dev/null
+printf "%s\n" "${inspection}" | grep "restarts=0" >/dev/null
 failures=$(ctl failures)
-if printf "%s\\n" "${failures}" | grep "failed=fail" >/dev/null; then
+if printf "%s\n" "${failures}" | grep "failed=fail" >/dev/null; then
     echo "reset-failed left the Unit in the failure list" >&2
     exit 1
 fi
