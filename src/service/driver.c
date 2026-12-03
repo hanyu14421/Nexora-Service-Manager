@@ -535,6 +535,14 @@ bool nx_service_instance_start_step(nx_service_instance *instance)
         if (!nx_hook_poll(instance, &hook, &pending_failure)) {
             if (pending_failure) {
                 nx_hook_report_failure(instance, hook);
+                /* The failure is recorded; if the reap still cannot be confirmed
+                 * past the deadline the job closes and leaves the handle owned so
+                 * the cleanup progression, not this stage, finishes it. */
+                if (nx_now_ms() >= (int64_t)instance->job_deadline_ms +
+                                       NX_DRIVER_KILL_GRACE_MS) {
+                    instance->job_stage = NX_JOB_IDLE;
+                    return true;
+                }
             }
             return false;
         }
@@ -641,6 +649,13 @@ bool nx_service_instance_start_step(nx_service_instance *instance)
         if (!nx_hook_poll(instance, &hook, &pending_failure)) {
             if (pending_failure) {
                 nx_hook_report_failure(instance, hook);
+                /* Same rule as ExecStartPre: a reap that cannot be confirmed is
+                 * reported, then the job closes and leaves the handle to cleanup. */
+                if (nx_now_ms() >= (int64_t)instance->job_deadline_ms +
+                                       NX_DRIVER_KILL_GRACE_MS) {
+                    instance->job_stage = NX_JOB_IDLE;
+                    return true;
+                }
             }
             return false;
         }
@@ -819,6 +834,15 @@ bool nx_service_instance_stop_step(nx_service_instance *instance)
             nx_status hook = NX_STATUS_OK;
             bool pending_failure = false;
             if (!nx_hook_poll(instance, &hook, &pending_failure)) {
+                /* A hook whose reap cannot be confirmed is a stop failure, not a
+                 * reason to wait forever: report it and keep the handle owned so
+                 * cleanup can finish the remainder. */
+                if (pending_failure &&
+                    nx_now_ms() >= (int64_t)instance->job_deadline_ms +
+                                       NX_DRIVER_KILL_GRACE_MS) {
+                    return nx_stop_fail(instance,
+                                        hook != NX_STATUS_OK ? hook : NX_ERR_TIMEOUT);
+                }
                 return false;
             }
             if (hook == NX_ERR_TIMEOUT) {
@@ -887,6 +911,11 @@ bool nx_service_instance_stop_step(nx_service_instance *instance)
         nx_status post = NX_STATUS_OK;
         bool pending_failure = false;
         if (instance->hook_active && !nx_hook_poll(instance, &post, &pending_failure)) {
+            if (pending_failure &&
+                nx_now_ms() >= (int64_t)instance->job_deadline_ms + NX_DRIVER_KILL_GRACE_MS) {
+                return nx_stop_fail(instance,
+                                    post != NX_STATUS_OK ? post : NX_ERR_TIMEOUT);
+            }
             return false;
         }
         if (post != NX_STATUS_OK) {
