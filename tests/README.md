@@ -14,6 +14,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-operation` | Operation phase sequences, terminal states, rejection atomicity, stale-generation checks, and cross-operation generation accounting |
 | `test-graph` | Multi-level and shared Requires/Wants closure and requiredness promotion, exact/over-capacity dependency closure, maximum-depth chains and cycles, deterministic ready-queue ordering, Before/After ordering, registration-order-independent tie-breaking, API null/zero diagnostic-buffer boundaries, output atomicity, and truncated diagnostic termination |
 | `test-graph-adversarial` | Maximum ready-queue occupancy, dense maximum-size DAG edge insertion, registry capacity rejection, and invalid dependency-count bounds with output atomicity |
+| `test-graph-contracts` | Zero-capacity validation diagnostics, malformed external Root dependency counts, cycle-failure output atomicity, and deduplication of equivalent Requires/Wants/Before/After ordering edges |
 | `test-public-abi` | C++ inclusion and linking against the public C API headers |
 | `test-unit-parser` | Service-file parsing, CRLF/blank lines, service types, EnvironmentFile precedence, command bounds, malformed/empty files, and atomic directory loading |
 | `test-registry` | Definition validation, owned-pointer rebinding, duplicate rejection, dependency validation, and atomic merge |
@@ -80,6 +81,10 @@ implementation pass:
 5. PID-file parsing must reject values outside the representable `int` PID range.
 6. Public C headers must declare their functions with C linkage when included from C++.
 7. Manager shutdown must stop active Units before releasing Manager-owned resources.
+8. `nx_graph_validate()` must not inspect a diagnostic buffer when `error_cap == 0`; a valid
+   acyclic Registry must still validate successfully.
+9. `nx_graph_order_deps()` must validate all four dependency counts on the supplied Root Unit
+   before traversing its fixed-size dependency arrays, including when the Root is not in Registry.
 
 These are production-contract items, not allowances for weakening tests. The implementation owner
 should record the corresponding fixes in Issue #2; the test suite retains the strict regression
@@ -118,5 +123,6 @@ Compiler selection is made when configuring the Meson build directory, for examp
 Use separate build directories for GCC and Clang; do not reuse a configured build directory with
 a different compiler.
 
-The CI workflow remains manually dispatched until the project owner authorizes restoring
-automatic triggers. Do not start CI or long-running validation without that authorization.
+The five repository workflows currently trigger on `push`, `pull_request`, and
+`workflow_dispatch`. Pushing a branch or opening a pull request therefore starts automated CI;
+manual dispatch remains available as an additional trigger.
