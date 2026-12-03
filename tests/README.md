@@ -26,7 +26,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-cgroup` | cgroup create/attach/empty/kill behavior, attach failures, and strict pre-existing-directory ownership preservation and path-traversal rejection |
 | `test-notify` | Real Unix datagram socket, sender identity, exact READY field boundaries, multiline readiness, permissions, and cleanup |
 | `test-service-driver` | Real-process start/stop, TERM-to-KILL process-group escalation, hooks, oneshot, reload, and cancellation |
-| `test-service-driver-deterministic` | Driver state progression using a controllable fake Runtime, immediate child exit, duplicate start rejection, cancellation, and stop-post hook failure isolation |
+| `test-service-driver-deterministic` | Driver state progression using a controllable fake Runtime, immediate child exit, duplicate start rejection, cancellation, stop-post hook failure isolation, and hook-timeout reap ownership |
 | `test-service-driver-contracts` | Reload argument rejection and atomicity; a null Service pointer must be rejected without dereference, operation mutation, or process creation; a forking-start readiness timeout must retain process ownership through termination and reap |
 
 The fake Runtime is linked only into the deterministic driver test executable. The real-process
@@ -100,6 +100,8 @@ implementation pass:
 13. A forking service whose launcher does not exit before the readiness deadline must not drop
     the launcher process handle before termination and reaping; timeout cleanup must not orphan
     a live child or leave an unreaped child behind.
+14. A hook timeout must not clear `hook_active` or finish the asynchronous job merely because
+    SIGKILL was sent; the hook process handle remains owned until a reap result confirms exit.
 
 These are production-contract items, not allowances for weakening tests. The implementation owner
 should record the corresponding fixes in Issue #2; the test suite retains the strict regression
