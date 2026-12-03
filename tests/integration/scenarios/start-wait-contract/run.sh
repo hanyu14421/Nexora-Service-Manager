@@ -11,8 +11,8 @@ if ctl start delayed >"${output}" 2>&1; then
 else
     status=$?
 fi
-if [ "${status}" -ne 1 ]; then
-    echo "pending start returned ${status}, expected timeout exit status 1" >&2
+if [ "${status}" -ne 3 ]; then
+    echo "pending start returned ${status}, expected timeout exit status 3" >&2
     cat "${output}" >&2
     exit 1
 fi
