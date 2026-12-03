@@ -21,7 +21,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-runtime-process` | Real spawn/exec failure, process identity, adopt, signal/reap lifecycle including repeated reap and post-exit signal, process groups, and PID files |
 | `test-cgroup` | cgroup create/attach/empty/kill behavior, attach failures, and strict pre-existing-directory ownership preservation and path-traversal rejection |
 | `test-notify` | Real Unix datagram socket, sender identity, exact READY field boundaries, multiline readiness, permissions, and cleanup |
-| `test-service-driver` | Real-process start/stop, hooks, oneshot, reload, and cancellation |
+| `test-service-driver` | Real-process start/stop, TERM-to-KILL process-group escalation, hooks, oneshot, reload, and cancellation |
 | `test-service-driver-deterministic` | Driver state progression using a controllable fake Runtime, immediate child exit, duplicate start rejection, cancellation, and stop-post hook failure isolation |
 
 The fake Runtime is linked only into the deterministic driver test executable. The real-process
