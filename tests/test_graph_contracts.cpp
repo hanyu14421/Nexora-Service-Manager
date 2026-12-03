@@ -208,8 +208,7 @@ static void test_registry_root_rejects_negative_dependency_counts(void)
 }
 
 
-static void expect_validate_rejects_invalid_counts(nx_unit_registry *registry,
-                                                   nx_unit *unit)
+static void expect_validate_rejects_invalid_counts(nx_unit_registry *registry)
 {
     char error[128] = {0};
     NX_CHECK(nx_graph_validate(registry, error, sizeof error) == NX_ERR_INVALID_ARGUMENT);
@@ -226,7 +225,7 @@ static void test_validate_rejects_negative_and_oversized_counts_for_all_fields(v
     }
 
     unit->definition.requires_count = -1;
-    expect_validate_rejects_invalid_counts(&registry, unit);
+    expect_validate_rejects_invalid_counts(&registry);
     unit->definition.requires_count = NX_UNIT_DEPS_MAX + 1;
     expect_validate_rejects_invalid_counts(&registry, unit);
     unit->definition.requires_count = 0;
