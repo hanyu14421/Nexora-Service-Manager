@@ -525,6 +525,12 @@ nx_status nx_manager_wait_start_unit(nx_unit *unit, int timeout_ms)
     bool observed_running = false;
     int64_t running_at = 0;
     while ((int64_t)nx_now_ms() <= deadline) {
+        /* Waiting for readiness must not depend on the caller's tick cadence:
+         * drive the start job here so a unit with a probe window can settle. */
+        if (unit->instance.operation.kind == NX_OP_KIND_START &&
+            !nx_operation_is_terminal(&unit->instance.operation)) {
+            (void)nx_service_instance_start_step(&unit->instance);
+        }
         nx_detect_exit(unit);
         if (unit->service.current == NX_SERVICE_FAILED) {
             return NX_ERR_EXEC_FAILED;
