@@ -29,7 +29,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-service-driver` | Real-process start/stop, TERM-to-KILL process-group escalation, hooks, oneshot, reload, and cancellation |
 | `test-service-driver-deterministic` | Driver state progression using a controllable fake Runtime, immediate child exit, duplicate start rejection, cancellation, stop-post hook failure isolation, and hook-timeout reap ownership |
 | `test-service-driver-contracts` | Reload argument rejection and atomicity; a null Service pointer must be rejected without dereference, operation mutation, or process creation; a forking-start readiness timeout must retain process ownership through termination and reap |
-| `test-manager-arbitration` | Manager request arbitration, reconnect-generation gates, multi-dependent coordination, and dependency-failure convergence; intentionally white-box and complemented by the real-Manager black-box scenario |
+| `test-manager-arbitration` | Manager request arbitration, reconnect-generation gates, multi-dependent coordination, dependency-failure convergence, and atomic rejection when a dependency restart would overflow its generation; intentionally white-box and complemented by the real-Manager black-box scenario |
 
 The fake Runtime is linked only into the deterministic driver test executable. The real-process
 suite remains separate and verifies the operating-system boundary that a fake cannot prove.
@@ -52,7 +52,7 @@ root. Scenario fixtures and assertions live together:
 | `stop-post-hook` | ExecStopPost execution after stop and failure isolation from stop result |
 | `manager-shutdown` | SIGTERM shutdown must stop active Units and run their stop hooks |
 | `start-wait-contract` | A start request still in STARTING at its synchronous wait deadline must report timeout, not success; the Unit can then finish starting and be stopped normally |
-| `blackbox-arbitration` | Real Manager + nx-ctl + OS processes: STARTING cancellation, STOPPING last-request-wins, queued restart, multiple dependents reconnecting to a shared dependency generation, and a later failed Requires entry not masked by an earlier STARTING dependency |
+| `blackbox-arbitration` | Real Manager + nx-ctl + OS processes: STARTING cancellation, STOPPING last-request-wins, queued restart, shared-dependency reconnect, explicit cancellation of one parked dependent without disturbing its sibling, and a later failed Requires entry not masked by an earlier STARTING dependency |
 
 The original `integration.sh` remains as a broad end-to-end regression test while the scenario
 suite grows. New scenarios must not depend on state left by another scenario.
@@ -97,11 +97,11 @@ not used as the correctness oracle. Background client exit statuses are checked 
 
 ## Verification status
 
-The reviewed `main` baseline is `00ef6fedb9473fa7c4f4e79585fe61e95b7d4849`. Its five repository
-workflows (CI, static analysis, sanitizers, Arch Linux Rolling, and musl distro) completed
-successfully. This branch adds stricter integration assertions and a new real-Manager black-box
-scenario. The branch's own CI is the authority for build and runtime verification; do not infer
-that it has passed from the main baseline.
+The reviewed `main` baseline is merge commit `22ffaa2e4e5dd9ee921581d1174201fcba624e1d`.
+Its five repository workflows (CI, static analysis, sanitizers, Arch Linux Rolling, and musl
+distro) completed successfully. This branch adds stricter generation-boundary assertions and
+extends the real-Manager black-box arbitration scenario. The branch's own CI is the authority for
+build and runtime verification; do not infer that it has passed from the main baseline.
 
 ## Execution
 

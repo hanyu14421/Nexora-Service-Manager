@@ -6,6 +6,7 @@ release_all() {
     : >"${NX_TEST_ROOT}/release-start"
     : >"${NX_TEST_ROOT}/release-stop"
     : >"${NX_TEST_ROOT}/release-dependency-start"
+    : >"${NX_TEST_ROOT}/release-base-stop"
 }
 trap release_all EXIT
 trap 'exit 1' HUP INT TERM
@@ -164,21 +165,34 @@ expect_state app-a RUNNING
 ctl start app-b
 expect_state app-b RUNNING
 base_before=$(generation base)
-a_before=$(generation app-a)
 b_before=$(generation app-b)
-test -n "$base_before" && test -n "$a_before" && test -n "$b_before" ||
+test -n "$base_before" && test -n "$b_before" ||
     fail "could not read pre-restart generations"
 
-ctl restart base
+rm -f "${NX_TEST_ROOT}/base-stop-entered" "${NX_TEST_ROOT}/release-base-stop"
+ctl restart base >"${NX_TEST_ROOT}/base-restart.out" 2>&1 &
+base_restart=$!
+wait_file "${NX_TEST_ROOT}/base-stop-entered"
+expect_state app-a STOPPED
+expect_state app-b STOPPED
+
+# Cancel exactly one parked dependent while the shared dependency is held in
+# its real ExecStop hook. The sibling must retain its reconnect gate.
+a_parked=$(generation app-a)
+b_parked=$(generation app-b)
+ctl stop app-a
+expect_field app-a desired STOPPED
+: >"${NX_TEST_ROOT}/release-base-stop"
+expect_success "$base_restart" "shared dependency restart"
 expect_state base RUNNING
-expect_state app-a RUNNING
+expect_state app-a STOPPED
 expect_state app-b RUNNING
 base_after=$(generation base)
 a_after=$(generation app-a)
 b_after=$(generation app-b)
 [ "$base_after" -gt "$base_before" ] || fail "base generation did not advance"
-[ "$a_after" -gt "$a_before" ] || fail "app-a did not reconnect in a new generation"
-[ "$b_after" -gt "$b_before" ] || fail "app-b did not reconnect in a new generation"
+[ "$a_after" -eq "$a_parked" ] || fail "explicitly stopped app-a unexpectedly reconnected"
+[ "$b_after" -gt "$b_parked" ] || fail "app-b did not reconnect in a new generation"
 ctl stop base
 expect_state app-a STOPPED
 expect_state app-b STOPPED

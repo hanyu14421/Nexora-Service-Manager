@@ -1,3 +1,4 @@
 [Service]
 Type=simple
 ExecStart=/bin/sleep 300
+ExecStop=/bin/sh @NX_TEST_ROOT@/units/dependency-stop-gate.sh
