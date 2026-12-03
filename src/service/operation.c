@@ -90,11 +90,6 @@ nx_status nx_operation_begin(nx_operation *op, nx_operation_kind kind, uint64_t 
          * callbacks match the new operation. Reject without touching state. */
         return NX_ERR_ILLEGAL_TRANSITION;
     }
-    if (kind != NX_OP_KIND_RELOAD && *generation_counter == UINT64_MAX) {
-        /* Overflow would wrap a live generation back to zero and let stale
-         * callbacks match the new operation. Reject without touching state. */
-        return NX_ERR_ILLEGAL_TRANSITION;
-    }
     if (kind != NX_OP_KIND_RELOAD) {
         *generation_counter += 1;
     }
