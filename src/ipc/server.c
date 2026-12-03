@@ -39,6 +39,7 @@ nx_ipc_code nx_ipc_server_open(nx_ipc_server *server, const char *socket_path)
 
     server->fd = -1;
     server->path[0] = '\0';
+    server->pending_count = 0;
 
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) {
@@ -76,6 +77,13 @@ void nx_ipc_server_close(nx_ipc_server *server)
     if (server == nullptr) {
         return;
     }
+    for (int i = 0; i < server->pending_count; ++i) {
+        if (server->pending_fds[i] >= 0) {
+            (void)close(server->pending_fds[i]);
+            server->pending_fds[i] = -1;
+        }
+    }
+    server->pending_count = 0;
     if (server->fd >= 0) {
         (void)close(server->fd);
         server->fd = -1;
@@ -83,45 +91,6 @@ void nx_ipc_server_close(nx_ipc_server *server)
     if (server->path[0] != '\0') {
         (void)unlink(server->path);
     }
-}
-
-static bool nx_read_request(int fd, char *buffer, size_t cap, size_t *length)
-{
-    const int64_t deadline = nx_now_ms() + NX_IPC_READ_DEADLINE_MS;
-    *length = 0;
-    while (*length < cap - 1) {
-        const ssize_t got = recv(fd, buffer + *length, cap - 1 - *length, 0);
-        if (got > 0) {
-            const char *newline = memchr(buffer + *length, '\n', (size_t)got);
-            *length += (size_t)got;
-            if (newline != nullptr) {
-                return true;
-            }
-            continue;
-        }
-        if (got == 0) {
-            return false;
-        }
-        if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-            return false;
-        }
-        const int64_t remaining = deadline - nx_now_ms();
-        if (remaining <= 0) {
-            return false;
-        }
-        struct pollfd pfd;
-        pfd.fd = fd;
-        pfd.events = POLLIN;
-        pfd.revents = 0;
-        const int ready = poll(&pfd, 1, (int)remaining);
-        if (ready < 0 && errno == EINTR) {
-            continue;
-        }
-        if (ready <= 0) {
-            return false;
-        }
-    }
-    return false;
 }
 
 static void nx_write_response(int fd, const nx_ipc_response *resp)
@@ -135,7 +104,6 @@ static void nx_write_response(int fd, const nx_ipc_response *resp)
     const int64_t deadline = nx_now_ms() + NX_IPC_WRITE_DEADLINE_MS;
     size_t sent = 0;
     while (sent < (size_t)length) {
-
         /* MSG_NOSIGNAL：客户端断连不得以 SIGPIPE 打断核心循环 */
         const ssize_t written = send(fd, line + sent, (size_t)length - sent, MSG_NOSIGNAL);
         if (written > 0) {
@@ -168,23 +136,17 @@ static void nx_reject(int fd, nx_ipc_code code, const char *message)
     nx_write_response(fd, &resp);
 }
 
-static void nx_serve_connection(int fd, nx_ipc_handler handler, void *context)
+static bool nx_peer_allowed(int fd)
 {
     struct ucred cred;
     socklen_t cred_len = sizeof cred;
-    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) != 0 ||
-        (cred.uid != getuid() && cred.uid != 0)) {
-        nx_reject(fd, NX_IPC_ERR_PERMISSION, "peer uid not permitted");
-        return;
-    }
+    return getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) == 0 &&
+           (cred.uid == getuid() || cred.uid == 0);
+}
 
-    char line[NX_IPC_MAX_LINE];
-    size_t length = 0;
-    if (!nx_read_request(fd, line, sizeof line, &length)) {
-        nx_reject(fd, NX_IPC_ERR_BAD_REQUEST, "malformed or incomplete request");
-        return;
-    }
-
+static void nx_handle_frame(int fd, const char *line, size_t length, nx_ipc_handler handler,
+                            void *context)
+{
     nx_ipc_request request;
     memset(&request, 0, sizeof request);
     if (nx_ipc_parse_request(line, length, &request) != NX_IPC_OK) {
@@ -206,53 +168,176 @@ nx_ipc_code nx_ipc_server_poll(nx_ipc_server *server, int timeout_ms, int max_co
         *handled = 0;
     }
 
-    int count = 0;
+    int accepted = 0;
+    int completed = 0;
     const int limit = max_connections > 0 ? max_connections : 1;
     const int64_t deadline = timeout_ms < 0 ? -1 : nx_now_ms() + timeout_ms;
-    while (count < limit) {
-        int wait_ms = -1;
+
+    for (;;) {
+        while (accepted < limit) {
+            const int client_fd = accept(server->fd, nullptr, nullptr);
+            if (client_fd < 0) {
+                break;
+            }
+            accepted++;
+            (void)fcntl(client_fd, F_SETFD, FD_CLOEXEC);
+            if (!nx_peer_allowed(client_fd)) {
+                nx_reject(client_fd, NX_IPC_ERR_PERMISSION, "peer uid not permitted");
+                (void)close(client_fd);
+                completed++;
+                continue;
+            }
+            if (server->pending_count >= NX_IPC_MAX_PENDING) {
+                nx_reject(client_fd, NX_IPC_ERR_BUSY, "too many pending clients");
+                (void)close(client_fd);
+                completed++;
+                continue;
+            }
+            const int slot = server->pending_count++;
+            server->pending_fds[slot] = client_fd;
+            server->pending_lengths[slot] = 0;
+            server->pending_since[slot] = nx_now_ms();
+        }
+
+        if (server->pending_count == 0) {
+            if (accepted >= limit) {
+                break;
+            }
+            int wait_ms = 20;
+            if (deadline >= 0) {
+                const int64_t remaining = deadline - nx_now_ms();
+                if (remaining <= 0) {
+                    break;
+                }
+                if (remaining < wait_ms) {
+                    wait_ms = (int)remaining;
+                }
+            }
+            struct pollfd listen_poll;
+            listen_poll.fd = server->fd;
+            listen_poll.events = POLLIN;
+            listen_poll.revents = 0;
+            const int ready = poll(&listen_poll, 1, wait_ms);
+            if (ready < 0 && errno != EINTR) {
+                return NX_IPC_ERR_IO;
+            }
+            continue;
+        }
+
+        struct pollfd fds[NX_IPC_MAX_PENDING + 1];
+        int fd_count = 0;
+        if (accepted < limit) {
+            fds[fd_count].fd = server->fd;
+            fds[fd_count].events = POLLIN;
+            fds[fd_count].revents = 0;
+            fd_count++;
+        }
+        const int base = fd_count;
+        for (int i = 0; i < server->pending_count; ++i) {
+            fds[fd_count].fd = server->pending_fds[i];
+            fds[fd_count].events = POLLIN;
+            fds[fd_count].revents = 0;
+            fd_count++;
+        }
+        int wait_ms = 20;
         if (deadline >= 0) {
             const int64_t remaining = deadline - nx_now_ms();
             if (remaining <= 0) {
-                break;
+                wait_ms = 0;
+            } else {
+                wait_ms = (int)(remaining > 60000 ? 60000 : remaining);
             }
-            wait_ms = (int)(remaining > 60000 ? 60000 : remaining);
         }
-
-        struct pollfd pfd;
-        pfd.fd = server->fd;
-        pfd.events = POLLIN;
-        pfd.revents = 0;
-        const int ready = poll(&pfd, 1, wait_ms);
+        const int ready = poll(fds, (nfds_t)fd_count, wait_ms);
         if (ready < 0) {
             if (errno == EINTR) {
                 continue;
             }
             return NX_IPC_ERR_IO;
         }
-        if (ready == 0) {
-            break;
+
+        for (int i = 0; i < server->pending_count; ++i) {
+            if (fds[base + i].revents == 0) {
+                continue;
+            }
+            ssize_t got = recv(server->pending_fds[i],
+                               server->pending_lines[i] + server->pending_lengths[i],
+                               sizeof server->pending_lines[i] - 1 - server->pending_lengths[i], 0);
+            bool finished = false;
+            if (got > 0) {
+                server->pending_lengths[i] += (size_t)got;
+                if (memchr(server->pending_lines[i], '\n', server->pending_lengths[i]) !=
+                    nullptr) {
+                    nx_handle_frame(server->pending_fds[i], server->pending_lines[i],
+                                    server->pending_lengths[i], handler, context);
+                    finished = true;
+                } else if (server->pending_lengths[i] >=
+                           sizeof server->pending_lines[i] - 1) {
+                    nx_reject(server->pending_fds[i], NX_IPC_ERR_BAD_REQUEST,
+                              "request frame too long");
+                    finished = true;
+                }
+            } else if (got == 0 ||
+                       (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+                nx_reject(server->pending_fds[i], NX_IPC_ERR_BAD_REQUEST,
+                          "malformed or incomplete request");
+                finished = true;
+            }
+            if (finished) {
+                (void)close(server->pending_fds[i]);
+                server->pending_fds[i] = -1;
+                completed++;
+            }
         }
 
-        bool accepted_any = false;
-        while (count < limit) {
-            const int client_fd = accept(server->fd, nullptr, nullptr);
-            if (client_fd < 0) {
-                break;
+        int kept = 0;
+        for (int i = 0; i < server->pending_count; ++i) {
+            if (server->pending_fds[i] >= 0) {
+                if (kept != i) {
+                    server->pending_fds[kept] = server->pending_fds[i];
+                    server->pending_lengths[kept] = server->pending_lengths[i];
+                    server->pending_since[kept] = server->pending_since[i];
+                    if (server->pending_lengths[i] > 0) {
+                        memcpy(server->pending_lines[kept], server->pending_lines[i],
+                               server->pending_lengths[i]);
+                    }
+                }
+                kept++;
             }
-            accepted_any = true;
-            (void)fcntl(client_fd, F_SETFD, FD_CLOEXEC);
-            nx_serve_connection(client_fd, handler, context);
-            (void)close(client_fd);
-            count++;
         }
-        if (!accepted_any && deadline >= 0 && nx_now_ms() >= deadline) {
+        server->pending_count = kept;
+
+        const int64_t now = nx_now_ms();
+        for (int i = server->pending_count - 1; i >= 0; --i) {
+            if (now - server->pending_since[i] >= NX_IPC_READ_DEADLINE_MS) {
+                nx_reject(server->pending_fds[i], NX_IPC_ERR_TIMEOUT, "request timed out");
+                (void)close(server->pending_fds[i]);
+                server->pending_fds[i] = -1;
+                completed++;
+            }
+        }
+        kept = 0;
+        for (int i = 0; i < server->pending_count; ++i) {
+            if (server->pending_fds[i] >= 0) {
+                server->pending_fds[kept] = server->pending_fds[i];
+                server->pending_lengths[kept] = server->pending_lengths[i];
+                server->pending_since[kept] = server->pending_since[i];
+                if (server->pending_lengths[i] > 0) {
+                    memcpy(server->pending_lines[kept], server->pending_lines[i],
+                           server->pending_lengths[i]);
+                }
+                kept++;
+            }
+        }
+        server->pending_count = kept;
+
+        if (deadline >= 0 && nx_now_ms() >= deadline) {
             break;
         }
     }
 
     if (handled != nullptr) {
-        *handled = count;
+        *handled = completed;
     }
     return NX_IPC_OK;
 }
