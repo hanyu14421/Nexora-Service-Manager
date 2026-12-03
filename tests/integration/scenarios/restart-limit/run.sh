@@ -16,6 +16,7 @@ if [ "${start_status}" -ne 1 ]; then
     cat "${start_output}" >&2
     exit 1
 fi
+grep "state=FAILED" "${start_output}" >/dev/null
 
 i=0
 while [ "$i" -lt 80 ]; do
