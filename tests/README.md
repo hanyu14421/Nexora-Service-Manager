@@ -11,7 +11,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | Executable | Contract under test |
 |---|---|
 | `test-state-machine` | Complete documented state/event legality matrix, transition atomicity, cleanup guards, invalid enum/state/desired/failure values, and explicit side-effect contract cases |
-| `test-operation` | Operation phase sequences, terminal states, rejection atomicity, stale-generation checks, and cross-operation generation accounting |
+| `test-operation` | Operation phase sequences, terminal-state immutability, rejection atomicity, stale-generation checks, generation exhaustion, and cross-operation generation accounting |
 | `test-graph` | Multi-level and shared Requires/Wants closure and requiredness promotion, exact/over-capacity dependency closure, maximum-depth chains and cycles, deterministic ready-queue ordering, Before/After ordering, registration-order-independent tie-breaking, API null/zero diagnostic-buffer boundaries, output atomicity, and truncated diagnostic termination |
 | `test-graph-adversarial` | Maximum ready-queue occupancy, dense maximum-size DAG edge insertion, registry capacity rejection, and invalid dependency-count bounds with output atomicity |
 | `test-graph-contracts` | Zero-capacity validation diagnostics, malformed external Root dependency counts, cycle-failure output atomicity, and deduplication of equivalent Requires/Wants/Before/After ordering edges |
