@@ -22,7 +22,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-registry-shape-contracts` | Reject oversized command argument counts, unterminated fixed-size dependency names, malformed dependency counts before traversal, and malformed merge destinations without mutation |
 | `test-ipc-protocol` | Request/response framing, embedded-NUL rejection, numeric overflow, token validation, length bounds, and malformed frames |
 | `test-ipc-server` | Real Unix stream socket, peer credentials, multiple clients per poll, slow-client isolation, socket collisions, malformed frames, and partial disconnects |
-| `test-runtime-process` | Real spawn/exec failure, process identity, adopt, signal/reap lifecycle including repeated reap and post-exit signal, process groups, and PID files |
+| `test-runtime-process` | Real spawn/exec failure, process identity, adopt, signal/reap lifecycle, stale/invalid handle rejection without consuming another child, process groups, and PID files |
 | `test-cgroup` | cgroup create/attach/empty/kill behavior, attach failures, and strict pre-existing-directory ownership preservation and path-traversal rejection |
 | `test-notify` | Real Unix datagram socket, sender identity, exact READY field boundaries, multiline readiness, permissions, and cleanup |
 | `test-service-driver` | Real-process start/stop, TERM-to-KILL process-group escalation, hooks, oneshot, reload, and cancellation |
@@ -92,6 +92,9 @@ implementation pass:
     traversing any fixed-size dependency arrays.
 11. `nx_unit_registry_merge()` must validate the destination Registry shape before searching it
     or adding entries, and must leave it unchanged when the destination is malformed.
+12. `nx_runtime_reap()` must reject non-positive PIDs and stale process identities before calling
+    `waitpid()`, so an invalid handle cannot reap an unrelated child or consume the real handle's
+    exit status.
 
 These are production-contract items, not allowances for weakening tests. The implementation owner
 should record the corresponding fixes in Issue #2; the test suite retains the strict regression
