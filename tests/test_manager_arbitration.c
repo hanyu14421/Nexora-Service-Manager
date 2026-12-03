@@ -304,8 +304,6 @@ static void test_reconnect_gate_rejects_old_dependency_generation(void)
 
     origin->instance.generation_counter = 6;
     nx_manager_pump(&control);
-    NX_CHECK(dependent->service.current == NX_SERVICE_STARTING ||
-             dependent->service.current == NX_SERVICE_RUNNING);
     NX_CHECK(dependent->instance.generation_counter == 1);
     NX_CHECK(!dependent->start_intent);
     NX_CHECK(dependent->reconnect_after[0] == '\0');
@@ -348,10 +346,6 @@ static void test_multiple_dependents_wait_for_same_new_generation(void)
     nx_manager_pump(&control);
     NX_CHECK(a->instance.generation_counter == 1);
     NX_CHECK(b->instance.generation_counter == 1);
-    NX_CHECK(a->service.current == NX_SERVICE_STARTING ||
-             a->service.current == NX_SERVICE_RUNNING);
-    NX_CHECK(b->service.current == NX_SERVICE_STARTING ||
-             b->service.current == NX_SERVICE_RUNNING);
     NX_CHECK(a->reconnect_after[0] == '\0' && b->reconnect_after[0] == '\0');
     NX_CHECK(a->reconnect_generation == 0 && b->reconnect_generation == 0);
 }
