@@ -118,6 +118,71 @@ static void test_spawn_failure_transitions_to_failed(void)
     NX_CHECK(nx_operation_is_terminal(&instance.operation));
 }
 
+static void test_simple_service_exiting_before_ready_is_start_failure(void)
+{
+    nx_service service;
+    nx_service_instance instance;
+    init_instance(&service, &instance);
+    nx_fake_runtime_next_spawn_exit(17, 0);
+
+    const nx_start_params start = start_params(NX_SVC_TYPE_SIMPLE);
+    NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
+    NX_CHECK(drive_start(&instance));
+    NX_CHECK(service.current == NX_SERVICE_FAILED);
+    NX_CHECK(service.failure_stage == NX_FAILURE_START);
+    NX_CHECK(service.failure_code == 0);
+    NX_CHECK(!instance.has_process);
+    NX_CHECK(!nx_service_instance_job_pending(&instance));
+    NX_CHECK(nx_operation_is_terminal(&instance.operation));
+    NX_CHECK(instance.operation.generation == 1);
+}
+
+static void test_duplicate_start_does_not_replace_active_operation(void)
+{
+    nx_service service;
+    nx_service_instance instance;
+    init_instance(&service, &instance);
+
+    const nx_start_params start = start_params(NX_SVC_TYPE_SIMPLE);
+    NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
+    const uint64_t generation = instance.operation.generation;
+    const nx_operation_phase phase = instance.operation.phase;
+
+    NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_ERR_ILLEGAL_TRANSITION);
+    NX_CHECK(service.current == NX_SERVICE_STARTING);
+    NX_CHECK(instance.operation.generation == generation);
+    NX_CHECK(instance.operation.phase == phase);
+    NX_CHECK(nx_fake_runtime_spawn_count() == 1);
+
+    const nx_stop_params stop = stop_params(NX_KILL_CONTROL_GROUP);
+    NX_CHECK(nx_service_instance_stop_begin(&instance, &stop) == NX_STATUS_OK);
+    NX_CHECK(drive_stop(&instance));
+    NX_CHECK(service.current == NX_SERVICE_STOPPED);
+}
+
+static void test_stop_post_hook_failure_does_not_change_stop_result(void)
+{
+    nx_service service;
+    nx_service_instance instance;
+    init_instance(&service, &instance);
+
+    const nx_start_params start = start_params(NX_SVC_TYPE_SIMPLE);
+    NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
+    NX_CHECK(drive_start(&instance));
+    NX_CHECK(service.current == NX_SERVICE_RUNNING);
+
+    nx_fake_runtime_next_spawn_exit(9, 0);
+    nx_stop_params stop = stop_params(NX_KILL_CONTROL_GROUP);
+    stop.exec_stop_post = &hook_command;
+    NX_CHECK(nx_service_instance_stop_begin(&instance, &stop) == NX_STATUS_OK);
+    NX_CHECK(drive_stop(&instance));
+    NX_CHECK(service.current == NX_SERVICE_STOPPED);
+    NX_CHECK(service.failure_stage == NX_FAILURE_NONE);
+    NX_CHECK(!instance.has_process);
+    NX_CHECK(instance.operation.phase == NX_PHASE_STOP_COMPLETE);
+    NX_CHECK(nx_fake_runtime_spawn_count() == 2);
+}
+
 static void test_oneshot_remain_after_exit(void)
 {
     nx_service service;
@@ -340,6 +405,9 @@ int main(void)
 {
     test_simple_start_stop_is_deterministic();
     test_spawn_failure_transitions_to_failed();
+    test_simple_service_exiting_before_ready_is_start_failure();
+    test_duplicate_start_does_not_replace_active_operation();
+    test_stop_post_hook_failure_does_not_change_stop_result();
     test_oneshot_remain_after_exit();
     test_oneshot_without_remain_stops();
     test_forking_adopts_pidfile_process();
