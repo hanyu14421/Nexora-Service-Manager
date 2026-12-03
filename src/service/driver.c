@@ -219,6 +219,23 @@ bool nx_service_instance_job_pending(const nx_service_instance *instance)
     return instance != nullptr && instance->job_stage != NX_JOB_IDLE;
 }
 
+nx_status nx_service_instance_hook_cleanup_step(nx_service_instance *instance)
+{
+    if (instance == nullptr) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (!instance->hook_active) {
+        return NX_STATUS_OK;
+    }
+    (void)nx_runtime_signal(&instance->hook, SIGKILL);
+    nx_status hook = NX_STATUS_OK;
+    bool pending_failure = false;
+    if (!nx_hook_poll(instance, &hook, &pending_failure)) {
+        return NX_ERR_CLEANUP_PENDING;
+    }
+    return NX_STATUS_OK;
+}
+
 bool nx_service_instance_owns_resources(const nx_service_instance *instance)
 {
     return instance != nullptr &&
@@ -988,6 +1005,15 @@ bool nx_service_instance_reload_step(nx_service_instance *instance)
     nx_status result = NX_STATUS_OK;
     bool pending_failure = false;
     if (!nx_hook_poll(instance, &result, &pending_failure)) {
+        /* A reload hook whose reap cannot be confirmed must not keep the job
+         * pending forever: report the failure and hand the handle to cleanup. */
+        if (pending_failure &&
+            nx_now_ms() >= (int64_t)instance->job_deadline_ms + NX_DRIVER_KILL_GRACE_MS) {
+            (void)nx_operation_fail(&instance->operation);
+            instance->reload_result = 3;
+            instance->job_stage = NX_JOB_IDLE;
+            return true;
+        }
         return false;
     }
     instance->job_stage = NX_JOB_IDLE;

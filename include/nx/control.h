@@ -15,6 +15,10 @@ typedef struct {
     nx_unit_registry registry;
     char unit_source[256];
     bool unit_source_is_dir;
+    /* Outcome of the last shutdown: how many units still owned resources when
+     * the collect budget ran out. Zero means the manager could truthfully
+     * claim every resource was released. */
+    unsigned shutdown_unresolved;
 } nx_manager_control;
 
 void nx_manager_control_init(nx_manager_control *control);
