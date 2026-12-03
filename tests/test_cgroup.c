@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -109,7 +110,9 @@ static void test_cgroup_names_cannot_escape_the_managed_root(void)
 
     char escaped[320];
     (void)snprintf(escaped, sizeof escaped, "%s/escape", root);
-    if (access(escaped, F_OK) == 0) {
+    const bool escaped_exists = access(escaped, F_OK) == 0;
+    NX_CHECK(!escaped_exists);
+    if (escaped_exists) {
         NX_CHECK(rmdir(escaped) == 0);
     }
 
