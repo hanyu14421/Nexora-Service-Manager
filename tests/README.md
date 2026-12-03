@@ -27,8 +27,9 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-notify` | Real Unix datagram socket, sender identity, exact READY field boundaries, multiline readiness, permissions, and cleanup |
 | `test-service-driver` | Real-process start/stop, TERM-to-KILL process-group escalation, hooks, oneshot, reload, and cancellation |
 | `test-service-driver-deterministic` | Driver state progression using a controllable fake Runtime, immediate child exit, duplicate start rejection, cancellation, and stop-post hook failure isolation |
+| `test-service-driver-contracts` | Reload argument rejection and atomicity; a null Service pointer must be rejected without dereference, operation mutation, or process creation |
 
-| `test-service-driver-contracts` | Reload argument rejection and atomicity; a null Service pointer must be rejected without dereference, operation mutation, or process creation |\n\nThe fake Runtime is linked only into the deterministic driver test executable. The real-process
+The fake Runtime is linked only into the deterministic driver test executable. The real-process
 suite remains separate and verifies the operating-system boundary that a fake cannot prove.
 
 ### Isolated integration scenarios
@@ -112,15 +113,18 @@ The current `main` baseline `a862ed8` includes the Registry public-structure har
 socket/frame fixes. A complete set of five repository workflows completed successfully on this
 baseline (CI, static analysis, sanitizers, Arch Linux Rolling, and musl distro).
 
-This branch adds `test-service-driver-contracts`. Its current CI build completed under GCC Debug,
-GCC Release, and Clang Debug; each ran 21 suites, with 20 passing and only the new
-`service-driver-contracts` suite failing. The failure is the isolated null-Service reload case:
-the child does not exit normally, consistent with the unchecked dereference in
-`nx_service_instance_reload_begin()`. Existing suites, including Registry shape and IPC
-lifecycle, pass in those runs. Sanitizer and analyzer builds also completed, but their test steps
-fail on this same new contract test. The full musl matrix is still running.
+This branch adds `test-service-driver-contracts`. On the unfixed tree the new suite fails as
+intended: the isolated null-Service reload child dies from `SIGSEGV` (signal 11), because
+`nx_service_instance_reload_begin()` read `instance->service->current` before checking that the
+Service pointer is bound. `start_begin`, `stop_begin`, `cancel`, and `poll_exit` already guard
+that pointer, so the reload path was the only entry point with the gap.
 
-Treat the branch as intentionally failing pending the production fix. Do not weaken the assertion.
+The production fix in this branch adds the same `instance->service == nullptr` guard to the
+existing argument-validation block, so a rejected reload leaves `operation`, `generation`,
+`job_stage`, and the Service state untouched and creates no process. With the fix, a GCC 13.3
+Debug build runs all 21 suites green, and an `address,undefined` build also runs 21/21 with no
+sanitizer report; `-fanalyzer` reports nothing on the changed unit. The repository CI matrix on
+the pull request head remains the authority for the full libc/toolchain coverage.
 
 ## Execution
 
