@@ -22,12 +22,14 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-registry-shape-contracts` | Reject oversized command argument counts, unterminated fixed-size dependency names, malformed dependency counts before traversal, and malformed merge destinations without mutation |
 | `test-ipc-protocol` | Request/response framing, embedded-NUL rejection, numeric overflow, token validation, length bounds, and malformed frames |
 | `test-ipc-server` | Real Unix stream socket, peer credentials, multiple clients per poll, slow-client isolation, socket collisions, malformed frames, and partial disconnects |
+| `test-ipc-lifecycle` | Unix socket path length boundaries, cleanup after open, client connection errors, and response framing boundaries |
 | `test-runtime-process` | Real spawn/exec failure, process identity, adopt, signal/reap lifecycle, stale/invalid handle rejection without consuming another child, process groups, and PID files |
 | `test-cgroup` | cgroup create/attach/empty/kill behavior, attach failures, and strict pre-existing-directory ownership preservation and path-traversal rejection |
 | `test-notify` | Real Unix datagram socket, sender identity, exact READY field boundaries, multiline readiness, permissions, and cleanup |
 | `test-service-driver` | Real-process start/stop, TERM-to-KILL process-group escalation, hooks, oneshot, reload, and cancellation |
 | `test-service-driver-deterministic` | Driver state progression using a controllable fake Runtime, immediate child exit, duplicate start rejection, cancellation, stop-post hook failure isolation, and hook-timeout reap ownership |
 | `test-service-driver-contracts` | Reload argument rejection and atomicity; a null Service pointer must be rejected without dereference, operation mutation, or process creation; a forking-start readiness timeout must retain process ownership through termination and reap |
+| `test-manager-arbitration` | Manager request arbitration, reconnect-generation gates, multi-dependent coordination, and dependency-failure convergence; intentionally white-box and complemented by the real-Manager black-box scenario |
 
 The fake Runtime is linked only into the deterministic driver test executable. The real-process
 suite remains separate and verifies the operating-system boundary that a fake cannot prove.
@@ -50,6 +52,7 @@ root. Scenario fixtures and assertions live together:
 | `stop-post-hook` | ExecStopPost execution after stop and failure isolation from stop result |
 | `manager-shutdown` | SIGTERM shutdown must stop active Units and run their stop hooks |
 | `start-wait-contract` | A start request still in STARTING at its synchronous wait deadline must report timeout, not success; the Unit can then finish starting and be stopped normally |
+| `blackbox-arbitration` | Real Manager + nx-ctl + OS processes: STARTING cancellation, STOPPING last-request-wins, queued restart, multiple dependents reconnecting to a shared dependency generation, and a later failed Requires entry not masked by an earlier STARTING dependency |
 
 The original `integration.sh` remains as a broad end-to-end regression test while the scenario
 suite grows. New scenarios must not depend on state left by another scenario.
@@ -70,66 +73,35 @@ suite grows. New scenarios must not depend on state left by another scenario.
 - Keep each source file below the project limit of 650 lines. Graph adversarial capacity tests live in a separate executable so boundary coverage does not inflate the main graph test file.
 - Fuzzing is intentionally deferred until the planned product features are implemented.
 
-## Known contract failures awaiting production fixes
+## Known validation gaps
 
-The following strict assertions are intentional and must not be weakened to make the current
-implementation pass:
+The current test suite deliberately separates white-box component tests from black-box Manager
+scenarios. The latter invoke the real `nx-manager` and `nx-ctl`, use real child processes and
+Unix sockets, and assert only externally observable state and effects. Internal-field assertions
+remain useful for precise state-machine invariants, but they are not counted as black-box coverage.
 
-1. An `ExecStartPre` spawn or exit failure must leave the Service in `FAILED` with
-   `NX_FAILURE_START`.
-2. Notify readiness must recognize the exact `READY=1` field; substring matching must not accept
-   `NOT_READY=1`.
-3. The documented `ExecStopPost` hook must execute after stop completion, while its failure must
-   not change the completed stop result.
-4. PID-file parsing must reject values outside the representable `int` PID range.
-5. Public C headers must declare their functions with C linkage when included from C++.
-6. Manager shutdown must stop active Units before releasing Manager-owned resources.
-7. `nx_unit_registry_add()` must reject command argument counts above `NX_UNIT_ARGV_MAX`
-   before storing a malformed command in the Registry.
-8. Registry definition validation must reject dependency names without a NUL terminator inside
-   their fixed-size `NX_UNIT_NAME_MAX` field.
-9. `nx_unit_registry_validate_deps()` must validate Registry and dependency counts before
-   traversing any fixed-size dependency arrays.
-10. `nx_unit_registry_merge()` must validate the destination Registry shape before searching it
-    or adding entries, and must leave it unchanged when the destination is malformed.
-11. Registry definition validation must validate the contents of `Before` names just as it
-    validates `Requires`, `Wants`, and `After` names.
-12. `nx_runtime_reap()` must reject non-positive PIDs and stale process identities before calling
-    `waitpid()`, so an invalid handle cannot reap an unrelated child or consume the real handle's
-    exit status.
-13. A forking service whose launcher does not exit before the readiness deadline must not drop
-    the launcher process handle before termination and reaping; timeout cleanup must not orphan
-    a live child or leave an unreaped child behind.
-14. A hook timeout must not clear `hook_active` or finish the asynchronous job merely because
-    SIGKILL was sent; the hook process handle remains owned until a reap result confirms exit.
+Known limits that must not be overstated:
 
-These are production-contract items, not allowances for weakening tests. The implementation owner
-should record the corresponding fixes in Issue #2; the test suite retains the strict regression
-assertions.
+1. `test-cgroup` uses a temporary filesystem tree to test path validation, ownership, and error
+   handling. It does **not** prove operation inside a genuinely delegated cgroup v2 subtree.
+2. The current real-Manager scenario set is still smaller than the component suite. In particular,
+   delayed old-generation events racing a newly accepted generation need continued adversarial
+   coverage; the internal Operation tests alone do not prove the full Manager/OS interaction.
+3. Tests that require unavailable kernel facilities must report the capability boundary explicitly.
+   They must not silently return success or convert an unavailable prerequisite into a passing
+   assertion.
 
-The expanded deterministic suite also adds strict checks for IPC input containing embedded NUL
-bytes or overflowing numeric fields, and for preserving pre-existing cgroup directories. These
-checks must be reconciled with the implementation and documented ownership contract; they are not
-grounds for silently skipping or weakening the tests.
+The black-box arbitration scenario uses marker-file barriers to establish exact asynchronous
+boundaries. Polling is only used to observe a state or marker with a deadline; elapsed sleeps are
+not used as the correctness oracle. Background client exit statuses are checked explicitly.
 
 ## Verification status
 
-The current `main` baseline `a862ed8` includes the Registry public-structure hardening and IPC
-socket/frame fixes. A complete set of five repository workflows completed successfully on this
-baseline (CI, static analysis, sanitizers, Arch Linux Rolling, and musl distro).
-
-This branch adds `test-service-driver-contracts`. On the unfixed tree the new suite fails as
-intended: the isolated null-Service reload child dies from `SIGSEGV` (signal 11), because
-`nx_service_instance_reload_begin()` read `instance->service->current` before checking that the
-Service pointer is bound. `start_begin`, `stop_begin`, `cancel`, and `poll_exit` already guard
-that pointer, so the reload path was the only entry point with the gap.
-
-The production fix in this branch adds the same `instance->service == nullptr` guard to the
-existing argument-validation block, so a rejected reload leaves `operation`, `generation`,
-`job_stage`, and the Service state untouched and creates no process. With the fix, a GCC 13.3
-Debug build runs all 21 suites green, and an `address,undefined` build also runs 21/21 with no
-sanitizer report; `-fanalyzer` reports nothing on the changed unit. The repository CI matrix on
-the pull request head remains the authority for the full libc/toolchain coverage.
+The reviewed `main` baseline is `00ef6fedb9473fa7c4f4e79585fe61e95b7d4849`. Its five repository
+workflows (CI, static analysis, sanitizers, Arch Linux Rolling, and musl distro) completed
+successfully. This branch adds stricter integration assertions and a new real-Manager black-box
+scenario. The branch's own CI is the authority for build and runtime verification; do not infer
+that it has passed from the main baseline.
 
 ## Execution
 

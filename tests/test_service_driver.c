@@ -375,12 +375,11 @@ static void test_mixed_keeps_ownership_after_main_exits(void)
     NX_CHECK(nx_service_instance_stop_begin(&instance, &stop) == NX_STATUS_OK);
     NX_CHECK(drive_stop(&instance, 3000));
 
-    /* Invariant: never report a finished stop while the owned group is still
-     * alive; if it survives the grace window the handle must stay owned. */
-    NX_CHECK(!nx_runtime_group_alive(process_group) || instance.pgid > 0);
-    if (service.current == NX_SERVICE_STOPPED) {
-        NX_CHECK(!nx_runtime_group_alive(process_group));
-    }
+    /* A completed stop is a public lifecycle boundary: the owned group must
+     * be gone, not merely accompanied by a stale positive pgid field. */
+    NX_CHECK(service.current == NX_SERVICE_STOPPED);
+    NX_CHECK(!instance.has_process);
+    NX_CHECK(!nx_runtime_group_alive(process_group));
 }
 
 int main(void)

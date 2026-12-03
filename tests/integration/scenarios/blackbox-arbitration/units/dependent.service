@@ -1,0 +1,6 @@
+[Unit]
+Requires=a-slow z-broken
+After=a-slow z-broken
+[Service]
+Type=simple
+ExecStart=/bin/sleep 300
