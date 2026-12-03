@@ -81,7 +81,7 @@ expect_state() {
         sleep 0.1
     done
     echo "${unit} did not reach ${state}" >&2
-    "${CTL}" --socket "${NX_SOCKET_PATH}" status "${unit}" >&2 || true
+    "${CTL}" --socket "${NX_SOCKET_PATH}" status "${unit}" >&2
     exit 1
 }
 
@@ -101,8 +101,22 @@ expect_state app STOPPED
 check "${CTL}" --socket "${NX_SOCKET_PATH}" stop base
 expect_state base STOPPED
 
-"${CTL}" --socket "${NX_SOCKET_PATH}" start fail || true
-"${CTL}" --socket "${NX_SOCKET_PATH}" inspect fail || true
+failure_output="${ROOT}/failure-start.out"
+if "${CTL}" --socket "${NX_SOCKET_PATH}" start fail >"${failure_output}" 2>&1; then
+    echo "failing service start unexpectedly succeeded" >&2
+    cat "${failure_output}" >&2
+    exit 1
+else
+    failure_status=$?
+fi
+if [ "${failure_status}" -ne 1 ]; then
+    echo "failing service start returned ${failure_status}, expected 1" >&2
+    cat "${failure_output}" >&2
+    exit 1
+fi
+grep "state=FAILED" "${failure_output}" >/dev/null
+inspection=$("${CTL}" --socket "${NX_SOCKET_PATH}" inspect fail)
+printf "%s\n" "${inspection}" | grep "state=FAILED" >/dev/null
 expect_state fail FAILED
 if ! "${CTL}" --socket "${NX_SOCKET_PATH}" failures | grep "failed=fail" >/dev/null; then
     echo "failure list missing" >&2
