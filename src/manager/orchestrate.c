@@ -739,6 +739,12 @@ nx_status nx_manager_restart_unit(nx_manager_control *control, nx_unit *unit)
     if (control == nullptr || unit == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
+    if (unit->instance.generation_counter == UINT64_MAX) {
+        /* A restart always needs at least one new lifecycle generation (and a
+         * new one per stop/start leg). Refuse before marking intent or taking
+         * any dependent down: an impossible request must not have side effects. */
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
     switch (unit->service.current) {
     case NX_SERVICE_STOPPED:
     case NX_SERVICE_FAILED:
