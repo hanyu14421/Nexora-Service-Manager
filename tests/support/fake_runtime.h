@@ -1,6 +1,7 @@
 #ifndef NX_TEST_FAKE_RUNTIME_H
 #define NX_TEST_FAKE_RUNTIME_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 void nx_fake_runtime_reset(void);
