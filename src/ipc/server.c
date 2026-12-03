@@ -36,6 +36,10 @@ nx_ipc_code nx_ipc_server_open(nx_ipc_server *server, const char *socket_path)
     if (strlen(socket_path) >= sizeof server->path) {
         return NX_IPC_ERR_BAD_REQUEST;
     }
+    /* sun_path 只有 108 字节（平台相关），超长路径必须在 memcpy 之前拒绝 */
+    if (strlen(socket_path) > sizeof(((struct sockaddr_un *)0)->sun_path) - 1) {
+        return NX_IPC_ERR_BAD_REQUEST;
+    }
 
     server->fd = -1;
     server->path[0] = '\0';
@@ -181,6 +185,8 @@ nx_ipc_code nx_ipc_server_poll(nx_ipc_server *server, int timeout_ms, int max_co
             }
             accepted++;
             (void)fcntl(client_fd, F_SETFD, FD_CLOEXEC);
+            /* 客户端 fd 必须非阻塞：nx_reject/nx_write_response 的写截止时间才真正生效 */
+            (void)fcntl(client_fd, F_SETFL, O_NONBLOCK);
             if (!nx_peer_allowed(client_fd)) {
                 nx_reject(client_fd, NX_IPC_ERR_PERMISSION, "peer uid not permitted");
                 (void)close(client_fd);

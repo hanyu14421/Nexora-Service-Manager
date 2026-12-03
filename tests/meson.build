@@ -64,6 +64,12 @@ test_ipc_server = executable(
   dependencies: [nx_ipc_dep],
 )
 
+test_ipc_lifecycle = executable(
+  'test-ipc-lifecycle',
+  'test_ipc_lifecycle.c',
+  dependencies: [nx_ipc_dep],
+)
+
 test_service_driver = executable(
   'test-service-driver',
   'test_service_driver.c',
@@ -119,6 +125,7 @@ test('runtime-process', test_runtime_process, timeout: 10)
 test('cgroup', test_cgroup, timeout: 10)
 test('notify', test_notify, timeout: 10)
 test('ipc-server', test_ipc_server, timeout: 10)
+test('ipc-lifecycle', test_ipc_lifecycle, timeout: 10)
 test('service-driver', test_service_driver, timeout: 15)
 test('service-driver-deterministic', test_service_driver_deterministic, timeout: 10)
 test(

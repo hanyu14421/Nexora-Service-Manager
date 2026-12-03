@@ -108,9 +108,45 @@ static bool nx_parse_timeout(const char *token, int32_t *out)
     return true;
 }
 
+/* 帧内文本必须是单行：控制字符来自上层错误串时必须被压平成空格 */
+static void nx_copy_sanitized(const void *src, size_t src_cap, char *dst, size_t dst_cap)
+{
+    const char *text = src;
+    size_t limit = src_cap;
+    for (size_t i = 0; i < src_cap; ++i) {
+        if (text[i] == '\0') {
+            limit = i;
+            break;
+        }
+    }
+    size_t used = 0;
+    for (size_t i = 0; i < limit && used + 1 < dst_cap; ++i) {
+        const unsigned char c = (unsigned char)text[i];
+        dst[used++] = (c < 0x20 || c == 0x7f) ? ' ' : (char)c;
+    }
+    dst[used] = '\0';
+}
+
+static bool nx_field_framing_ok(const char *value, size_t cap)
+{
+    for (size_t i = 0; i < cap; ++i) {
+        const unsigned char c = (unsigned char)value[i];
+        if (c == '\0') {
+            return true;
+        }
+        if (c <= 0x20 || c == 0x7f) {
+            return false;
+        }
+    }
+    return true;
+}
+
 int nx_ipc_format_request(const nx_ipc_request *req, char *out, size_t cap)
 {
     if (req == nullptr || out == nullptr || cap == 0) {
+        return -1;
+    }
+    if (!nx_field_framing_ok(req->unit, sizeof req->unit)) {
         return -1;
     }
     const char *unit = req->unit[0] != '\0' ? req->unit : "-";
@@ -189,12 +225,16 @@ int nx_ipc_format_response(const nx_ipc_response *resp, char *out, size_t cap)
     if (resp == nullptr || out == nullptr || cap == 0) {
         return -1;
     }
+    char message[NX_IPC_MESSAGE_MAX];
+    char payload[NX_IPC_PAYLOAD_MAX];
+    nx_copy_sanitized(resp->message, sizeof resp->message, message, sizeof message);
+    nx_copy_sanitized(resp->payload, sizeof resp->payload, payload, sizeof payload);
     int written = 0;
     if (resp->code == NX_IPC_OK) {
-        written = snprintf(out, cap, "%s OK %s\n", NX_IPC_VERSION_TOKEN, resp->payload);
+        written = snprintf(out, cap, "%s OK %s\n", NX_IPC_VERSION_TOKEN, payload);
     } else {
         written = snprintf(out, cap, "%s ERR %d %s\n", NX_IPC_VERSION_TOKEN,
-                           (int)resp->code, resp->message);
+                           (int)resp->code, message);
     }
     if (written < 0 || (size_t)written >= cap) {
         return -1;

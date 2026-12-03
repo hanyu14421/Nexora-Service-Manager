@@ -74,6 +74,11 @@ nx_ipc_code nx_ipc_client_call(const char *socket_path, const nx_ipc_request *re
     if (socket_path == nullptr || req == nullptr || out == nullptr || timeout_ms <= 0) {
         return NX_IPC_ERR_BAD_REQUEST;
     }
+    /* 与 server 一致：路径必须装得进 sun_path，否则 memcpy 直接越界 */
+    if (socket_path[0] == '\0' ||
+        strlen(socket_path) > sizeof(((struct sockaddr_un *)0)->sun_path) - 1) {
+        return NX_IPC_ERR_BAD_REQUEST;
+    }
 
     char line[NX_IPC_MAX_LINE];
     const int length = nx_ipc_format_request(req, line, sizeof line);
