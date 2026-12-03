@@ -161,6 +161,15 @@ static void test_generation_accounting_across_operations(void)
     NX_CHECK(op.generation == 2);
     NX_CHECK(op.kind == NX_OP_KIND_STOP);
 
+    static const nx_operation_phase stop_tail[] = {
+        NX_PHASE_EXEC_STOP, NX_PHASE_SEND_TERM, NX_PHASE_WAIT_EXIT, NX_PHASE_SEND_KILL,
+        NX_PHASE_REAP, NX_PHASE_RELEASE, NX_PHASE_STOP_COMPLETE,
+    };
+    for (size_t i = 0; i < sizeof stop_tail / sizeof stop_tail[0]; ++i) {
+        NX_CHECK(nx_operation_advance(&op, stop_tail[i]) == NX_STATUS_OK);
+    }
+    NX_CHECK(nx_operation_is_terminal(&op));
+
     NX_CHECK(nx_operation_begin(&op, NX_OP_KIND_RELOAD, &generation) == NX_STATUS_OK);
     NX_CHECK(generation == 2);
     NX_CHECK(op.generation == 2);
