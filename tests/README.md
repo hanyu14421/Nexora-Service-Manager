@@ -92,9 +92,12 @@ implementation pass:
     traversing any fixed-size dependency arrays.
 11. `nx_unit_registry_merge()` must validate the destination Registry shape before searching it
     or adding entries, and must leave it unchanged when the destination is malformed.
-12. `nx_runtime_reap()` must reject non-positive PIDs and stale process identities before calling
+12. Registry definition validation must validate the contents of `Before` names just as it
+    validates `Requires`, `Wants`, and `After` names.
+13. `nx_runtime_reap()` must reject non-positive PIDs and stale process identities before calling
     `waitpid()`, so an invalid handle cannot reap an unrelated child or consume the real handle's
     exit status.
+
 
 These are production-contract items, not allowances for weakening tests. The implementation owner
 should record the corresponding fixes in Issue #2; the test suite retains the strict regression
