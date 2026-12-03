@@ -1,3 +1,5 @@
+[Unit]
+Before=z-broken
 [Service]
 Type=simple
 ExecStartPre=/bin/sh @NX_TEST_ROOT@/units/dependency-gate.sh
