@@ -98,6 +98,29 @@ static void test_kill_fallback_on_empty_group(void)
     NX_CHECK(rmdir(root) == 0);
 }
 
+static void test_cgroup_names_cannot_escape_the_managed_root(void)
+{
+    char root[] = "/tmp/nx-cgroup-path-XXXXXX";
+    NX_CHECK(mkdtemp(root) != nullptr);
+    NX_CHECK(setenv("NX_CGROUP_ROOT", root, 1) == 0);
+
+    char path[384] = {0};
+    NX_CHECK(nx_cgroup_create("../escape", path, sizeof path) == NX_ERR_INVALID_ARGUMENT);
+
+    char escaped[320];
+    (void)snprintf(escaped, sizeof escaped, "%s/escape", root);
+    NX_CHECK(access(escaped, F_OK) != 0);
+
+    NX_CHECK(nx_cgroup_create("nested/name", path, sizeof path) == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(nx_cgroup_create("/absolute", path, sizeof path) == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(nx_cgroup_create("..", path, sizeof path) == NX_ERR_INVALID_ARGUMENT);
+
+    char base[256];
+    (void)snprintf(base, sizeof base, "%s/nexora", root);
+    NX_CHECK(rmdir(base) == 0);
+    NX_CHECK(rmdir(root) == 0);
+}
+
 static void test_preexisting_cgroup_is_not_claimed_or_removed(void)
 {
     char root[] = "/tmp/nx-cgroup-owned-XXXXXX";
@@ -171,6 +194,7 @@ int main(void)
     test_kill_fallback_on_empty_group();
     test_invalid_arguments();
     test_preexisting_cgroup_is_not_claimed_or_removed();
+    test_cgroup_names_cannot_escape_the_managed_root();
     test_attach_requires_existing_control_file();
     return nx_test_result();
 }
