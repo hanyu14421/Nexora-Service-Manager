@@ -4,7 +4,9 @@ CTL=$1
 ctl() { "${CTL}" --socket "${NX_SOCKET_PATH}" "$@"; }
 
 start_output="${NX_TEST_ROOT}/restart-always-start.out"
-if ! ctl start short >"${start_output}" 2>&1; then
+if ctl start short >"${start_output}" 2>&1; then
+    :
+else
     start_status=$?
     echo "Restart=always initial start returned ${start_status}" >&2
     cat "${start_output}" >&2
