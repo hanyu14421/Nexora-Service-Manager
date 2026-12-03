@@ -108,10 +108,19 @@ grounds for silently skipping or weakening the tests.
 
 ## Verification status
 
-The `main` baseline at `8f79dc9` completed all five repository workflows successfully (CI,
-static analysis, sanitizers, Arch Linux Rolling, and musl distro). The registry-shape suite added
-on this branch has not yet completed a build or test run; treat this branch as unverified until
-the complete matrix passes. A successful configure or build alone is not a passing test suite.
+The current `main` baseline `a862ed8` includes the Registry public-structure hardening and IPC
+socket/frame fixes. A complete set of five repository workflows completed successfully on this
+baseline (CI, static analysis, sanitizers, Arch Linux Rolling, and musl distro).
+
+This branch adds `test-service-driver-contracts`. Its current CI build completed under GCC Debug,
+GCC Release, and Clang Debug; each ran 21 suites, with 20 passing and only the new
+`service-driver-contracts` suite failing. The failure is the isolated null-Service reload case:
+the child does not exit normally, consistent with the unchecked dereference in
+`nx_service_instance_reload_begin()`. Existing suites, including Registry shape and IPC
+lifecycle, pass in those runs. Sanitizer and analyzer builds also completed, but their test steps
+fail on this same new contract test. The full musl matrix is still running.
+
+Treat the branch as intentionally failing pending the production fix. Do not weaken the assertion.
 
 ## Execution
 
