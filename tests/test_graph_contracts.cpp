@@ -212,7 +212,7 @@ static void expect_validate_rejects_invalid_counts(nx_unit_registry *registry)
 {
     char error[128] = {0};
     NX_CHECK(nx_graph_validate(registry, error, sizeof error) == NX_ERR_INVALID_ARGUMENT);
-    NX_CHECK(error[0] != '\\0');
+    NX_CHECK(error[0] != '\0');
 }
 
 static void test_validate_rejects_negative_and_oversized_counts_for_all_fields(void)
