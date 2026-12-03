@@ -101,6 +101,9 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 - `User`/`Group` 在加载期解析为数字身份并拒绝未知账号；root 下先 `initgroups` 再 `setgid`、`setuid`，
   非 root 仅允许切换到当前身份，否则子进程 exec 前失败并回报 `START_FAILED`。
 - 显式启动依赖不会因为启动者停止而自动停止；但停止被依赖者会先停所有未停止的依赖者。
+- 等待依赖重启的依赖者（`reconnect_after` 非空）如果等到的是 `FAILED`，不会永久挂起：清除重连标记并按
+  `DEPENDENCY_FAILED` 进入 `FAILED(START)`；显式停止被依赖者时，已停着等待重连的依赖者也会被取消排队
+  （清 `start/restart` 意图与重连标记，`desired` 置回 `STOPPED`）。
 - `After`/`Before` 只表达启动顺序，不隐含启动需求；`Before` 与 `After` 共同参与依赖闭包内的拓扑排序。
 - 不实现 `PartOf`/`BindsTo`/激活引用计数/多激活来源。需要共享依赖时，各依赖者各自持有
   强包含关系，停止共享依赖会停掉全部依赖者，这是本模型的明确取舍。
