@@ -528,7 +528,16 @@ nx_status nx_manager_start_unit(nx_manager_control *control, nx_unit *unit)
         return NX_ERR_ILLEGAL_TRANSITION;
     }
     if (unit->service.current == NX_SERVICE_FAILED) {
-        return NX_ERR_ILLEGAL_TRANSITION;
+        /* Explicit start on a failed unit is a retry request: it is accepted
+         * only after the failed instance released every resource, and it still
+         * goes through the start-limit budget. */
+        const nx_status reset = nx_manager_reset_failed(control, unit);
+        if (reset != NX_STATUS_OK) {
+            return reset;
+        }
+        if (unit->service.current == NX_SERVICE_FAILED) {
+            return NX_ERR_CLEANUP_PENDING;
+        }
     }
     const nx_status status = nx_mark_start_closure(control, unit);
     if (status != NX_STATUS_OK) {
@@ -651,10 +660,14 @@ nx_status nx_manager_restart_unit(nx_manager_control *control, nx_unit *unit)
     }
     switch (unit->service.current) {
     case NX_SERVICE_STOPPED:
-        return nx_manager_start_unit(control, unit);
     case NX_SERVICE_FAILED:
+        return nx_manager_start_unit(control, unit);
     case NX_SERVICE_STOPPING:
-        return NX_ERR_ILLEGAL_TRANSITION;
+        /* The stop in flight must finish first; the restart is merged into it
+         * instead of being rejected or interrupting the cleanup. */
+        unit->restart_intent = true;
+        unit->start_intent = false;
+        return NX_STATUS_OK;
     case NX_SERVICE_RUNNING:
     case NX_SERVICE_STARTING:
     default:

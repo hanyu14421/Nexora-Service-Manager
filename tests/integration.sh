@@ -55,6 +55,22 @@ After=base
 Type=simple
 ExecStart=/bin/sleep 300
 UNIT
+cat > "${ROOT}/units/linger.service" <<'UNIT'
+[Unit]
+Description=Lingering stop
+[Service]
+Type=simple
+ExecStart=/bin/sleep 300
+ExecStop=/bin/sleep 1
+UNIT
+cat > "${ROOT}/units/slow.service" <<'UNIT'
+[Unit]
+Description=Slow starter
+[Service]
+Type=simple
+ExecStartPre=/bin/sleep 2
+ExecStart=/bin/sleep 300
+UNIT
 cat > "${ROOT}/units/fail.service" <<'UNIT'
 [Service]
 Type=simple
@@ -126,6 +142,40 @@ expect_state app STOPPED
 check "${CTL}" --socket "${NX_SOCKET_PATH}" stop base
 expect_state base STOPPED
 
+# 仲裁：重复 start 必须幂等
+check "${CTL}" --socket "${NX_SOCKET_PATH}" start app
+expect_state app RUNNING
+check "${CTL}" --socket "${NX_SOCKET_PATH}" start app
+expect_state app RUNNING
+
+# 仲裁：STOPPING 中收到 start，应在停止完成后重新启动
+check "${CTL}" --socket "${NX_SOCKET_PATH}" start linger
+expect_state linger RUNNING
+"${CTL}" --socket "${NX_SOCKET_PATH}" stop linger >/dev/null 2>&1 &
+stop_pid=$!
+sleep 0.2
+check "${CTL}" --socket "${NX_SOCKET_PATH}" start linger
+expect_state linger RUNNING
+wait "${stop_pid}" || true
+
+# 仲裁：STOPPING 中收到 restart，合并为"停完再起"，不得拒绝
+"${CTL}" --socket "${NX_SOCKET_PATH}" stop linger >/dev/null 2>&1 &
+stop_pid=$!
+sleep 0.2
+check "${CTL}" --socket "${NX_SOCKET_PATH}" restart linger
+expect_state linger RUNNING
+wait "${stop_pid}" || true
+check "${CTL}" --socket "${NX_SOCKET_PATH}" stop linger
+expect_state linger STOPPED
+
+# 仲裁：STARTING 中收到 stop，必须受控取消并回到 STOPPED
+"${CTL}" --socket "${NX_SOCKET_PATH}" start slow >/dev/null 2>&1 &
+start_pid=$!
+sleep 0.3
+check "${CTL}" --socket "${NX_SOCKET_PATH}" stop slow
+expect_state slow STOPPED
+wait "${start_pid}" || true
+
 failure_output="${ROOT}/failure-start.out"
 if "${CTL}" --socket "${NX_SOCKET_PATH}" start fail >"${failure_output}" 2>&1; then
     echo "failing service start unexpectedly succeeded" >&2
@@ -140,6 +190,18 @@ if [ "${failure_status}" -ne 1 ]; then
     exit 1
 fi
 grep "state=FAILED" "${failure_output}" >/dev/null
+# 仲裁：FAILED 上的显式 start 视为重试，仍受清理与限流约束
+gen_before=$("${CTL}" --socket "${NX_SOCKET_PATH}" inspect fail | sed -nE 's/.*gen=([0-9]+).*/\1/p')
+if "${CTL}" --socket "${NX_SOCKET_PATH}" start fail >/dev/null 2>&1; then
+    echo "retry of failing service unexpectedly succeeded" >&2
+    exit 1
+fi
+gen_after=$("${CTL}" --socket "${NX_SOCKET_PATH}" inspect fail | sed -nE 's/.*gen=([0-9]+).*/\1/p')
+if [ "${gen_before}" = "${gen_after}" ]; then
+    echo "retry did not start a new generation" >&2
+    exit 1
+fi
+expect_state fail FAILED
 inspection=$("${CTL}" --socket "${NX_SOCKET_PATH}" inspect fail)
 printf "%s\n" "${inspection}" | grep "state=FAILED" >/dev/null
 expect_state fail FAILED
