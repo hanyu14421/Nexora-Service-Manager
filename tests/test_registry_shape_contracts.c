@@ -84,7 +84,7 @@ static void test_add_rejects_invalid_before_name(void)
 
     NX_CHECK(status == NX_ERR_INVALID_ARGUMENT);
     NX_CHECK(registry.count == 0);
-    NX_CHECK(error[0] != '\\0');
+    NX_CHECK(error[0] != '\0');
 }
 
 static void test_validate_deps_checks_shape_before_reading_dependency_arrays(void)
