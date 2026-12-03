@@ -46,7 +46,7 @@ root. Scenario fixtures and assertions live together:
 | `restart-always` | Restart=always behavior after clean process exits |
 | `service-control` | Reload, restart, try-restart, stop, and operation generation behavior |
 | `stop-post-hook` | ExecStopPost execution after stop and failure isolation from stop result |
-| `manager-shutdown` | SIGTERM shutdown must stop active Units before releasing Manager-owned resources |
+| `manager-shutdown` | SIGTERM shutdown must stop active Units and run their stop hooks |
 | `start-wait-contract` | A start request still in STARTING at its synchronous wait deadline must report timeout, not success; the Unit can then finish starting and be stopped normally |
 
 The original `integration.sh` remains as a broad end-to-end regression test while the scenario
