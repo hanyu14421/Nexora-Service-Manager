@@ -29,7 +29,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-service-driver` | Real-process start/stop, TERM-to-KILL process-group escalation, hooks, oneshot, reload, and cancellation |
 | `test-service-driver-deterministic` | Driver state progression using a controllable fake Runtime, immediate child exit, duplicate start rejection, cancellation, stop-post hook failure isolation, and hook-timeout reap ownership |
 | `test-service-driver-contracts` | Reload argument rejection and atomicity; a null Service pointer must be rejected without dereference, operation mutation, or process creation; a forking-start readiness timeout must retain process ownership through termination and reap |
-| `test-manager-arbitration` | Manager request arbitration, reconnect-generation gates, multi-dependent coordination, dependency-failure convergence, and atomic rejection at both generation exhaustion and the one-generation-remaining boundary; intentionally white-box and complemented by the real-Manager black-box scenario |
+| `test-manager-arbitration` | Manager request arbitration, reconnect-generation gates, multi-dependent coordination, and dependency-failure convergence; intentionally white-box and complemented by the real-Manager black-box scenario |\n| `test-manager-generation-budget` | Atomic rejection of a two-stage restart at `UINT64_MAX - 1`, preserving origin and dependent state, generation, operation, intents, and reconnect metadata |
 
 The fake Runtime is linked only into the deterministic driver test executable. The real-process
 suite remains separate and verifies the operating-system boundary that a fake cannot prove.
