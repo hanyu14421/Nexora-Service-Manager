@@ -360,8 +360,13 @@ static void test_dependency_closure_over_capacity_is_rejected_atomically(void)
         }
     }
 
-    const char *ordered[NX_GRAPH_MAX_DEPS] = {};
-    bool required[NX_GRAPH_MAX_DEPS] = {};
+    const char *const sentinel = "untouched";
+    const char *ordered[NX_GRAPH_MAX_DEPS];
+    bool required[NX_GRAPH_MAX_DEPS];
+    for (unsigned i = 0; i < NX_GRAPH_MAX_DEPS; ++i) {
+        ordered[i] = sentinel;
+        required[i] = true;
+    }
     unsigned count = 99;
     char error[128] = {0};
     const nx_status status = nx_graph_order_deps(
@@ -369,6 +374,181 @@ static void test_dependency_closure_over_capacity_is_rejected_atomically(void)
     NX_CHECK(status == NX_ERR_INVALID_ARGUMENT);
     NX_CHECK(count == 0);
     NX_CHECK(error[0] != '\0');
+    for (unsigned i = 0; i < NX_GRAPH_MAX_DEPS; ++i) {
+        NX_CHECK(ordered[i] == sentinel);
+        NX_CHECK(required[i]);
+    }
+}
+
+
+static void test_dependency_promotion_reaches_shared_transitive_closure(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+    nx_unit *root = add_unit(&registry, "root");
+    nx_unit *parent = add_unit(&registry, "parent");
+    nx_unit *shared = add_unit(&registry, "shared");
+    if (root == nullptr || parent == nullptr || shared == nullptr) {
+        return;
+    }
+
+    add_name(root->definition.wants, &root->definition.wants_count, "shared");
+    add_name(root->definition.requires_names, &root->definition.requires_count, "parent");
+    add_name(parent->definition.requires_names, &parent->definition.requires_count, "shared");
+
+    const char *ordered[NX_GRAPH_MAX_DEPS] = {};
+    bool required[NX_GRAPH_MAX_DEPS] = {};
+    unsigned count = 0;
+    char error[128] = {0};
+    NX_CHECK(nx_graph_order_deps(&registry, root, ordered, required, &count,
+                                 error, sizeof error) == NX_STATUS_OK);
+    NX_CHECK(count == 2);
+    for (unsigned i = 0; i < count; ++i) {
+        NX_CHECK(required[i]);
+    }
+}
+
+static void test_maximum_dependency_chain_is_ordered_completely(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+    nx_unit *root = add_unit(&registry, "root");
+    nx_unit *nodes[NX_GRAPH_MAX_DEPS] = {};
+    if (root == nullptr) {
+        return;
+    }
+
+    for (unsigned i = 0; i < NX_GRAPH_MAX_DEPS; ++i) {
+        char name[NX_UNIT_NAME_MAX];
+        (void)std::snprintf(name, sizeof name, "node%u", i);
+        nodes[i] = add_unit(&registry, name);
+        if (nodes[i] == nullptr) {
+            return;
+        }
+    }
+
+    add_name(root->definition.requires_names, &root->definition.requires_count, "node0");
+    for (unsigned i = 0; i + 1 < NX_GRAPH_MAX_DEPS; ++i) {
+        char next[NX_UNIT_NAME_MAX];
+        (void)std::snprintf(next, sizeof next, "node%u", i + 1);
+        add_name(nodes[i]->definition.requires_names,
+                 &nodes[i]->definition.requires_count, next);
+    }
+
+    const char *ordered[NX_GRAPH_MAX_DEPS] = {};
+    bool required[NX_GRAPH_MAX_DEPS] = {};
+    unsigned count = 0;
+    char error[128] = {0};
+    NX_CHECK(nx_graph_order_deps(&registry, root, ordered, required, &count,
+                                 error, sizeof error) == NX_STATUS_OK);
+    NX_CHECK(count == NX_GRAPH_MAX_DEPS);
+    for (unsigned i = 0; i < count; ++i) {
+        char expected[NX_UNIT_NAME_MAX];
+        (void)std::snprintf(expected, sizeof expected, "node%u",
+                            NX_GRAPH_MAX_DEPS - 1 - i);
+        NX_CHECK_STR(ordered[i], expected);
+        NX_CHECK(required[i]);
+    }
+}
+
+static void test_cycle_validation_at_full_registry_depth(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+    nx_unit *units[NX_UNIT_MAX] = {};
+
+    for (unsigned i = 0; i < NX_UNIT_MAX; ++i) {
+        char name[NX_UNIT_NAME_MAX];
+        (void)std::snprintf(name, sizeof name, "unit%02u", i);
+        units[i] = add_unit(&registry, name);
+        if (units[i] == nullptr) {
+            return;
+        }
+    }
+    for (unsigned i = 0; i < NX_UNIT_MAX; ++i) {
+        char next[NX_UNIT_NAME_MAX];
+        (void)std::snprintf(next, sizeof next, "unit%02u",
+                            (i + 1) % NX_UNIT_MAX);
+        add_name(units[i]->definition.requires_names,
+                 &units[i]->definition.requires_count, next);
+    }
+
+    char error[128] = {0};
+    NX_CHECK(nx_graph_validate(&registry, error, sizeof error) ==
+             NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(error[0] != '\0');
+}
+
+static void test_graph_order_rejects_null_error_buffer_safely(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+    nx_unit *root = add_unit(&registry, "root");
+    if (root == nullptr) {
+        return;
+    }
+
+    const char *ordered[NX_GRAPH_MAX_DEPS] = {};
+    bool required[NX_GRAPH_MAX_DEPS] = {};
+    unsigned count = 73;
+    const nx_status status = nx_graph_order_deps(
+        &registry, root, ordered, required, &count, nullptr, 1);
+    NX_CHECK(status == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(count == 73);
+}
+
+static void test_graph_order_zero_error_capacity_is_atomic(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+    nx_unit *root = add_unit(&registry, "root");
+    if (root == nullptr) {
+        return;
+    }
+
+    const char *const sentinel = "untouched";
+    const char *ordered[NX_GRAPH_MAX_DEPS];
+    bool required[NX_GRAPH_MAX_DEPS];
+    for (unsigned i = 0; i < NX_GRAPH_MAX_DEPS; ++i) {
+        ordered[i] = sentinel;
+        required[i] = true;
+    }
+    unsigned count = 91;
+    char error[1] = {'X'};
+    const nx_status status = nx_graph_order_deps(
+        &registry, root, ordered, required, &count, error, 0);
+    NX_CHECK(status == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(count == 91);
+    NX_CHECK(error[0] == 'X');
+    for (unsigned i = 0; i < NX_GRAPH_MAX_DEPS; ++i) {
+        NX_CHECK(ordered[i] == sentinel);
+        NX_CHECK(required[i]);
+    }
+}
+
+static void test_graph_validate_supports_absent_optional_error_buffer(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+    NX_CHECK(nx_graph_validate(&registry, nullptr, 0) == NX_STATUS_OK);
+}
+
+static void test_cycle_error_is_nul_terminated_when_truncated(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+    nx_unit *first = add_unit(&registry, "first");
+    nx_unit *second = add_unit(&registry, "second");
+    if (first == nullptr || second == nullptr) {
+        return;
+    }
+    add_name(first->definition.requires_names, &first->definition.requires_count, "second");
+    add_name(second->definition.requires_names, &second->definition.requires_count, "first");
+
+    char error[2] = {'X', 'X'};
+    NX_CHECK(nx_graph_validate(&registry, error, sizeof error) ==
+             NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(error[1] == '\0');
 }
 
 static void test_invalid_arguments(void)
@@ -391,6 +571,13 @@ int main()
     test_multilevel_shared_dependency_and_registration_order();
     test_dependency_closure_exactly_at_capacity();
     test_dependency_closure_over_capacity_is_rejected_atomically();
+    test_dependency_promotion_reaches_shared_transitive_closure();
+    test_maximum_dependency_chain_is_ordered_completely();
+    test_cycle_validation_at_full_registry_depth();
+    test_graph_order_rejects_null_error_buffer_safely();
+    test_graph_order_zero_error_capacity_is_atomic();
+    test_graph_validate_supports_absent_optional_error_buffer();
+    test_cycle_error_is_nul_terminated_when_truncated();
     test_indirect_requires_cycle_is_rejected();
     test_requires_cycle_is_rejected();
     test_ordering_cycle_is_rejected();

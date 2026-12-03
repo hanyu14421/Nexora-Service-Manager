@@ -12,7 +12,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 |---|---|
 | `test-state-machine` | Complete documented state/event legality matrix, transition atomicity, cleanup guards, invalid enum/state/desired/failure values, and explicit side-effect contract cases |
 | `test-operation` | Operation phase sequences, terminal states, rejection atomicity, stale-generation checks, and cross-operation generation accounting |
-| `test-graph` | Multi-level and shared Requires/Wants closure, exact/over-capacity dependency closure, deterministic ready-queue ordering, Before/After ordering, registration-order-independent tie-breaking, and direct/indirect dependency cycles |
+| `test-graph` | Multi-level and shared Requires/Wants closure and requiredness promotion, exact/over-capacity dependency closure, maximum-depth chains and cycles, deterministic ready-queue ordering, Before/After ordering, registration-order-independent tie-breaking, API null/zero diagnostic-buffer boundaries, output atomicity, and truncated diagnostic termination |
 | `test-public-abi` | C++ inclusion and linking against the public C API headers |
 | `test-unit-parser` | Service-file parsing, CRLF/blank lines, service types, EnvironmentFile precedence, command bounds, malformed/empty files, and atomic directory loading |
 | `test-registry` | Definition validation, owned-pointer rebinding, duplicate rejection, dependency validation, and atomic merge |

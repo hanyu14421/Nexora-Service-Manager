@@ -190,7 +190,8 @@ nx_status nx_graph_order_deps(const nx_unit_registry *registry, const nx_unit *u
                               char *error, size_t error_cap)
 {
     if (registry == nullptr || unit == nullptr || ordered == nullptr ||
-        required == nullptr || count == nullptr || error_cap == 0) {
+        required == nullptr || count == nullptr || error == nullptr ||
+        error_cap == 0) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     error[0] = '\0';
