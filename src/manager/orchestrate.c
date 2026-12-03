@@ -439,8 +439,15 @@ static void nx_step_jobs(nx_manager_control *control)
             !nx_service_instance_job_pending(instance)) {
             /* A failed operation can leave owned resources behind; the cleanup
              * must keep progressing without any job to step. */
-            if (unit->service.cleanup_pending ||
+            if (unit->service.current == NX_SERVICE_RUNNING &&
                 nx_service_instance_owns_resources(instance)) {
+                /* A running unit owns its process on purpose; only an orphan
+                 * hook (e.g. from a failed reload) may be collected here. */
+                (void)nx_service_instance_hook_cleanup_step(instance);
+            }
+            if (unit->service.cleanup_pending ||
+                (unit->service.current != NX_SERVICE_RUNNING &&
+                 nx_service_instance_owns_resources(instance))) {
                 (void)nx_manager_cleanup_if_idle(unit);
             }
             continue;
@@ -835,6 +842,7 @@ void nx_manager_shutdown(nx_manager_control *control)
             nx_cgroup_release(unit, nullptr);
         }
     }
+    control->shutdown_unresolved = unresolved;
     if (unresolved > 0) {
         fprintf(stderr, "nx-manager: shutdown finished with %u unit(s) still owning "
                         "resources; the manager exits without claiming they were cleaned\n",
