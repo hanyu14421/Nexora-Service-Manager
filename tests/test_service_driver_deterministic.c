@@ -2,6 +2,7 @@
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <time.h>
 
 #include <nx/instance.h>
 
@@ -400,6 +401,38 @@ static void test_stop_cancels_pre_hook_and_reaps_it(void)
     NX_CHECK(nx_fake_runtime_last_signal() == SIGKILL);
 }
 
+
+static void test_hook_timeout_retains_ownership_until_reaped(void)
+{
+    nx_service service;
+    nx_service_instance instance;
+    init_instance(&service, &instance);
+
+    nx_start_params start = start_params(NX_SVC_TYPE_SIMPLE);
+    start.exec_start_pre = &hook_command;
+    start.ready_timeout_ms = 1;
+    NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
+    NX_CHECK(instance.hook_active);
+    NX_CHECK(nx_fake_runtime_spawn_count() == 1);
+
+    nx_fake_runtime_hold_reap_after_signal(true);
+    const struct timespec pause = {0, 5 * 1000000L};
+    (void)nanosleep(&pause, nullptr);
+
+    /* SIGKILL is a request; it is not proof that wait/reap has completed. */
+    NX_CHECK(!nx_service_instance_start_step(&instance));
+    NX_CHECK(service.current == NX_SERVICE_FAILED);
+    NX_CHECK(instance.hook_active);
+    NX_CHECK(nx_service_instance_job_pending(&instance));
+    NX_CHECK(nx_fake_runtime_last_signal() == SIGKILL);
+
+    nx_fake_runtime_hold_reap_after_signal(false);
+    NX_CHECK(nx_service_instance_start_step(&instance));
+    NX_CHECK(!instance.hook_active);
+    NX_CHECK(!nx_service_instance_job_pending(&instance));
+    NX_CHECK(nx_operation_is_terminal(&instance.operation));
+}
+
 int main(void)
 {
     test_simple_start_stop_is_deterministic();
@@ -418,5 +451,6 @@ int main(void)
     test_stop_hook_failure_does_not_skip_cleanup();
     test_reload_does_not_advance_generation();
     test_stop_cancels_pre_hook_and_reaps_it();
+    test_hook_timeout_retains_ownership_until_reaped();
     return nx_test_result();
 }
