@@ -46,7 +46,13 @@
 - 同一 Unit 同一时刻只有一个操作在跑（`operation` 非终态），由 Manager 串行推进，不存在并发交错。
 - 每次操作 `generation+1`；退出、清理、钩子结果都带代次校验，旧代次只被丢弃。
 - 重复 START/RUNNING、重复 STOP/STOPPING 是幂等；冲突请求（STARTING 收到 STOP、
-  STOPPING 收到 START）按第 2 节表处理，不新开第二个操作。
+  STOPPING 收到 START/RESTART）按第 2 节表处理，不新开第二个操作。
+- 仲裁细则（P38 固化，集成测试锁定）：
+  - `STARTING` + `STOP`：受控取消，已创建的资源走停止与清理，完成前不报 `STOPPED`。
+  - `STOPPING` + `START`：只登记期望状态，等本次停止真正完成后再启动。
+  - `STOPPING` + `RESTART`：合并为一次"停完再起"，不报错、也不打断清理。
+  - `RUNNING` + `START`：幂等，不重置代次、不重启进程。
+  - `FAILED` + `START`/`RESTART`：视为显式重试，前提是旧实例资源已释放；仍受启动限流约束。
 - 请求失败、客户端断连、响应超时只影响该次 IPC 交互；Unit 状态只由状态机事件推进。
 - `restart` 不是第三套启停实现：先完成 STOP 子操作，再执行 START 子操作。
 
