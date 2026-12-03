@@ -15,7 +15,7 @@ expect_state() {
         sleep 0.1
     done
     echo "$unit did not reach $state" >&2
-    ctl status "$unit" >&2 || true
+    ctl status "$unit" >&2
     return 1
 }
 
