@@ -85,6 +85,16 @@ nx_status nx_operation_begin(nx_operation *op, nx_operation_kind kind, uint64_t 
         return NX_ERR_UNSUPPORTED;
     }
 
+    if (kind != NX_OP_KIND_RELOAD && *generation_counter == UINT64_MAX) {
+        /* Overflow would wrap a live generation back to zero and let stale
+         * callbacks match the new operation. Reject without touching state. */
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
+    if (kind != NX_OP_KIND_RELOAD && *generation_counter == UINT64_MAX) {
+        /* Overflow would wrap a live generation back to zero and let stale
+         * callbacks match the new operation. Reject without touching state. */
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
     if (kind != NX_OP_KIND_RELOAD) {
         *generation_counter += 1;
     }
@@ -137,7 +147,10 @@ nx_status nx_operation_fail(nx_operation *op)
     if (op == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
-    if (op->phase == NX_PHASE_FAILED || op->phase == NX_PHASE_NONE) {
+    if (op->phase == NX_PHASE_FAILED || op->phase == NX_PHASE_NONE ||
+        nx_operation_is_terminal(op)) {
+        /* A late failure after START_COMPLETE/STOP_COMPLETE must not rewrite a
+         * successful terminal result. */
         return NX_ERR_ILLEGAL_PHASE;
     }
     op->phase = NX_PHASE_FAILED;

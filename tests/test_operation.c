@@ -176,6 +176,60 @@ static void test_generation_accounting_across_operations(void)
     NX_CHECK(op.kind == NX_OP_KIND_RELOAD);
 }
 
+
+static void test_successful_terminal_operations_reject_late_failure(void)
+{
+    static const nx_operation_phase start_tail[] = {
+        NX_PHASE_WAIT_DEPS, NX_PHASE_PREPARE, NX_PHASE_EXEC_START,
+        NX_PHASE_WAIT_READY, NX_PHASE_START_COMPLETE,
+    };
+    static const nx_operation_phase stop_tail[] = {
+        NX_PHASE_EXEC_STOP, NX_PHASE_SEND_TERM, NX_PHASE_WAIT_EXIT,
+        NX_PHASE_SEND_KILL, NX_PHASE_REAP, NX_PHASE_RELEASE, NX_PHASE_STOP_COMPLETE,
+    };
+
+    nx_operation op;
+    uint64_t generation = 0;
+    nx_operation_init(&op);
+
+    NX_CHECK(nx_operation_begin(&op, NX_OP_KIND_START, &generation) == NX_STATUS_OK);
+    for (size_t i = 0; i < sizeof start_tail / sizeof start_tail[0]; ++i) {
+        NX_CHECK(nx_operation_advance(&op, start_tail[i]) == NX_STATUS_OK);
+    }
+    const nx_operation start_complete = op;
+    NX_CHECK(nx_operation_is_terminal(&op));
+    NX_CHECK(nx_operation_fail(&op) == NX_ERR_ILLEGAL_PHASE);
+    NX_CHECK(op.kind == start_complete.kind);
+    NX_CHECK(op.phase == start_complete.phase);
+    NX_CHECK(op.generation == start_complete.generation);
+
+    NX_CHECK(nx_operation_begin(&op, NX_OP_KIND_STOP, &generation) == NX_STATUS_OK);
+    for (size_t i = 0; i < sizeof stop_tail / sizeof stop_tail[0]; ++i) {
+        NX_CHECK(nx_operation_advance(&op, stop_tail[i]) == NX_STATUS_OK);
+    }
+    const nx_operation stop_complete = op;
+    NX_CHECK(nx_operation_is_terminal(&op));
+    NX_CHECK(nx_operation_fail(&op) == NX_ERR_ILLEGAL_PHASE);
+    NX_CHECK(op.kind == stop_complete.kind);
+    NX_CHECK(op.phase == stop_complete.phase);
+    NX_CHECK(op.generation == stop_complete.generation);
+}
+
+static void test_generation_exhaustion_is_rejected_atomically(void)
+{
+    nx_operation op;
+    nx_operation_init(&op);
+    uint64_t generation = UINT64_MAX;
+    const nx_operation before = op;
+
+    const nx_status status = nx_operation_begin(&op, NX_OP_KIND_START, &generation);
+    NX_CHECK(status != NX_STATUS_OK);
+    NX_CHECK(generation == UINT64_MAX);
+    NX_CHECK(op.kind == before.kind);
+    NX_CHECK(op.phase == before.phase);
+    NX_CHECK(op.generation == before.generation);
+}
+
 static void test_invalid_arguments_and_kinds(void)
 {
     nx_operation op;
@@ -209,5 +263,7 @@ int main(void)
     test_invalid_arguments_and_kinds();
     test_rejected_operation_changes_are_atomic();
     test_generation_accounting_across_operations();
+    test_successful_terminal_operations_reject_late_failure();
+    test_generation_exhaustion_is_rejected_atomically();
     return nx_test_result();
 }

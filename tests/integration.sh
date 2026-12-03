@@ -108,6 +108,21 @@ check() {
     fi
 }
 
+expect_status() {
+    pid=$1
+    expected=$2
+    label=$3
+    if wait "${pid}"; then
+        actual=0
+    else
+        actual=$?
+    fi
+    if [ "${actual}" -ne "${expected}" ]; then
+        echo "${label} exited with status ${actual}, expected ${expected}" >&2
+        exit 1
+    fi
+}
+
 expect_state() {
     unit=$1
     state=$2
@@ -153,28 +168,28 @@ check "${CTL}" --socket "${NX_SOCKET_PATH}" start linger
 expect_state linger RUNNING
 "${CTL}" --socket "${NX_SOCKET_PATH}" stop linger >/dev/null 2>&1 &
 stop_pid=$!
-sleep 0.2
+expect_state linger STOPPING
 check "${CTL}" --socket "${NX_SOCKET_PATH}" start linger
 expect_state linger RUNNING
-wait "${stop_pid}" || true
+expect_status "${stop_pid}" 1 "stop superseded by queued start"
 
 # 仲裁：STOPPING 中收到 restart，合并为"停完再起"，不得拒绝
 "${CTL}" --socket "${NX_SOCKET_PATH}" stop linger >/dev/null 2>&1 &
 stop_pid=$!
-sleep 0.2
+expect_state linger STOPPING
 check "${CTL}" --socket "${NX_SOCKET_PATH}" restart linger
 expect_state linger RUNNING
-wait "${stop_pid}" || true
+expect_status "${stop_pid}" 1 "stop superseded by queued restart"
 check "${CTL}" --socket "${NX_SOCKET_PATH}" stop linger
 expect_state linger STOPPED
 
 # 仲裁：STARTING 中收到 stop，必须受控取消并回到 STOPPED
-"${CTL}" --socket "${NX_SOCKET_PATH}" start slow >/dev/null 2>&1 &
+"${CTL}" --socket "${NX_SOCKET_PATH}" start slow >"${ROOT}/slow-start.out" 2>&1 &
 start_pid=$!
-sleep 0.3
+expect_state slow STARTING
+expect_status "${start_pid}" 3 "start client deadline while STARTING"
 check "${CTL}" --socket "${NX_SOCKET_PATH}" stop slow
 expect_state slow STOPPED
-wait "${start_pid}" || true
 
 failure_output="${ROOT}/failure-start.out"
 if "${CTL}" --socket "${NX_SOCKET_PATH}" start fail >"${failure_output}" 2>&1; then

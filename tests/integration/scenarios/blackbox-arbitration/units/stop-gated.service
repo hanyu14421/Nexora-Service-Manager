@@ -1,0 +1,5 @@
+[Service]
+Type=simple
+ExecStart=/bin/sleep 300
+ExecStop=/bin/sh @NX_TEST_ROOT@/units/stop-gate.sh
+TimeoutStopSec=5s

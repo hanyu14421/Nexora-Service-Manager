@@ -1,0 +1,4 @@
+[Service]
+Type=simple
+ExecStartPre=/bin/sh @NX_TEST_ROOT@/units/start-gate.sh
+ExecStart=/bin/sh @NX_TEST_ROOT@/units/mark-start.sh

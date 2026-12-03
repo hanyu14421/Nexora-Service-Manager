@@ -44,7 +44,10 @@
 ## 3. 操作仲裁
 
 - 同一 Unit 同一时刻只有一个操作在跑（`operation` 非终态），由 Manager 串行推进，不存在并发交错。
-- 每次操作 `generation+1`；退出、清理、钩子结果都带代次校验，旧代次只被丢弃。
+- 每次操作 `generation+1`；退出、清理、钩子结果都带代次校验，旧代次只被丢弃。计数值到达
+  `UINT64_MAX` 时拒绝开启新操作（不会回绕到 0 让旧代次重新匹配）。
+- 成功终态（`START_COMPLETE/STOP_COMPLETE`）之后的迟到失败只返回 `NX_ERR_ILLEGAL_PHASE`，
+  不把已完成的操作改写成 `FAILED`。
 - 重复 START/RUNNING、重复 STOP/STOPPING 是幂等；冲突请求（STARTING 收到 STOP、
   STOPPING 收到 START/RESTART）按第 2 节表处理，不新开第二个操作。
 - 仲裁细则（P38 固化，集成测试锁定）：
@@ -197,7 +200,7 @@ Unit 状态行的 `degraded=` 记录具体原因：`cgroup-off`（无 v2 或根�
   启动并转入 STOPPING，STOPPING 时 START 记录重启意图，突发请求不会绕过转换表。
 - 客户端断开或请求超时只影响该次等待，不取消已在 Manager 内运行的转换；操作结果以最终
   状态为准。
-- 无转换历史、操作审计、请求 ID、Fuzz/正式测试套件。
+- 无转换历史、操作审计、请求 ID。正式测试套件维护在仓库的 `tests/` 目录；Fuzzing 在当前功能与确定性测试契约继续完善后再推进。
 - 开机启动清单由 Manager 在启动时逐个登记启动意图，事件循环随后推进。
 
 ## 11. 诊断命令
