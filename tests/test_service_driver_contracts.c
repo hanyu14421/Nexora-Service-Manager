@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <errno.h>
+#include <stdio.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -78,6 +79,9 @@ static void test_reload_rejects_missing_service_without_dereference(void)
 
     NX_CHECK(waited == child);
     NX_CHECK(WIFEXITED(status));
+    if (WIFSIGNALED(status)) {
+        (void)fprintf(stderr, "reload_begin child terminated by signal %d\n", WTERMSIG(status));
+    }
     if (WIFEXITED(status)) {
         NX_CHECK(WEXITSTATUS(status) == 0);
     }
