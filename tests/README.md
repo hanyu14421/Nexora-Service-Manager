@@ -10,19 +10,19 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 
 | Executable | Contract under test |
 |---|---|
-| `test-state-machine` | Five-state lifecycle, event legality, invariants, side effects, and the complete state/event matrix |
-| `test-operation` | Operation phase sequences, terminal states, generation accounting, and stale-generation rejection |
-| `test-graph` | Requires/Wants closure, Before/After ordering, deterministic order, and dependency cycles |
+| `test-state-machine` | Complete documented state/event legality matrix, transition atomicity, cleanup guards, invalid enum/state/desired/failure values, and explicit side-effect contract cases |
+| `test-operation` | Operation phase sequences, terminal states, rejection atomicity, stale-generation checks, and cross-operation generation accounting |
+| `test-graph` | Multi-level and shared Requires/Wants closure, Before/After ordering, registration-order-independent tie-breaking, and direct/indirect dependency cycles |
 | `test-public-abi` | C++ inclusion and linking against the public C API headers |
-| `test-unit-parser` | Service-file parsing, service types, EnvironmentFile precedence, command bounds, and atomic directory loading |
+| `test-unit-parser` | Service-file parsing, CRLF/blank lines, service types, EnvironmentFile precedence, command bounds, malformed/empty files, and atomic directory loading |
 | `test-registry` | Definition validation, owned-pointer rebinding, duplicate rejection, dependency validation, and atomic merge |
-| `test-ipc-protocol` | Request/response framing, token validation, bounds, and malformed frames |
-| `test-ipc-server` | Real Unix stream socket, peer credentials, handler dispatch, malformed frames, and partial disconnects |
-| `test-runtime-process` | Real spawn/exec failure, process identity, adopt, signal, reap, process groups, and PID files |
-| `test-cgroup` | cgroup directory ownership helpers, attach/empty checks, kill-file and empty-group fallback |
-| `test-notify` | Real Unix datagram socket, sender identity, readiness fields, permissions, and cleanup |
+| `test-ipc-protocol` | Request/response framing, embedded-NUL rejection, numeric overflow, token validation, length bounds, and malformed frames |
+| `test-ipc-server` | Real Unix stream socket, peer credentials, multiple clients per poll, socket collisions, malformed frames, and partial disconnects |
+| `test-runtime-process` | Real spawn/exec failure, process identity, adopt, signal/reap lifecycle including repeated reap and post-exit signal, process groups, and PID files |
+| `test-cgroup` | cgroup create/attach/empty/kill behavior, attach failures, and strict pre-existing-directory ownership preservation |
+| `test-notify` | Real Unix datagram socket, sender identity, exact READY field boundaries, multiline readiness, permissions, and cleanup |
 | `test-service-driver` | Real-process start/stop, hooks, oneshot, reload, and cancellation |
-| `test-service-driver-deterministic` | Driver state progression using a controllable fake Runtime instead of wall-clock process behavior |
+| `test-service-driver-deterministic` | Driver state progression using a controllable fake Runtime, immediate child exit, duplicate start rejection, cancellation, and stop-post hook failure isolation |
 
 The fake Runtime is linked only into the deterministic driver test executable. The real-process
 suite remains separate and verifies the operating-system boundary that a fake cannot prove.
@@ -79,6 +79,11 @@ implementation pass:
 These are production-contract items, not allowances for weakening tests. The implementation owner
 should record the corresponding fixes in Issue #2; the test suite retains the strict regression
 assertions.
+
+The expanded deterministic suite also adds strict checks for IPC input containing embedded NUL
+bytes or overflowing numeric fields, and for preserving pre-existing cgroup directories. These
+checks must be reconciled with the implementation and documented ownership contract; they are not
+grounds for silently skipping or weakening the tests.
 
 ## Verification status
 
