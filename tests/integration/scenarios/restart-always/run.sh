@@ -12,6 +12,7 @@ else
     cat "${start_output}" >&2
     exit 1
 fi
+grep "state=RUNNING" "${start_output}" >/dev/null
 
 i=0
 while [ "$i" -lt 100 ]; do
