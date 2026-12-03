@@ -519,8 +519,10 @@ bool nx_service_instance_start_step(nx_service_instance *instance)
         const nx_status status = nx_runtime_reap(&instance->process, &reap, &code);
         if (status == NX_STATUS_OK && reap == NX_REAP_RUNNING) {
             if (nx_now_ms() >= (int64_t)instance->job_deadline_ms) {
-                nx_cleanup_process(instance);
-                instance->has_process = false;
+                /* Terminate through the shared cleanup stage: SIGTERM now,
+                 * SIGKILL after the grace period, and the handle is cleared only
+                 * once nx_poll_main() has actually collected the child. Dropping
+                 * the handle here would leave an unreaped child behind. */
                 return nx_start_fail(instance, NX_EVENT_START_TIMEOUT, 0, NX_ERR_TIMEOUT);
             }
             return false;
