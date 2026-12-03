@@ -204,8 +204,9 @@ static void test_repeated_stop_while_stopping_is_idempotent(void)
     unit->service.desired = NX_DESIRED_STOPPED;
 
     NX_CHECK(nx_manager_stop_unit(&control, unit) == NX_STATUS_OK);
-    const uint64_t transitions = unit->service.transition_count;
     const uint64_t generation = unit->instance.generation_counter;
+    const uint64_t operation_generation = unit->instance.operation.generation;
+    NX_CHECK(unit->instance.operation.kind == NX_OP_KIND_STOP);
     NX_CHECK(unit->service.desired == NX_DESIRED_STOPPED);
     NX_CHECK(!unit->service.restart_after_stop);
 
@@ -214,7 +215,8 @@ static void test_repeated_stop_while_stopping_is_idempotent(void)
     NX_CHECK(unit->service.desired == NX_DESIRED_STOPPED);
     NX_CHECK(!unit->service.restart_after_stop);
     NX_CHECK(unit->instance.generation_counter == generation);
-    NX_CHECK(unit->service.transition_count >= transitions);
+    NX_CHECK(unit->instance.operation.kind == NX_OP_KIND_STOP);
+    NX_CHECK(unit->instance.operation.generation == operation_generation);
 }
 
 static void test_start_request_does_not_duplicate_running_generation(void)
