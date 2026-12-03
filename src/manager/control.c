@@ -548,7 +548,7 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
         case NX_IPC_OP_START:
             status = nx_manager_start_unit(control, unit);
             if (status == NX_STATUS_OK) {
-                status = nx_manager_wait_start_unit(unit, 250);
+                status = nx_manager_wait_start_closure(control, unit, 250);
             }
             action = "start";
             break;

@@ -277,7 +277,8 @@ static nx_status nx_mark_start_closure(nx_manager_control *control, nx_unit *uni
     return NX_STATUS_OK;
 }
 
-static nx_status nx_mark_stop_closure(nx_manager_control *control, nx_unit *unit, int depth)
+static nx_status nx_mark_stop_closure(nx_manager_control *control, nx_unit *unit, int depth,
+                                      bool reconnect)
 {
     if (depth > NX_DEPS_DEPTH_MAX) {
         return NX_ERR_ILLEGAL_TRANSITION;
@@ -289,9 +290,20 @@ static nx_status nx_mark_stop_closure(nx_manager_control *control, nx_unit *unit
         }
         for (int r = 0; r < other->definition.requires_count; ++r) {
             if (strcmp(other->definition.requires_names[r], unit->definition.name) == 0) {
-                const nx_status status = nx_mark_stop_closure(control, other, depth + 1);
+                const nx_status status = nx_mark_stop_closure(control, other, depth + 1,
+                                                              reconnect);
                 if (status != NX_STATUS_OK) {
                     return status;
+                }
+                if (reconnect && other->service.current == NX_SERVICE_RUNNING) {
+                    /* Restarting a dependency must not silently disconnect the
+                     * units that Require it: they stop with it and start again
+                     * once it is back — not before it, or they would restart
+                     * against the old incarnation. */
+                    other->restart_intent = true;
+                    memcpy(other->reconnect_after, unit->definition.name,
+                           strlen(unit->definition.name) + 1);
+                    other->reconnect_generation = unit->instance.generation_counter + 1;
                 }
                 break;
             }
@@ -357,6 +369,16 @@ static void nx_schedule_starts(nx_manager_control *control)
             break;
         case NX_SERVICE_STOPPED:
         default: {
+            if (unit->reconnect_after[0] != '\0') {
+                nx_unit *origin = nx_unit_find(&control->registry, unit->reconnect_after);
+                if (origin == nullptr ||
+                    origin->service.current != NX_SERVICE_RUNNING ||
+                    origin->instance.generation_counter < unit->reconnect_generation) {
+                    break;
+                }
+                unit->reconnect_after[0] = '\0';
+                unit->reconnect_generation = 0;
+            }
             bool failed = false;
             if (!nx_required_deps_running(control, unit, &failed)) {
                 if (failed) {
@@ -381,6 +403,11 @@ static bool nx_has_active_dependents(nx_manager_control *control, nx_unit *unit)
     for (unsigned i = 0; i < control->registry.count; ++i) {
         nx_unit *other = &control->registry.units[i];
         if (other == unit || !nx_dep_active(other)) {
+            continue;
+        }
+        /* Dependents that are already going down (and will come back after
+         * this unit restarted) must not pin the unit's stop forever. */
+        if (other->stop_intent || other->restart_intent) {
             continue;
         }
         for (int r = 0; r < other->definition.requires_count; ++r) {
@@ -511,6 +538,55 @@ nx_status nx_manager_start_unit(nx_manager_control *control, nx_unit *unit)
     return NX_STATUS_OK;
 }
 
+void nx_manager_pump(nx_manager_control *control)
+{
+    if (control == nullptr) {
+        return;
+    }
+    nx_run_jobs(control);
+    for (unsigned i = 0; i < control->registry.count; ++i) {
+        nx_detect_exit(&control->registry.units[i]);
+    }
+}
+
+/* Wait for a start while still driving every unit in the manager: sibling
+ * dependencies of the same wave must be allowed to progress in parallel
+ * instead of freezing behind the caller's single-unit wait. */
+nx_status nx_manager_wait_start_closure(nx_manager_control *control, nx_unit *unit,
+                                        int timeout_ms)
+{
+    if (control == nullptr || unit == nullptr) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (unit->service.current != NX_SERVICE_STARTING &&
+        unit->service.current != NX_SERVICE_RUNNING) {
+        return unit->service.current == NX_SERVICE_FAILED ? NX_ERR_EXEC_FAILED : NX_STATUS_OK;
+    }
+    const int64_t deadline = (int64_t)nx_now_ms() + (timeout_ms > 0 ? timeout_ms : 1);
+    bool observed_running = false;
+    int64_t running_at = 0;
+    while ((int64_t)nx_now_ms() <= deadline) {
+        nx_manager_pump(control);
+        if (unit->service.current == NX_SERVICE_FAILED) {
+            return NX_ERR_EXEC_FAILED;
+        }
+        if (unit->service.current == NX_SERVICE_RUNNING && unit->instance.has_process) {
+            if (!observed_running) {
+                observed_running = true;
+                running_at = nx_now_ms();
+            } else if (nx_now_ms() - running_at >= 30) {
+                return NX_STATUS_OK;
+            }
+        }
+        const struct timespec pause = {0, 2 * 1000000L};
+        (void)nanosleep(&pause, nullptr);
+    }
+    if (unit->service.current == NX_SERVICE_FAILED) {
+        return NX_ERR_EXEC_FAILED;
+    }
+    return unit->service.current == NX_SERVICE_STARTING ? NX_ERR_TIMEOUT : NX_STATUS_OK;
+}
+
 nx_status nx_manager_wait_start_unit(nx_unit *unit, int timeout_ms)
 {
     if (unit == nullptr) {
@@ -560,7 +636,7 @@ nx_status nx_manager_stop_unit(nx_manager_control *control, nx_unit *unit)
     if (nx_unit_reloading(unit)) {
         return NX_ERR_ILLEGAL_TRANSITION;
     }
-    const nx_status status = nx_mark_stop_closure(control, unit, 0);
+    const nx_status status = nx_mark_stop_closure(control, unit, 0, false);
     if (status != NX_STATUS_OK) {
         return status;
     }
@@ -586,7 +662,7 @@ nx_status nx_manager_restart_unit(nx_manager_control *control, nx_unit *unit)
     }
     unit->restart_intent = true;
     unit->start_intent = false;
-    const nx_status status = nx_mark_stop_closure(control, unit, 0);
+    const nx_status status = nx_mark_stop_closure(control, unit, 0, true);
     if (status != NX_STATUS_OK) {
         unit->restart_intent = false;
         return status;
