@@ -17,7 +17,9 @@ cleanup() {
                 cleanup_status=1
             fi
         fi
-        if ! wait "${MPID}"; then
+        if wait "${MPID}"; then
+            :
+        else
             manager_status=$?
             echo "Manager exited with status ${manager_status} during cleanup" >&2
             cat "${ROOT}/manager.log" >&2
