@@ -692,8 +692,12 @@ static void test_three_level_restart_builds_edge_local_generation_gates(void)
     NX_CHECK(middle->reconnect_generation == 11);
     NX_CHECK(strcmp(top->reconnect_after, "middle") == 0);
     NX_CHECK(top->reconnect_generation == 21);
-    NX_CHECK(middle->restart_intent);
-    NX_CHECK(top->restart_intent);
+    /* Both stops complete synchronously (no processes), so the queued restart
+     * is converted to start_intent; the generation gate must survive that. */
+    NX_CHECK(middle->start_intent);
+    NX_CHECK(!middle->restart_intent);
+    NX_CHECK(top->start_intent);
+    NX_CHECK(!top->restart_intent);
 }
 
 /* Repeated manager pumps must not advance a waiter while its origin is below

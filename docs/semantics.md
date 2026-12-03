@@ -101,6 +101,8 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 - `User`/`Group` 在加载期解析为数字身份并拒绝未知账号；root 下先 `initgroups` 再 `setgid`、`setuid`，
   非 root 仅允许切换到当前身份，否则子进程 exec 前失败并回报 `START_FAILED`。
 - 显式启动依赖不会因为启动者停止而自动停止；但停止被依赖者会先停所有未停止的依赖者。
+- 启动前的 `Requires` 判定会检查完整集合：前面的依赖仍在 `STARTING` 不得掩盖后面依赖的 `FAILED`，
+  否则依赖者会一直停在“等待”而不是按依赖失败处理。
 - 等待依赖重启的依赖者（`reconnect_after` 非空）如果等到的是 `FAILED`，不会永久挂起：清除重连标记并按
   `DEPENDENCY_FAILED` 进入 `FAILED(START)`；显式停止被依赖者时，已停着等待重连的依赖者也会被取消排队
   （清 `start/restart` 意图与重连标记，`desired` 置回 `STOPPED`）。
