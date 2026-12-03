@@ -217,17 +217,44 @@ static void test_successful_terminal_operations_reject_late_failure(void)
 
 static void test_generation_exhaustion_is_rejected_atomically(void)
 {
+    static const nx_operation_kind exhausted_kinds[] = {
+        NX_OP_KIND_START,
+        NX_OP_KIND_STOP,
+    };
+
+    for (size_t i = 0; i < sizeof exhausted_kinds / sizeof exhausted_kinds[0]; ++i) {
+        nx_operation op;
+        nx_operation_init(&op);
+        uint64_t generation = UINT64_MAX;
+        const nx_operation before = op;
+
+        NX_CHECK(nx_operation_begin(&op, exhausted_kinds[i], &generation) ==
+                 NX_ERR_ILLEGAL_TRANSITION);
+        NX_CHECK(generation == UINT64_MAX);
+        NX_CHECK(memcmp(&op, &before, sizeof op) == 0);
+    }
+
+    /* The final nonzero generation is valid exactly once. The next lifecycle
+     * operation must fail without replacing the currently active operation. */
     nx_operation op;
     nx_operation_init(&op);
-    uint64_t generation = UINT64_MAX;
-    const nx_operation before = op;
-
-    const nx_status status = nx_operation_begin(&op, NX_OP_KIND_START, &generation);
-    NX_CHECK(status != NX_STATUS_OK);
+    uint64_t generation = UINT64_MAX - 1;
+    NX_CHECK(nx_operation_begin(&op, NX_OP_KIND_START, &generation) == NX_STATUS_OK);
     NX_CHECK(generation == UINT64_MAX);
-    NX_CHECK(op.kind == before.kind);
-    NX_CHECK(op.phase == before.phase);
-    NX_CHECK(op.generation == before.generation);
+    const nx_operation last_valid = op;
+    NX_CHECK(nx_operation_begin(&op, NX_OP_KIND_STOP, &generation) ==
+             NX_ERR_ILLEGAL_TRANSITION);
+    NX_CHECK(generation == UINT64_MAX);
+    NX_CHECK(memcmp(&op, &last_valid, sizeof op) == 0);
+
+    /* RELOAD does not consume a lifecycle generation, even at exhaustion. */
+    nx_operation_init(&op);
+    generation = UINT64_MAX;
+    NX_CHECK(nx_operation_begin(&op, NX_OP_KIND_RELOAD, &generation) == NX_STATUS_OK);
+    NX_CHECK(generation == UINT64_MAX);
+    NX_CHECK(op.kind == NX_OP_KIND_RELOAD);
+    NX_CHECK(op.phase == NX_PHASE_VALIDATE);
+    NX_CHECK(op.generation == UINT64_MAX);
 }
 
 static void test_invalid_arguments_and_kinds(void)
