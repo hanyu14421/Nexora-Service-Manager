@@ -297,7 +297,12 @@ static nx_status nx_mark_stop_closure(nx_manager_control *control, nx_unit *unit
     }
     for (unsigned i = 0; i < control->registry.count; ++i) {
         nx_unit *other = &control->registry.units[i];
-        if (other == unit || !nx_dep_active(other)) {
+        if (other == unit) {
+            continue;
+        }
+        const bool pending_dependent =
+            other->reconnect_after[0] != '\0' || other->restart_intent || other->start_intent;
+        if (!nx_dep_active(other) && (reconnect || !pending_dependent)) {
             continue;
         }
         for (int r = 0; r < other->definition.requires_count; ++r) {
@@ -325,10 +330,15 @@ static nx_status nx_mark_stop_closure(nx_manager_control *control, nx_unit *unit
     unit->start_intent = false;
     if (!reconnect) {
         /* An explicit stop cancels a restart that was queued while the
-         * previous stop was still finishing. */
+         * previous stop was still finishing, and a dependent that is parked
+         * waiting for a dependency restart must not stay queued. */
         unit->restart_intent = false;
         unit->reconnect_after[0] = '\0';
         unit->reconnect_generation = 0;
+        if (unit->service.current == NX_SERVICE_STOPPED &&
+            unit->service.desired == NX_DESIRED_RUNNING) {
+            (void)nx_service_apply(&unit->service, NX_EVENT_STOP_REQUESTED, 0);
+        }
     }
     return NX_STATUS_OK;
 }
@@ -390,8 +400,17 @@ static void nx_schedule_starts(nx_manager_control *control)
         default: {
             if (unit->reconnect_after[0] != '\0') {
                 nx_unit *origin = nx_unit_find(&control->registry, unit->reconnect_after);
-                if (origin == nullptr ||
-                    origin->service.current != NX_SERVICE_RUNNING ||
+                if (origin == nullptr || origin->service.current == NX_SERVICE_FAILED) {
+                    /* The dependency we are waiting for will not come back on
+                     * its own. Do not leave the dependent parked with a stale
+                     * reconnect marker: report the dependency failure. */
+                    unit->reconnect_after[0] = '\0';
+                    unit->reconnect_generation = 0;
+                    unit->start_intent = false;
+                    nx_dependency_failed(unit);
+                    break;
+                }
+                if (origin->service.current != NX_SERVICE_RUNNING ||
                     origin->instance.generation_counter < unit->reconnect_generation) {
                     break;
                 }
