@@ -77,9 +77,17 @@ nx_ipc_code nx_ipc_client_call(const char *socket_path, const nx_ipc_request *re
 
 typedef nx_ipc_response (*nx_ipc_handler)(const nx_ipc_request *req, void *context);
 
+#define NX_IPC_MAX_PENDING 64
+
 typedef struct {
     int fd;
     char path[128];
+    /* 半包客户端必须在多次 poll 之间保留，否则慢连接会被丢弃并导致对端超时 */
+    int pending_fds[NX_IPC_MAX_PENDING];
+    size_t pending_lengths[NX_IPC_MAX_PENDING];
+    int64_t pending_since[NX_IPC_MAX_PENDING];
+    char pending_lines[NX_IPC_MAX_PENDING][NX_IPC_MAX_LINE];
+    int pending_count;
 } nx_ipc_server;
 
 nx_ipc_code nx_ipc_server_open(nx_ipc_server *server, const char *socket_path);
