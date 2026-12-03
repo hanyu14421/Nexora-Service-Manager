@@ -165,9 +165,8 @@ expect_state app-a RUNNING
 ctl start app-b
 expect_state app-b RUNNING
 base_before=$(generation base)
-a_before=$(generation app-a)
 b_before=$(generation app-b)
-test -n "$base_before" && test -n "$a_before" && test -n "$b_before" ||
+test -n "$base_before" && test -n "$b_before" ||
     fail "could not read pre-restart generations"
 
 rm -f "${NX_TEST_ROOT}/base-stop-entered" "${NX_TEST_ROOT}/release-base-stop"
