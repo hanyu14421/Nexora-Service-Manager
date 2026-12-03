@@ -1,0 +1,94 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include <nx/control.h>
+#include <nx/instance.h>
+
+#include "test_util.h"
+
+static void add_unit(nx_manager_control *control, const char *name)
+{
+    char dir[] = "/tmp/nx-gen-budget-XXXXXX";
+    NX_CHECK(mkdtemp(dir) != nullptr);
+
+    char path[128];
+    (void)snprintf(path, sizeof path, "%s/%s.service", dir, name);
+    FILE *file = fopen(path, "w");
+    NX_CHECK(file != nullptr);
+    if (file != nullptr) {
+        (void)fprintf(file, "[Service]\nType=simple\nExecStart=/bin/true\n");
+        (void)fclose(file);
+    }
+
+    char error[128] = {0};
+    const nx_status status =
+        nx_unit_parse_service_file(&control->registry, path, error, sizeof error);
+    (void)unlink(path);
+    (void)rmdir(dir);
+    if (status != NX_STATUS_OK) {
+        (void)fprintf(stderr, "load %s: %s (%s)\n", name,
+                      nx_service_status_name(status), error);
+    }
+    NX_CHECK(status == NX_STATUS_OK);
+}
+
+static nx_unit *unit_of(nx_manager_control *control, const char *name)
+{
+    nx_unit *unit = nx_unit_find(&control->registry, name);
+    NX_CHECK(unit != nullptr);
+    return unit;
+}
+
+/* A restart is a two-operation transaction (STOP then START). With one
+ * generation left, accepting it can stop the origin and dependents before
+ * the START generation is rejected. The entire closure must remain intact. */
+static void test_restart_with_only_one_generation_left_fails_atomically(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "origin");
+    add_unit(&control, "dependent");
+
+    nx_unit *origin = unit_of(&control, "origin");
+    nx_unit *dependent = unit_of(&control, "dependent");
+    const char *requires[] = {"origin"};
+    dependent->definition.requires_names = requires;
+    dependent->definition.requires_count = 1;
+
+    origin->service.current = NX_SERVICE_RUNNING;
+    origin->service.desired = NX_DESIRED_RUNNING;
+    origin->instance.generation_counter = UINT64_MAX - 1;
+    dependent->service.current = NX_SERVICE_RUNNING;
+    dependent->service.desired = NX_DESIRED_RUNNING;
+    dependent->instance.generation_counter = 17;
+
+    const nx_status status = nx_manager_restart_unit(&control, origin);
+    NX_CHECK(status == NX_ERR_ILLEGAL_TRANSITION);
+
+    NX_CHECK(origin->service.current == NX_SERVICE_RUNNING);
+    NX_CHECK(origin->service.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(origin->instance.generation_counter == UINT64_MAX - 1);
+    NX_CHECK(origin->instance.operation.kind == NX_OP_KIND_NONE);
+    NX_CHECK(!origin->restart_intent);
+    NX_CHECK(!origin->stop_intent);
+    NX_CHECK(!origin->start_intent);
+    NX_CHECK(!origin->service.restart_after_stop);
+
+    NX_CHECK(dependent->service.current == NX_SERVICE_RUNNING);
+    NX_CHECK(dependent->service.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(dependent->instance.generation_counter == 17);
+    NX_CHECK(dependent->instance.operation.kind == NX_OP_KIND_NONE);
+    NX_CHECK(!dependent->restart_intent);
+    NX_CHECK(!dependent->stop_intent);
+    NX_CHECK(!dependent->start_intent);
+    NX_CHECK(dependent->reconnect_after[0] == '\0');
+    NX_CHECK(dependent->reconnect_generation == 0);
+}
+
+int main(void)
+{
+    test_restart_with_only_one_generation_left_fails_atomically();
+    return nx_test_result();
+}
