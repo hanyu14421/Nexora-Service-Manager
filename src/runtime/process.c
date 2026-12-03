@@ -276,6 +276,22 @@ nx_status nx_runtime_reap(const nx_process_handle *handle, nx_reap_result *resul
     if (handle == nullptr || result == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
+    /* waitpid(0, ...) 会回收调用者进程组内任意子进程，必须显式拒绝 */
+    if (handle->pid <= 0) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (nx_capabilities_get()->proc_starttime) {
+        if (handle->start_ticks == 0) {
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+        uint64_t current = 0;
+        if (!nx_read_start_ticks(handle->pid, &current)) {
+            return NX_ERR_NO_SUCH_PROCESS;
+        }
+        if (current != handle->start_ticks) {
+            return NX_ERR_STALE_INSTANCE;
+        }
+    }
 
     int status = 0;
     pid_t reaped = waitpid(handle->pid, &status, WNOHANG);
