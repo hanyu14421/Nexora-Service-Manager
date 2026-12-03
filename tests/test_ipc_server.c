@@ -97,31 +97,31 @@ static pid_t spawn_valid_client(const char *path)
 
 static pid_t spawn_slow_partial_client(const char *path, int event_fd)
 {
-    const pid_t child = fork();
-    if (child != 0) {
-        return child;
-    }
-
     const int fd = connect_socket(path);
     if (fd < 0) {
-        _exit(1);
+        return -1;
     }
     static const char partial[] = "NXIP/1 start";
     if (send(fd, partial, sizeof partial - 1, MSG_NOSIGNAL) !=
         (ssize_t)(sizeof partial - 1)) {
         (void)close(fd);
-        _exit(1);
+        return -1;
     }
 
-    const struct timespec pause = {0, 600 * 1000000L};
-    (void)nanosleep(&pause, nullptr);
-    const char event = 'S';
-    if (write(event_fd, &event, 1) != 1) {
+    const pid_t child = fork();
+    if (child == 0) {
+        const struct timespec pause = {0, 600 * 1000000L};
+        (void)nanosleep(&pause, nullptr);
+        const char event = 'S';
+        if (write(event_fd, &event, 1) != 1) {
+            (void)close(fd);
+            _exit(1);
+        }
         (void)close(fd);
-        _exit(1);
+        _exit(0);
     }
     (void)close(fd);
-    _exit(0);
+    return child;
 }
 
 static pid_t spawn_valid_client_with_event(const char *path, int event_fd)
