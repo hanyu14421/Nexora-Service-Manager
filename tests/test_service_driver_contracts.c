@@ -1,0 +1,92 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include <errno.h>
+#include <signal.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <nx/instance.h>
+
+#include "test_util.h"
+
+static const char *const reload_argv[] = {"/bin/true", nullptr};
+static const nx_spawn_config reload_command = {
+    .argv = reload_argv,
+    .target_uid = -1,
+    .target_gid = -1,
+};
+
+static void test_reload_argument_rejection_is_atomic(void)
+{
+    nx_service service;
+    nx_service_instance instance;
+    nx_service_init(&service);
+    nx_service_instance_init(&instance, &service);
+
+    const nx_reload_params missing_command = {
+        .exec_reload = nullptr,
+        .timeout_ms = 100,
+    };
+    NX_CHECK(nx_service_instance_reload_begin(nullptr, &missing_command) ==
+             NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(nx_service_instance_reload_begin(&instance, nullptr) ==
+             NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(nx_service_instance_reload_begin(&instance, &missing_command) ==
+             NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(instance.operation.kind == NX_OP_KIND_NONE);
+    NX_CHECK(instance.operation.generation == 0);
+    NX_CHECK(instance.job_stage == 0);
+    NX_CHECK(service.current == NX_SERVICE_STOPPED);
+    NX_CHECK(service.transition_count == 0);
+}
+
+static void test_reload_rejects_missing_service_without_dereference(void)
+{
+    const pid_t child = fork();
+    NX_CHECK(child >= 0);
+    if (child < 0) {
+        return;
+    }
+    if (child == 0) {
+        const struct rlimit no_core = {0, 0};
+        (void)setrlimit(RLIMIT_CORE, &no_core);
+
+        nx_service_instance instance;
+        nx_service_instance_init(&instance, nullptr);
+        const nx_reload_params params = {
+            .exec_reload = &reload_command,
+            .timeout_ms = 100,
+        };
+
+        const nx_status result = nx_service_instance_reload_begin(&instance, &params);
+        if (result != NX_ERR_INVALID_ARGUMENT) {
+            _exit(10);
+        }
+        if (instance.operation.kind != NX_OP_KIND_NONE ||
+            instance.operation.generation != 0 || instance.job_stage != 0 ||
+            instance.hook_active) {
+            _exit(11);
+        }
+        _exit(0);
+    }
+
+    int status = 0;
+    pid_t waited;
+    do {
+        waited = waitpid(child, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+
+    NX_CHECK(waited == child);
+    NX_CHECK(WIFEXITED(status));
+    if (WIFEXITED(status)) {
+        NX_CHECK(WEXITSTATUS(status) == 0);
+    }
+}
+
+int main(void)
+{
+    test_reload_argument_rejection_is_atomic();
+    test_reload_rejects_missing_service_without_dereference();
+    return nx_test_result();
+}
