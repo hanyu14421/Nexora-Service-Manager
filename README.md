@@ -38,7 +38,9 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 - **重启限流**：`StartLimitIntervalSec`（默认 10s）× `StartLimitBurst`（默认 5 次）。窗口内
   达到 burst 即放弃重启、置 `FAILED` 且 `desired=STOPPED`；窗口滑过后计数归零。
   `StartLimitIntervalSec=0` 表示不做限流（会无限重启，慎用）。
-- **环境**：`Environment=KEY=VALUE ...`（最多 32 条）与 `EnvironmentFile=`，仅对服务主进程生效。
+- **退出码分类**：`SuccessExitStatus=0 42 143`（最多 8 个，0 隐含成功），用于把约定的非零退出码视为干净退出，
+  影响 `Restart=on-failure` 与状态转移。
+- **环境**：`Environment=KEY=VALUE ...`（最多 32 条）与 `EnvironmentFile=`（最多 4 个，按出现顺序加载、后者覆盖同名键），仅对服务主进程生效。
 - **时长语义**：`TimeoutStartSec` / `TimeoutStopSec` / `RestartSec` / `StartLimitIntervalSec`
   接受小数与 `s` 后缀（`0.5`、`2.25s`），`0` 表示"不额外等待/用默认"，内部按毫秒保存。
 - **身份**：`User=` / `Group=` 支持用户名与数字 UID/GID。

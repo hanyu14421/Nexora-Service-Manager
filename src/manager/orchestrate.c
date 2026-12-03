@@ -756,7 +756,15 @@ static void nx_detect_exit(nx_unit *unit)
     }
     (void)fflush(stderr);
 
-    const bool clean = result == NX_REAP_EXITED && code == 0;
+    bool clean = result == NX_REAP_EXITED && code == 0;
+    if (!clean && result == NX_REAP_EXITED) {
+        for (int i = 0; i < unit->definition.success_exit_code_count; ++i) {
+            if (unit->definition.success_exit_codes[i] == code) {
+                clean = true;
+                break;
+            }
+        }
+    }
     if (clean && unit->definition.restart_policy == NX_RESTART_ALWAYS) {
         unit->run_since_ms = 0;
         if (nx_service_apply(&unit->service, NX_EVENT_CLEAN_EXIT, code) != NX_STATUS_OK) {

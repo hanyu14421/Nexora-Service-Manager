@@ -20,6 +20,8 @@ extern "C" {
 #define NX_UNIT_LINE_MAX 512
 #define NX_UNIT_ENV_MAX 32
 #define NX_UNIT_DEPS_MAX 4
+#define NX_UNIT_ENVFILE_MAX 4
+#define NX_UNIT_SUCCESS_EXIT_MAX 8
 #define NX_UNIT_DEFAULT_START_LIMIT_BURST 5
 #define NX_UNIT_DEFAULT_START_LIMIT_INTERVAL_MS 10000
 
@@ -39,7 +41,8 @@ typedef struct {
     char name[NX_UNIT_NAME_MAX];
     char description[NX_UNIT_DESC_MAX];
     char working_dir[NX_UNIT_ARG_MAX];
-    char environment_file[NX_UNIT_ARG_MAX];
+    char environment_files[NX_UNIT_ENVFILE_MAX][NX_UNIT_ARG_MAX];
+    int environment_file_count;
     char user[NX_UNIT_NAME_MAX];
     char group[NX_UNIT_NAME_MAX];
     int target_uid;
@@ -53,6 +56,8 @@ typedef struct {
     int kill_signal;
     nx_kill_mode kill_mode;
     nx_restart_policy restart_policy;
+    int success_exit_codes[NX_UNIT_SUCCESS_EXIT_MAX];
+    int success_exit_code_count;
     int restart_delay_ms;
     int start_limit_burst;
     int start_limit_interval_ms;

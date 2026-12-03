@@ -529,11 +529,17 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
                 status = NX_STATUS_OK;
             }
         } else if (strcmp(line, "EnvironmentFile") == 0) {
-            if (value[0] != '/' || strlen(value) >= sizeof definition.environment_file) {
+            if (value[0] != '/' || strlen(value) >= NX_UNIT_ARG_MAX) {
                 (void)snprintf(detail, sizeof detail, "EnvironmentFile must be an absolute path");
                 status = NX_ERR_INVALID_ARGUMENT;
+            } else if (definition.environment_file_count >= NX_UNIT_ENVFILE_MAX) {
+                (void)snprintf(detail, sizeof detail, "too many EnvironmentFile entries (max %d)",
+                               NX_UNIT_ENVFILE_MAX);
+                status = NX_ERR_INVALID_ARGUMENT;
             } else {
-                memcpy(definition.environment_file, value, strlen(value) + 1);
+                memcpy(definition.environment_files[definition.environment_file_count], value,
+                       strlen(value) + 1);
+                definition.environment_file_count += 1;
                 status = NX_STATUS_OK;
             }
         } else if (strcmp(line, "KillMode") == 0) {
@@ -578,6 +584,53 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
         } else if (strcmp(line, "RestartSec") == 0) {
             status = nx_parse_seconds_ms(value, 0, 3600 * 1000, &restart_ms, detail,
                                          sizeof detail);
+        } else if (strcmp(line, "SuccessExitStatus") == 0) {
+            char buffer[NX_UNIT_LINE_MAX];
+            if (strlen(value) >= sizeof buffer) {
+                (void)snprintf(detail, sizeof detail, "SuccessExitStatus too long");
+                status = NX_ERR_INVALID_ARGUMENT;
+            } else {
+                memcpy(buffer, value, strlen(value) + 1);
+                status = NX_STATUS_OK;
+                char *cursor = buffer;
+                while (*cursor != '\0' && status == NX_STATUS_OK) {
+                    while (*cursor == ' ' || *cursor == '\t') {
+                        cursor++;
+                    }
+                    if (*cursor == '\0') {
+                        break;
+                    }
+                    errno = 0;
+                    char *end = nullptr;
+                    const long code = strtol(cursor, &end, 10);
+                    if (errno != 0 || end == cursor || code < 0 || code > 255 ||
+                        (*end != '\0' && *end != ' ' && *end != '\t')) {
+                        (void)snprintf(detail, sizeof detail, "invalid exit status: %.64s", cursor);
+                        status = NX_ERR_INVALID_ARGUMENT;
+                        break;
+                    }
+                    bool duplicate = false;
+                    for (int i = 0; i < definition.success_exit_code_count; ++i) {
+                        if (definition.success_exit_codes[i] == (int)code) {
+                            duplicate = true;
+                            break;
+                        }
+                    }
+                    if (!duplicate) {
+                        if (definition.success_exit_code_count >= NX_UNIT_SUCCESS_EXIT_MAX) {
+                            (void)snprintf(detail, sizeof detail,
+                                           "too many SuccessExitStatus entries (max %d)",
+                                           NX_UNIT_SUCCESS_EXIT_MAX);
+                            status = NX_ERR_INVALID_ARGUMENT;
+                            break;
+                        }
+                        definition.success_exit_codes[definition.success_exit_code_count] =
+                            (int)code;
+                        definition.success_exit_code_count += 1;
+                    }
+                    cursor = end;
+                }
+            }
         } else if (strcmp(line, "WorkingDirectory") == 0) {
             if (value[0] != '/' || strlen(value) >= sizeof definition.working_dir) {
                 (void)snprintf(detail, sizeof detail, "WorkingDirectory must be an absolute path");
@@ -604,10 +657,11 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
     if (status != NX_STATUS_OK) {
         return status;
     }
-    if (definition.environment_file[0] != '\0') {
+    for (int file_index = 0; file_index < definition.environment_file_count; ++file_index) {
         char env_error[128];
         env_error[0] = '\0';
-        if (nx_load_environment_file(&definition, definition.environment_file,
+        if (nx_load_environment_file(&definition,
+                                     definition.environment_files[file_index],
                                      env_error, sizeof env_error) != NX_STATUS_OK) {
             (void)snprintf(error, error_cap, "%s", env_error);
             return NX_ERR_INVALID_ARGUMENT;
