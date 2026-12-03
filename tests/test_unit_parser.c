@@ -214,7 +214,8 @@ static void test_service_options_and_environment_file(void)
     NX_CHECK(definition->exec_stop_post.argc == 1);
     NX_CHECK(definition->exec_reload.argc == 1);
     NX_CHECK_STR(definition->working_dir, "/tmp");
-    NX_CHECK_STR(definition->environment_file, environment_path);
+    NX_CHECK(definition->environment_file_count == 1);
+    NX_CHECK_STR(definition->environment_files[0], environment_path);
     NX_CHECK(definition->target_uid == 0);
     NX_CHECK(definition->target_gid == 0);
     NX_CHECK(definition->kill_mode == NX_KILL_PROCESS);
@@ -354,6 +355,35 @@ static void test_environment_capacity_is_thirty_two(void)
     NX_CHECK(unit->definition.envc == 12);
 }
 
+static void test_multiple_environment_files_and_success_codes(void)
+{
+    char first[192];
+    char second[192];
+    (void)snprintf(first, sizeof first, "%s/first-env.conf", test_root);
+    (void)snprintf(second, sizeof second, "%s/second-env.conf", test_root);
+    NX_CHECK(write_file(first, "A=1\nB=2\n") == 0);
+    NX_CHECK(write_file(second, "C=3\n") == 0);
+
+    char text[512];
+    (void)snprintf(text, sizeof text,
+                   "[Service]\nExecStart=/bin/true\nEnvironmentFile=%s\nEnvironmentFile=%s\n"
+                   "SuccessExitStatus=0 42 143\n",
+                   first, second);
+    nx_unit_registry registry;
+    nx_unit *unit = parse_fixture("multi-env", text, &registry);
+    NX_CHECK(unit != nullptr);
+    if (unit == nullptr) {
+        return;
+    }
+    NX_CHECK(unit->definition.environment_file_count == 2);
+    NX_CHECK_STR(unit->definition.environment_files[0], first);
+    NX_CHECK_STR(unit->definition.environment_files[1], second);
+    NX_CHECK(unit->definition.envc == 3);
+    NX_CHECK(unit->definition.success_exit_code_count == 3);
+    NX_CHECK(unit->definition.success_exit_codes[1] == 42);
+    NX_CHECK(unit->definition.success_exit_codes[2] == 143);
+}
+
 int main(void)
 {
     (void)snprintf(test_root, sizeof(test_root), "/tmp/nx-parser-XXXXXX");
@@ -371,6 +401,7 @@ int main(void)
     test_environment_file_missing_is_rejected();
     test_command_parser_boundaries();
     test_crlf_and_blank_lines_are_accepted();
+    test_multiple_environment_files_and_success_codes();
     test_empty_file_is_rejected_without_partial_unit();
 
     char command[192];
