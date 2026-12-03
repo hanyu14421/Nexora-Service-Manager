@@ -108,12 +108,24 @@ nx_status nx_manager_cleanup_if_idle(nx_unit *unit)
     if (unit == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
-    if (!unit->service.cleanup_pending) {
+    /* Only a stopped or failed service may have orphaned resources collected;
+     * a running or starting unit owns its process on purpose. */
+    if (unit->service.current != NX_SERVICE_FAILED &&
+        unit->service.current != NX_SERVICE_STOPPED) {
+        return NX_STATUS_OK;
+    }
+    if (!unit->service.cleanup_pending &&
+        !nx_service_instance_owns_resources(&unit->instance)) {
         return NX_STATUS_OK;
     }
     const nx_status collect = nx_manager_collect_resources(unit);
     if (collect != NX_STATUS_OK) {
         return collect;
+    }
+    if (!unit->service.cleanup_pending) {
+        /* Ownership is gone and the service never recorded a cleanup debt:
+         * nothing left to reconcile. */
+        return NX_STATUS_OK;
     }
     return nx_service_apply(&unit->service, NX_EVENT_CLEANUP_COMPLETED, 0);
 }
@@ -427,7 +439,8 @@ static void nx_step_jobs(nx_manager_control *control)
             !nx_service_instance_job_pending(instance)) {
             /* A failed operation can leave owned resources behind; the cleanup
              * must keep progressing without any job to step. */
-            if (unit->service.cleanup_pending) {
+            if (unit->service.cleanup_pending ||
+                nx_service_instance_owns_resources(instance)) {
                 (void)nx_manager_cleanup_if_idle(unit);
             }
             continue;
