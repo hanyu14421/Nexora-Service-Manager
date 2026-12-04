@@ -48,6 +48,9 @@
 `STOPPING + START_REQUESTED` 显式使用 `START_QUEUE_RESTART`，`FAILED + START_REQUESTED`
 显式使用 `START_QUEUE_CLEANUP`。新增规则必须同时给出目标状态、守卫和动作；动作与失败事件
 不匹配时表选择直接返回 `NX_ERR_INVALID_ARGUMENT`，避免“表改了、副作用没改”的半更新。
+`nx_service_transition_table_valid` 进一步对整张表做结构自校验：枚举范围、禁止重复
+`from+event`、动作/守卫与目标状态一致、失败动作必须对应失败事件。测试直接调用该入口，
+不复制私有规则表。
 
 副作用：START 置 `desired=RUNNING`；STOP 置 `desired=STOPPED`；从 STOPPING 收到的 START
 只记录重启意图；从 FAILED 收到、且清理尚未完成的 START 只记录 `start_after_cleanup` 排队意图；

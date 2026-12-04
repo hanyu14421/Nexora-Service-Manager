@@ -65,6 +65,98 @@ static void init_pair(nx_service *service, nx_service_instance *instance)
     nx_service_instance_init(instance, service);
 }
 
+/* Advance a start until the selected hook stage is reached. Returns false if
+ * the start settled before the stage was observed. */
+static bool drive_to_stage(nx_service_instance *instance, int stage)
+{
+    for (unsigned i = 0; i < 300; ++i) {
+        if (instance->job_stage == stage) {
+            return true;
+        }
+        if (nx_service_instance_start_step(instance)) {
+            return false;
+        }
+        const struct timespec pause = {0, 1000000L};
+        (void)nanosleep(&pause, nullptr);
+    }
+    return false;
+}
+
+static void test_stale_start_with_pre_hook_keeps_hook_owned(void)
+{
+    nx_service service;
+    nx_service_instance instance;
+    init_pair(&service, &instance);
+
+    nx_start_params start = make_start();
+    start.exec_start_pre = &hook_command;
+    start.exec_start_pre_count = 1;
+    NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
+    const uint64_t generation = instance.operation.generation;
+    NX_CHECK(instance.hook_active);
+    NX_CHECK(instance.job_generation == generation);
+
+    instance.job_generation = generation - 1;
+    NX_CHECK(nx_service_instance_start_step(&instance));
+    NX_CHECK(service.current == NX_SERVICE_STARTING);
+    NX_CHECK(instance.job_status == NX_ERR_STALE_GENERATION);
+    NX_CHECK(!nx_service_instance_job_pending(&instance));
+    NX_CHECK(instance.hook_active);
+
+    NX_CHECK(nx_service_instance_start_step(&instance));
+    NX_CHECK(service.current == NX_SERVICE_FAILED);
+    NX_CHECK(service.failure_stage == NX_FAILURE_START);
+    NX_CHECK(service.failure_code == NX_ERR_STALE_GENERATION);
+    NX_CHECK(!nx_service_instance_job_pending(&instance));
+    NX_CHECK(instance.hook_active);
+
+    NX_CHECK(nx_service_instance_cleanup_step(&instance) == NX_STATUS_OK);
+    NX_CHECK(!instance.hook_active);
+    NX_CHECK(!nx_service_instance_owns_resources(&instance));
+    NX_CHECK(nx_service_invariant_holds(&service));
+}
+
+static void test_stale_start_with_post_hook_keeps_hook_owned(void)
+{
+    nx_service service;
+    nx_service_instance instance;
+    init_pair(&service, &instance);
+
+    nx_start_params start = make_start();
+    start.exec_start_post = &hook_command;
+    start.ready_timeout_ms = 100;
+    NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
+    const uint64_t generation = instance.operation.generation;
+    NX_CHECK(drive_to_stage(&instance, NX_JS_POST_HOOK));
+    NX_CHECK(instance.has_process);
+    NX_CHECK(instance.hook_active);
+    NX_CHECK(instance.job_generation == generation);
+
+    instance.job_generation = generation - 1;
+    NX_CHECK(nx_service_instance_start_step(&instance));
+    NX_CHECK(service.current == NX_SERVICE_STARTING);
+    NX_CHECK(instance.job_status == NX_ERR_STALE_GENERATION);
+    NX_CHECK(instance.hook_active);
+
+    NX_CHECK(!nx_service_instance_start_step(&instance));
+    NX_CHECK(service.current == NX_SERVICE_FAILED);
+    NX_CHECK(service.failure_stage == NX_FAILURE_START);
+    NX_CHECK(service.failure_code == NX_ERR_STALE_GENERATION);
+    NX_CHECK(instance.job_stage == NX_JS_CLEANUP);
+    NX_CHECK(instance.has_process);
+    NX_CHECK(instance.hook_active);
+
+    nx_status cleanup = nx_service_instance_cleanup_step(&instance);
+    for (unsigned i = 0; i < 4 && cleanup == NX_ERR_CLEANUP_PENDING; ++i) {
+        cleanup = nx_service_instance_cleanup_step(&instance);
+    }
+    NX_CHECK(cleanup == NX_STATUS_OK);
+    NX_CHECK(!instance.has_process);
+    NX_CHECK(!instance.hook_active);
+    NX_CHECK(!nx_service_instance_owns_resources(&instance));
+    NX_CHECK(nx_service_invariant_holds(&service));
+}
+
 static void test_stale_start_is_settled_and_resources_are_reaped(void)
 {
     nx_service service;
@@ -206,6 +298,8 @@ static void test_stale_reload_fails_and_retains_hook_until_reaped(void)
 int main(void)
 {
     test_stale_start_is_settled_and_resources_are_reaped();
+    test_stale_start_with_pre_hook_keeps_hook_owned();
+    test_stale_start_with_post_hook_keeps_hook_owned();
     test_stale_stop_fails_without_losing_process_ownership();
     test_stale_reload_fails_and_retains_hook_until_reaped();
     return nx_test_result();

@@ -28,10 +28,11 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-notify` | Real Unix datagram socket, sender identity, exact READY field boundaries, multiline readiness, permissions, and cleanup |
 | `test-service-driver` | Real-process start/stop, TERM-to-KILL process-group escalation, hooks, oneshot, reload, and cancellation |
 | `test-service-driver-deterministic` | Driver state progression using a controllable fake Runtime, immediate child exit, duplicate start rejection, cancellation, start-post success/failure commit ordering, notify timeout failure plus cleanup, stop-post hook failure isolation, hook-timeout reap ownership, and stale START/STOP/RELOAD job-generation fencing |
-| `test-service-stale-recovery` | Second-edge settlement after a stale START/STOP/RELOAD job is fenced; verifies operation terminality, failure classification, process/Hook ownership retention, cleanup/reap, and stale-result reset on a fresh generation |
-| `test-transition-actions` | Public state-machine action contracts for START, STOP, queued restart, deferred cleanup start, STOP completion, cleanup completion, retry, reset, clean exit, and failure-stage mapping |
+| `test-service-stale-recovery` | Second-edge settlement after a stale START/STOP/RELOAD job is fenced; verifies operation terminality, failure classification, pre/post hook and process/process-group ownership retention, cleanup/reap, and stale-result reset on a fresh generation |
+| `test-transition-actions` | Public state-machine action contracts plus `nx_service_transition_table_valid()` structural validation for duplicate rules, enum ranges, and action/guard/target consistency |
 | `test-service-driver-contracts` | Reload argument rejection and atomicity; a null Service pointer must be rejected without dereference, operation mutation, or process creation; a forking-start readiness timeout must retain process ownership through termination and reap |
 | `test-manager-arbitration` | Manager request arbitration, reconnect-generation gates, multi-dependent coordination, and dependency-failure convergence; intentionally white-box and complemented by the real-Manager black-box arbitration scenario |
+| `test-manager-clock` | Fault-injected `clock_gettime()` failure proves `nx_orch_now_ms()` returns a defined fallback instead of reading an uninitialized `timespec`. |
 | `test-manager-wants-receipt` | A failed `Wants` dependency is reported once in `wants_failed` without blocking the consumer; a healthy optional dependency leaves the receipt empty |
 | `test-manager-generation-budget` | Atomic rejection when the root or a required dependent lacks the STOP/START generation budget; optional Wants exhaustion remains best-effort, and FAILED required dependencies converge through dependency-failure handling |
 | `test-manager-resource-ownership` | `reset-failed` and directory `daemon-reload` must preserve a Unit's Hook/process-group ownership; deterministic fake Runtime at the Manager boundary |
@@ -246,4 +247,6 @@ These are deliberately recorded as **open**, not represented as fixed by test ad
 2. `nx_orch_cgroup_release()` ignores kill/destroy outcomes and clears `cgroup_path` unconditionally; `nx_cgroup_destroy()` also discards `rmdir()` failure. The current public API cannot assert that Manager-owned path-retention contract. This needs a production API/ownership correction before a reliable regression can be written.
 3. `nx_read_pids()` stops at the caller's fixed capacity without reporting truncation. The 64-entry fallback in `nx_cgroup_kill_once()` can therefore miss additional members when `cgroup.kill` is unavailable. A regression should be added together with a complete enumeration or explicit overflow contract; merely asserting that the first 64 signals were attempted would bless incomplete cleanup.
 
-No production source or public header is changed in this branch. These tests are added but are **not claimed to compile or pass** until the branch CI runs.
+No production source or public header is changed in the original branch. The branch and the
+follow-up pre/post-hook cases were run locally on current main with the full Debug and
+ASan/UBSan matrices; CI evidence is still pending until a pull request run exists.

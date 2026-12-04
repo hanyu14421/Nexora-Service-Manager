@@ -92,6 +92,10 @@ void nx_service_init(nx_service *svc);
 
 [[nodiscard]] bool nx_service_invariant_holds(const nx_service *svc);
 
+/* Structural self-check of the static transition table: enum ranges, no
+ * duplicate from/event pairs, and action/guard/target consistency. */
+[[nodiscard]] bool nx_service_transition_table_valid(void);
+
 const char *nx_service_state_name(nx_service_state state);
 const char *nx_service_desired_name(nx_desired_state state);
 const char *nx_service_failure_stage_name(nx_failure_stage stage);

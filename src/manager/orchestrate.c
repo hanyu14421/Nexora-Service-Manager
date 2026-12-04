@@ -25,8 +25,12 @@
 
 uint64_t nx_orch_now_ms(void)
 {
-    struct timespec now;
-    (void)clock_gettime(CLOCK_MONOTONIC, &now);
+    struct timespec now = {0};
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+        /* A failed monotonic read must not be treated as a valid zero epoch:
+         * returning the initialized zero keeps deadline arithmetic defined. */
+        return 0;
+    }
     return (uint64_t)now.tv_sec * 1000u + (uint64_t)(now.tv_nsec / 1000000);
 }
 

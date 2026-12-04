@@ -21,6 +21,7 @@ typedef enum {
     NX_ACTION_RETRY,
     NX_ACTION_RESET,
     NX_ACTION_FAILURE,
+    NX_ACTION_COUNT,
 } nx_action;
 
 typedef struct {
@@ -84,6 +85,94 @@ static const nx_rule nx_rules[] = {
 
 static_assert(sizeof(nx_rules) / sizeof(nx_rules[0]) == 21,
               "transition table locked to docs/semantics.md");
+
+static bool nx_event_is_failure(nx_service_event event);
+
+static bool nx_action_matches_rule(const nx_rule *rule)
+{
+    switch (rule->action) {
+    case NX_ACTION_START:
+        return rule->event == NX_EVENT_START_REQUESTED &&
+               rule->to != NX_SERVICE_STOPPING && rule->to != NX_SERVICE_FAILED;
+    case NX_ACTION_START_QUEUE_RESTART:
+        return rule->from == NX_SERVICE_STOPPING &&
+               rule->event == NX_EVENT_START_REQUESTED &&
+               rule->to == NX_SERVICE_STOPPING;
+    case NX_ACTION_START_QUEUE_CLEANUP:
+        return rule->from == NX_SERVICE_FAILED &&
+               rule->event == NX_EVENT_START_REQUESTED &&
+               rule->to == NX_SERVICE_FAILED;
+    case NX_ACTION_STOP:
+        return rule->event == NX_EVENT_STOP_REQUESTED;
+    case NX_ACTION_STOP_COMPLETED:
+        return rule->from == NX_SERVICE_STOPPING &&
+               rule->event == NX_EVENT_STOP_COMPLETED &&
+               rule->to == NX_SERVICE_STOPPED;
+    case NX_ACTION_CLEANUP_COMPLETED:
+        return rule->from == NX_SERVICE_FAILED &&
+               rule->event == NX_EVENT_CLEANUP_COMPLETED &&
+               rule->to == NX_SERVICE_FAILED;
+    case NX_ACTION_RETRY:
+        return rule->from == NX_SERVICE_FAILED &&
+               rule->event == NX_EVENT_RETRY_REQUESTED &&
+               rule->to == NX_SERVICE_STARTING;
+    case NX_ACTION_RESET:
+        return rule->from == NX_SERVICE_FAILED &&
+               rule->event == NX_EVENT_RESET_REQUESTED &&
+               rule->to == NX_SERVICE_STOPPED;
+    case NX_ACTION_FAILURE:
+        return nx_event_is_failure(rule->event) && rule->to == NX_SERVICE_FAILED;
+    case NX_ACTION_NONE:
+        return rule->event == NX_EVENT_READY_CONFIRMED ||
+               rule->event == NX_EVENT_CLEAN_EXIT;
+    case NX_ACTION_COUNT:
+    default:
+        return false;
+    }
+}
+
+static bool nx_guard_matches_rule(const nx_rule *rule)
+{
+    switch (rule->guard) {
+    case NX_GUARD_CLEANUP_PENDING:
+        return rule->from == NX_SERVICE_FAILED &&
+               rule->event == NX_EVENT_START_REQUESTED;
+    case NX_GUARD_NO_CLEANUP_PENDING:
+        return rule->from == NX_SERVICE_FAILED &&
+               (rule->event == NX_EVENT_RETRY_REQUESTED ||
+                rule->event == NX_EVENT_RESET_REQUESTED);
+    case NX_GUARD_NONE:
+    default:
+        return true;
+    }
+}
+
+bool nx_service_transition_table_valid(void)
+{
+    bool seen[NX_SERVICE_STATE_COUNT][NX_EVENT_COUNT] = {{false}};
+    for (size_t i = 0; i < sizeof(nx_rules) / sizeof(nx_rules[0]); ++i) {
+        const nx_rule *rule = &nx_rules[i];
+        if ((unsigned)rule->from >= NX_SERVICE_STATE_COUNT ||
+            (unsigned)rule->event >= NX_EVENT_COUNT ||
+            (unsigned)rule->to >= NX_SERVICE_STATE_COUNT ||
+            (unsigned)rule->action >= NX_ACTION_COUNT ||
+            (unsigned)rule->guard > NX_GUARD_CLEANUP_PENDING) {
+            return false;
+        }
+        if (seen[rule->from][rule->event]) {
+            return false;
+        }
+        seen[rule->from][rule->event] = true;
+        if (!nx_action_matches_rule(rule) || !nx_guard_matches_rule(rule)) {
+            return false;
+        }
+        if (nx_event_is_failure(rule->event) !=
+            (rule->action == NX_ACTION_FAILURE)) {
+            return false;
+        }
+    }
+    return true;
+}
 
 static bool nx_guard_holds(nx_guard guard, const nx_service *svc)
 {

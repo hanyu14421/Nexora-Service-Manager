@@ -150,8 +150,14 @@ static void test_clean_exit_preserves_intent_until_manager_clears_it(void)
     NX_CHECK(nx_service_invariant_holds(&service));
 }
 
+static void test_table_structure_is_valid(void)
+{
+    NX_CHECK(nx_service_transition_table_valid());
+}
+
 int main(void)
 {
+    test_table_structure_is_valid();
     test_start_and_ready_actions();
     test_stop_and_queued_restart_actions();
     test_failure_and_deferred_cleanup_actions();
