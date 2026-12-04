@@ -356,6 +356,43 @@ static void test_server_rejects_malformed_frame(void)
     NX_CHECK(rmdir(root) == 0);
 }
 
+static void test_server_rejects_multiple_frames_on_one_connection(void)
+{
+    char root[] = "/tmp/nx-ipc-multiframe-XXXXXX";
+    NX_CHECK(mkdtemp(root) != nullptr);
+
+    char path[128];
+    (void)snprintf(path, sizeof path, "%s/control.sock", root);
+    nx_ipc_server server = {.fd = -1};
+    NX_CHECK(nx_ipc_server_open(&server, path) == NX_IPC_OK);
+
+    const int client = connect_socket(path);
+    NX_CHECK(client >= 0);
+    static const char frames[] =
+        "NXIP/1 ping - 100\nNXIP/1 ping - 100\n";
+    if (client >= 0) {
+        NX_CHECK(send(client, frames, sizeof frames - 1, MSG_NOSIGNAL) ==
+                 (ssize_t)(sizeof frames - 1));
+    }
+
+    int calls = 0;
+    int handled = 0;
+    NX_CHECK(nx_ipc_server_poll(&server, 1000, 1, handle_request, &calls, &handled) ==
+             NX_IPC_OK);
+    NX_CHECK(calls == 0);
+    NX_CHECK(handled == 1);
+    if (client >= 0) {
+        char response[256];
+        NX_CHECK(read_line(client, response, sizeof response));
+        NX_CHECK(strncmp(response, "NXIP/1 ERR 1 ", 13) == 0);
+        (void)close(client);
+    }
+
+    nx_ipc_server_close(&server);
+    NX_CHECK(access(path, F_OK) != 0);
+    NX_CHECK(rmdir(root) == 0);
+}
+
 static void test_server_ignores_disconnected_partial_frame(void)
 {
     char root[] = "/tmp/nx-ipc-half-XXXXXX";
@@ -454,6 +491,7 @@ int main(void)
     test_server_does_not_replace_existing_socket();
     test_server_rejects_malformed_frame();
     test_server_ignores_disconnected_partial_frame();
+    test_server_rejects_multiple_frames_on_one_connection();
     test_server_accepted_client_flags();
     test_server_argument_validation();
     return nx_test_result();
