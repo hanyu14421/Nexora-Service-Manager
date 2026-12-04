@@ -59,7 +59,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
           CONTAINER: nx-${{ matrix.distro }}-${{ matrix.arch }}
         run: |
-          docker exec "$CONTAINER" sh -euc '
+          docker exec -e DISTRO -e ARCH "$CONTAINER" sh -euc '
             case "$(uname -m):$ARCH" in
               x86_64:x86_64|aarch64:aarch64) ;;
               *) echo "Container architecture mismatch: $(uname -m), expected $ARCH" >&2; exit 2 ;;
@@ -70,6 +70,10 @@ jobs:
             else
               apk add base-devel llvm-clang llvm-clang-devel llvm-lld llvm-runtimes-devel meson ninja bash pkgconf
             fi
+            if [ "$DISTRO" = alpine ]; then gcc --version; fi
+            clang --version
+            meson --version
+            ninja --version
           '
 
       - name: Configure, build and test all supported combinations
@@ -78,7 +82,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
           CONTAINER: nx-${{ matrix.distro }}-${{ matrix.arch }}
         run: |
-          docker exec -i "$CONTAINER" sh -euc '
+          docker exec -i -e DISTRO -e ARCH "$CONTAINER" sh -euc '
             failed=0
             run_config() {
               compiler="$1"

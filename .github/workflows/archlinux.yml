@@ -51,12 +51,16 @@ jobs:
           KEYRING: ${{ matrix.keyring }}
           CONTAINER: nx-arch-${{ matrix.arch }}
         run: |
-          docker exec "$CONTAINER" bash -euc '
+          docker exec -e ARCH -e KEYRING "$CONTAINER" bash -euc '
             test "$(uname -m)" = "$ARCH"
             sed -i "s/^#DisableSandbox/DisableSandbox/" /etc/pacman.conf
             pacman-key --init
             pacman-key --populate "$KEYRING"
             pacman -Syu --noconfirm --needed gcc clang llvm lld meson ninja pkgconf
+            gcc --version
+            clang --version
+            meson --version
+            ninja --version
           '
 
       - name: Configure, build and test all compiler configurations
@@ -64,7 +68,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
           CONTAINER: nx-arch-${{ matrix.arch }}
         run: |
-          docker exec -i "$CONTAINER" bash -euc '
+          docker exec -i -e ARCH "$CONTAINER" bash -euc '
             failed=0
             run_config() {
               compiler="$1"
