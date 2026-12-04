@@ -370,6 +370,12 @@ static nx_status nx_build_stop_plan(nx_manager_control *control, nx_unit *unit,
         uint64_t needed = 0;
         if (entry->reconnect) {
             needed = 2;
+        } else if (reconnect && candidate->service.current == NX_SERVICE_STOPPING &&
+                   candidate->restart_intent) {
+            /* An already-stopping dependent may have a queued START after its
+             * current STOP. Preserve that request only if its final generation
+             * is available. */
+            needed = 1;
         } else if (candidate->service.current == NX_SERVICE_RUNNING ||
                    candidate->service.current == NX_SERVICE_STARTING ||
                    (candidate->service.current == NX_SERVICE_STOPPING &&
