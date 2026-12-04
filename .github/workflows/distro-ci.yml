@@ -1,6 +1,8 @@
 name: distro-ci
 
 on:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
     inputs:
       ref:
@@ -13,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: distro-ci-${{ inputs.ref }}
+  group: distro-ci-${{ github.event.pull_request.number || inputs.ref || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -37,13 +39,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
           fetch-depth: 0
 
       - name: Record requested source
         shell: bash
         env:
-          REQUESTED_REF: ${{ inputs.ref }}
+          REQUESTED_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
         run: |
           set -euo pipefail
           mkdir -p evidence
