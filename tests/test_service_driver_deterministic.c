@@ -437,6 +437,92 @@ static void test_hook_timeout_retains_ownership_until_reaped(void)
     NX_CHECK(nx_operation_is_terminal(&instance.operation));
 }
 
+static void test_stale_process_generation_is_fenced(void)
+{
+    nx_service service;
+    nx_service_instance instance;
+    init_instance(&service, &instance);
+
+    const nx_start_params start = start_params(NX_SVC_TYPE_SIMPLE);
+    NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
+    NX_CHECK(instance.has_process);
+    NX_CHECK(instance.process.generation == instance.operation.generation);
+
+    /* A completion delivered for an earlier generation must not be accepted
+     * as evidence for the start that has just been accepted. */
+    instance.process.generation = instance.operation.generation - 1;
+    NX_CHECK(!nx_service_instance_start_step(&instance));
+    NX_CHECK(service.current == NX_SERVICE_FAILED);
+    NX_CHECK(instance.job_status == NX_ERR_STALE_GENERATION);
+
+    NX_CHECK(drive_start(&instance));
+    NX_CHECK(!instance.has_process);
+    NX_CHECK(nx_operation_is_terminal(&instance.operation));
+    NX_CHECK(nx_service_invariant_holds(&service));
+}
+
+static void test_stale_hook_generation_is_fenced(void)
+{
+    nx_service service;
+    nx_service_instance instance;
+    init_instance(&service, &instance);
+
+    nx_start_params start = start_params(NX_SVC_TYPE_SIMPLE);
+    start.exec_start_pre = &hook_command;
+    NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
+    NX_CHECK(service.current == NX_SERVICE_STARTING);
+    NX_CHECK(instance.hook_active);
+    NX_CHECK(instance.hook.generation == instance.operation.generation);
+
+    instance.hook.generation = instance.operation.generation + 1;
+    NX_CHECK(nx_service_instance_start_step(&instance));
+    NX_CHECK(service.current == NX_SERVICE_FAILED);
+    NX_CHECK(instance.job_status == NX_ERR_STALE_GENERATION);
+    NX_CHECK(instance.hook_active);
+
+    nx_status cleanup = NX_ERR_CLEANUP_PENDING;
+    for (unsigned i = 0; i < 100 && cleanup != NX_STATUS_OK; ++i) {
+        cleanup = nx_service_instance_cleanup_step(&instance);
+    }
+    NX_CHECK(cleanup == NX_STATUS_OK);
+    NX_CHECK(!instance.hook_active);
+    NX_CHECK(nx_service_invariant_holds(&service));
+}
+
+static void test_stale_reload_hook_generation_is_fenced(void)
+{
+    nx_service service;
+    nx_service_instance instance;
+    init_instance(&service, &instance);
+
+    const nx_start_params start = start_params(NX_SVC_TYPE_SIMPLE);
+    NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
+    NX_CHECK(drive_start(&instance));
+    NX_CHECK(service.current == NX_SERVICE_RUNNING);
+
+    const nx_reload_params reload = {
+        .exec_reload = &hook_command,
+        .timeout_ms = 100,
+    };
+    NX_CHECK(nx_service_instance_reload_begin(&instance, &reload) == NX_STATUS_OK);
+    NX_CHECK(instance.hook_active);
+    instance.hook.generation = instance.operation.generation + 1;
+
+    NX_CHECK(nx_service_instance_reload_step(&instance));
+    NX_CHECK(service.current == NX_SERVICE_RUNNING);
+    NX_CHECK(instance.reload_result == 3);
+    NX_CHECK(nx_operation_is_terminal(&instance.operation));
+    NX_CHECK(instance.hook_active);
+
+    nx_status cleanup = NX_ERR_CLEANUP_PENDING;
+    for (unsigned i = 0; i < 100 && cleanup != NX_STATUS_OK; ++i) {
+        cleanup = nx_service_instance_hook_cleanup_step(&instance);
+    }
+    NX_CHECK(cleanup == NX_STATUS_OK);
+    NX_CHECK(!instance.hook_active);
+    NX_CHECK(nx_service_invariant_holds(&service));
+}
+
 int main(void)
 {
     test_simple_start_stop_is_deterministic();
@@ -456,5 +542,8 @@ int main(void)
     test_reload_does_not_advance_generation();
     test_stop_cancels_pre_hook_and_reaps_it();
     test_hook_timeout_retains_ownership_until_reaped();
+    test_stale_process_generation_is_fenced();
+    test_stale_hook_generation_is_fenced();
+    test_stale_reload_hook_generation_is_fenced();
     return nx_test_result();
 }

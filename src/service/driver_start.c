@@ -208,6 +208,14 @@ bool nx_service_instance_start_step(nx_service_instance *instance)
     if (instance->operation.kind != NX_OP_KIND_START) {
         return true;
     }
+    if (instance->job_stage != NX_JS_CLEANUP && instance->has_process &&
+        !nx_driver_generation_current(instance, instance->process.generation)) {
+        /* A process handle from an older generation cannot satisfy this start,
+         * even if its PID is still alive. Do not let its later events advance
+         * the newly accepted operation; fail and hand ownership to cleanup. */
+        return nx_start_fail(instance, NX_EVENT_START_FAILED, 0,
+                             NX_ERR_STALE_GENERATION);
+    }
     if (instance->service->current == NX_SERVICE_STOPPING) {
         instance->job_stage = NX_JOB_IDLE;
         return true;
@@ -217,6 +225,12 @@ bool nx_service_instance_start_step(nx_service_instance *instance)
     case NX_JS_PRE_HOOK: {
         nx_status hook = NX_STATUS_OK;
         bool pending_failure = false;
+        if (instance->hook_active &&
+            !nx_driver_generation_current(instance, instance->hook.generation)) {
+            (void)nx_runtime_signal(&instance->hook, SIGKILL);
+            return nx_start_fail(instance, NX_EVENT_START_FAILED, 0,
+                                 NX_ERR_STALE_GENERATION);
+        }
         if (!nx_driver_hook_poll(instance, &hook, &pending_failure)) {
             if (pending_failure) {
                 nx_driver_hook_report_failure(instance, hook);
@@ -334,6 +348,12 @@ bool nx_service_instance_start_step(nx_service_instance *instance)
     case NX_JS_POST_HOOK: {
         nx_status hook = NX_STATUS_OK;
         bool pending_failure = false;
+        if (instance->hook_active &&
+            !nx_driver_generation_current(instance, instance->hook.generation)) {
+            (void)nx_runtime_signal(&instance->hook, SIGKILL);
+            return nx_start_fail(instance, NX_EVENT_START_FAILED, 0,
+                                 NX_ERR_STALE_GENERATION);
+        }
         if (!nx_driver_hook_poll(instance, &hook, &pending_failure)) {
             if (pending_failure) {
                 nx_driver_hook_report_failure(instance, hook);
@@ -420,6 +440,14 @@ bool nx_service_instance_reload_step(nx_service_instance *instance)
     }
     nx_status result = NX_STATUS_OK;
     bool pending_failure = false;
+    if (instance->hook_active &&
+        !nx_driver_generation_current(instance, instance->hook.generation)) {
+        (void)nx_runtime_signal(&instance->hook, SIGKILL);
+        (void)nx_operation_fail(&instance->operation);
+        instance->reload_result = 3;
+        instance->job_stage = NX_JOB_IDLE;
+        return true;
+    }
     if (!nx_driver_hook_poll(instance, &result, &pending_failure)) {
         /* A reload hook whose reap cannot be confirmed must not keep the job
          * pending forever: report the failure and hand the handle to cleanup. */
