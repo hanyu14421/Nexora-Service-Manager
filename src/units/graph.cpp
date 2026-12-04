@@ -1,17 +1,25 @@
-#include <cstring>
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <optional>
+#include <string_view>
 
 #include <nx/graph.h>
 
 namespace {
 
-const nx_unit *find_unit(const nx_unit_registry *registry, const char *name)
+constexpr std::size_t kMaxUnits = NX_UNIT_MAX;
+constexpr std::size_t kMaxDeps = NX_GRAPH_MAX_DEPS;
+
+std::optional<unsigned> find_unit_index(const nx_unit_registry *registry,
+                                        std::string_view name)
 {
-    for (unsigned i = 0; i < registry->count; ++i) {
-        if (std::strcmp(name, registry->units[i].definition.name) == 0) {
-            return &registry->units[i];
+    for (std::size_t i = 0; i < registry->count; ++i) {
+        if (name == std::string_view{registry->units[i].definition.name}) {
+            return static_cast<unsigned>(i);
         }
     }
-    return nullptr;
+    return std::nullopt;
 }
 
 nx_status fail(char *error, size_t cap, const char *message)
@@ -27,7 +35,7 @@ nx_status fail(char *error, size_t cap, const char *message)
     return NX_ERR_INVALID_ARGUMENT;
 }
 
-void append_text(char *buffer, size_t cap, size_t *used, const char *text)
+void append_text(char *buffer, std::size_t cap, std::size_t *used, const char *text)
 {
     while (*text != '\0' && *used + 1 < cap) {
         buffer[*used] = *text;
@@ -60,12 +68,12 @@ bool registry_shape_valid(const nx_unit_registry *registry)
 }
 
 struct cycle_validator {
-    const nx_unit_registry *registry;
-    char color[NX_UNIT_MAX];
-    unsigned stack[NX_UNIT_MAX];
-    unsigned depth;
-    char *error;
-    size_t cap;
+    const nx_unit_registry *registry = nullptr;
+    std::array<unsigned char, kMaxUnits> color{};
+    std::array<unsigned, kMaxUnits> stack{};
+    std::size_t depth = 0;
+    char *error = nullptr;
+    std::size_t cap = 0;
 
     bool visit(unsigned index)
     {
@@ -73,36 +81,35 @@ struct cycle_validator {
         stack[depth++] = index;
         const auto &definition = registry->units[index].definition;
         for (int i = 0; i < definition.requires_count; ++i) {
-            const char *dep = definition.requires_names[i];
-            const nx_unit *target = find_unit(registry, dep);
-            if (target == nullptr) {
+            const std::string_view dep{definition.requires_names[i]};
+            const auto target_index = find_unit_index(registry, dep);
+            if (!target_index) {
                 --depth;
                 color[index] = 2;
                 return false;
             }
-            const unsigned target_index = static_cast<unsigned>(target - registry->units);
-            if (color[target_index] == 1) {
-                unsigned first = 0;
-                while (first < depth && std::strcmp(registry->units[stack[first]].definition.name,
-                                                    dep) != 0) {
+            if (color[*target_index] == 1) {
+                std::size_t first = 0;
+                while (first < depth &&
+                       std::string_view{registry->units[stack[first]].definition.name} != dep) {
                     ++first;
                 }
-                char cycle[NX_UNIT_MAX * (NX_UNIT_NAME_MAX + 6)];
-                size_t used = 0;
+                char cycle[kMaxUnits * (NX_UNIT_NAME_MAX + 6)];
+                std::size_t used = 0;
                 cycle[0] = '\0';
                 append_text(cycle, sizeof(cycle), &used, "Requires cycle: ");
-                for (unsigned k = first; k < depth; ++k) {
+                for (std::size_t k = first; k < depth; ++k) {
                     append_text(cycle, sizeof(cycle), &used,
                                 registry->units[stack[k]].definition.name);
                     append_text(cycle, sizeof(cycle), &used, " -> ");
                 }
-                append_text(cycle, sizeof(cycle), &used, dep);
+                append_text(cycle, sizeof(cycle), &used, dep.data());
                 --depth;
                 color[index] = 2;
                 fail(error, cap, cycle);
                 return true;
             }
-            if (color[target_index] == 0 && visit(target_index)) {
+            if (color[*target_index] == 0 && visit(*target_index)) {
                 --depth;
                 color[index] = 2;
                 return true;
@@ -114,16 +121,16 @@ struct cycle_validator {
     }
 };
 
-nx_status validate_cycles(const nx_unit_registry *registry, char *error, size_t cap)
+nx_status validate_cycles(const nx_unit_registry *registry, char *error, std::size_t cap)
 {
-    if (registry->count > NX_UNIT_MAX) {
+    if (registry->count > kMaxUnits) {
         return fail(error, cap, "Unit registry exceeds capacity");
     }
     cycle_validator validator{};
     validator.registry = registry;
     validator.error = error;
     validator.cap = cap;
-    for (unsigned i = 0; i < registry->count; ++i) {
+    for (std::size_t i = 0; i < registry->count; ++i) {
         if (validator.color[i] == 0) {
             if (validator.visit(i)) {
                 return NX_ERR_INVALID_ARGUMENT;
@@ -137,34 +144,34 @@ nx_status validate_cycles(const nx_unit_registry *registry, char *error, size_t 
 }
 
 struct closure_builder {
-    const nx_unit_registry *registry;
-    const nx_unit *members[NX_GRAPH_MAX_DEPS];
-    bool required_flag[NX_GRAPH_MAX_DEPS];
-    unsigned member_count;
-    bool overflow;
+    const nx_unit_registry *registry = nullptr;
+    std::array<const nx_unit *, kMaxDeps> members{};
+    std::array<bool, kMaxDeps> required_flag{};
+    std::size_t member_count = 0;
+    bool overflow = false;
 
-    int member_index(const char *name) const
+    std::optional<std::size_t> member_index(std::string_view name) const
     {
-        for (unsigned i = 0; i < member_count; ++i) {
-            if (std::strcmp(name, members[i]->definition.name) == 0) {
-                return (int)i;
+        for (std::size_t i = 0; i < member_count; ++i) {
+            if (name == std::string_view{members[i]->definition.name}) {
+                return i;
             }
         }
-        return -1;
+        return std::nullopt;
     }
 
-    void add(const char *name, bool is_required)
+    void add(std::string_view name, bool is_required)
     {
-        if (overflow || name[0] == '\0') {
+        if (overflow || name.empty()) {
             return;
         }
-        const int existing = member_index(name);
-        if (existing >= 0) {
-            if (!is_required || required_flag[static_cast<unsigned>(existing)]) {
+        const auto existing = member_index(name);
+        if (existing) {
+            if (!is_required || required_flag[*existing]) {
                 return;
             }
-            required_flag[static_cast<unsigned>(existing)] = true;
-            const auto &definition = members[static_cast<unsigned>(existing)]->definition;
+            required_flag[*existing] = true;
+            const auto &definition = members[*existing]->definition;
             for (int i = 0; i < definition.requires_count; ++i) {
                 add(definition.requires_names[i], true);
             }
@@ -173,14 +180,15 @@ struct closure_builder {
             }
             return;
         }
-        if (member_count >= NX_GRAPH_MAX_DEPS) {
+        if (member_count >= kMaxDeps) {
             overflow = true;
             return;
         }
-        const nx_unit *target = find_unit(registry, name);
-        if (target == nullptr) {
+        const auto target_index = find_unit_index(registry, name);
+        if (!target_index) {
             return;
         }
+        const nx_unit *target = &registry->units[*target_index];
         members[member_count] = target;
         required_flag[member_count] = is_required;
         ++member_count;
@@ -192,7 +200,6 @@ struct closure_builder {
         }
     }
 };
-
 }
 
 nx_status nx_graph_validate(const nx_unit_registry *registry, char *error, size_t error_cap)
@@ -244,77 +251,76 @@ nx_status nx_graph_order_deps(const nx_unit_registry *registry, const nx_unit *u
         return fail(error, error_cap, "Dependency closure exceeds capacity");
     }
 
-    const unsigned n = builder.member_count;
-    unsigned edges[NX_GRAPH_MAX_DEPS][NX_GRAPH_MAX_DEPS] = {};
-    unsigned edge_count[NX_GRAPH_MAX_DEPS] = {};
-    bool linked[NX_GRAPH_MAX_DEPS][NX_GRAPH_MAX_DEPS] = {};
-    unsigned indegree[NX_GRAPH_MAX_DEPS] = {};
+    const std::size_t n = builder.member_count;
+    std::array<std::array<unsigned, kMaxDeps>, kMaxDeps> edges{};
+    std::array<unsigned, kMaxDeps> edge_count{};
+    std::array<std::array<bool, kMaxDeps>, kMaxDeps> linked{};
+    std::array<unsigned, kMaxDeps> indegree{};
 
-    auto add_edge = [&](unsigned from, unsigned to) {
+    auto add_edge = [&](std::size_t from, std::size_t to) {
         if (from >= n || to >= n || from == to || linked[from][to]) {
             return;
         }
         linked[from][to] = true;
-        edges[from][edge_count[from]] = to;
-        ++edge_count[from];
+        edges[from][edge_count[from]++] = static_cast<unsigned>(to);
         indegree[to] += 1;
     };
 
-    for (unsigned i = 0; i < n; ++i) {
+    for (std::size_t i = 0; i < n; ++i) {
         const auto &definition = builder.members[i]->definition;
         for (int d = 0; d < definition.requires_count; ++d) {
-            const int dependency = builder.member_index(definition.requires_names[d]);
-            if (dependency >= 0) {
-                add_edge(static_cast<unsigned>(dependency), i);
+            const auto dependency = builder.member_index(definition.requires_names[d]);
+            if (dependency) {
+                add_edge(*dependency, i);
             }
         }
         for (int d = 0; d < definition.wants_count; ++d) {
-            const int dependency = builder.member_index(definition.wants[d]);
-            if (dependency >= 0) {
-                add_edge(static_cast<unsigned>(dependency), i);
+            const auto dependency = builder.member_index(definition.wants[d]);
+            if (dependency) {
+                add_edge(*dependency, i);
             }
         }
         for (int b = 0; b < definition.before_count; ++b) {
-            const int before = builder.member_index(definition.before[b]);
-            if (before >= 0) {
-                add_edge(i, static_cast<unsigned>(before));
+            const auto before = builder.member_index(definition.before[b]);
+            if (before) {
+                add_edge(i, *before);
             }
         }
         for (int a = 0; a < definition.after_count; ++a) {
-            const int after = builder.member_index(definition.after[a]);
-            if (after >= 0) {
-                add_edge(static_cast<unsigned>(after), i);
+            const auto after = builder.member_index(definition.after[a]);
+            if (after) {
+                add_edge(*after, i);
             }
         }
     }
 
-    unsigned ready[NX_GRAPH_MAX_DEPS];
-    unsigned ready_count = 0;
+    std::array<unsigned, kMaxDeps> ready{};
+    std::size_t ready_count = 0;
+    auto name_of = [&](unsigned index) -> std::string_view {
+        return builder.members[index]->definition.name;
+    };
     auto insert_ready = [&](unsigned value) {
-        unsigned position = ready_count;
-        while (position > 0 &&
-               std::strcmp(builder.members[ready[position - 1]]->definition.name,
-                           builder.members[value]->definition.name) > 0) {
-            ready[position] = ready[position - 1];
-            --position;
-        }
-        ready[position] = value;
+        const auto position = std::upper_bound(
+            ready.begin(), ready.begin() + static_cast<std::ptrdiff_t>(ready_count), value,
+            [&](unsigned lhs, unsigned rhs) { return name_of(lhs) < name_of(rhs); });
+        std::move_backward(position, ready.begin() + static_cast<std::ptrdiff_t>(ready_count),
+                           ready.begin() + static_cast<std::ptrdiff_t>(ready_count + 1));
+        *position = value;
         ++ready_count;
     };
-    for (unsigned i = 0; i < n; ++i) {
+    for (std::size_t i = 0; i < n; ++i) {
         if (indegree[i] == 0) {
-            insert_ready(i);
+            insert_ready(static_cast<unsigned>(i));
         }
     }
 
-    unsigned visited[NX_GRAPH_MAX_DEPS];
-    unsigned visited_count = 0;
+    std::array<unsigned, kMaxDeps> visited{};
+    std::size_t visited_count = 0;
     while (ready_count > 0) {
         const unsigned current = ready[0];
         --ready_count;
-        for (unsigned i = 0; i < ready_count; ++i) {
-            ready[i] = ready[i + 1];
-        }
+        std::move(ready.begin() + 1, ready.begin() + static_cast<std::ptrdiff_t>(ready_count + 1),
+                  ready.begin());
         visited[visited_count++] = current;
         for (unsigned e = 0; e < edge_count[current]; ++e) {
             const unsigned next = edges[current][e];
@@ -328,11 +334,11 @@ nx_status nx_graph_order_deps(const nx_unit_registry *registry, const nx_unit *u
     }
 
     if (visited_count != n) {
-        char stuck[NX_UNIT_MAX * (NX_UNIT_NAME_MAX + 2)];
-        size_t used = 0;
+        char stuck[kMaxUnits * (NX_UNIT_NAME_MAX + 2)];
+        std::size_t used = 0;
         stuck[0] = '\0';
         append_text(stuck, sizeof(stuck), &used, "Ordering is cyclic among dependencies: ");
-        for (unsigned i = 0; i < n; ++i) {
+        for (std::size_t i = 0; i < n; ++i) {
             if (indegree[i] > 0) {
                 append_text(stuck, sizeof(stuck), &used, builder.members[i]->definition.name);
                 append_text(stuck, sizeof(stuck), &used, " ");
@@ -341,11 +347,11 @@ nx_status nx_graph_order_deps(const nx_unit_registry *registry, const nx_unit *u
         return fail(error, error_cap, stuck);
     }
 
-    for (unsigned i = 0; i < n; ++i) {
+    for (std::size_t i = 0; i < n; ++i) {
         const unsigned index = visited[i];
         ordered[i] = builder.members[index]->definition.name;
         required[i] = builder.required_flag[index];
     }
-    *count = n;
+    *count = static_cast<unsigned>(n);
     return NX_STATUS_OK;
 }
