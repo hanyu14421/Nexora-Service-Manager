@@ -14,6 +14,17 @@ wait_file() {
     done
     fail "timed out waiting for $path"
 }
+assert_job_generation() {
+    expected=$1
+    ctl inspect gated | awk -v expected="$expected" '
+        { for (i = 1; i <= NF; ++i) {
+            if ($i ~ /^gen=/) gen = substr($i, 5)
+            if ($i ~ /^job=/) job = substr($i, 5)
+        } }
+        END {
+            if (job != expected || (expected != "0" && gen != job)) exit 1
+        }'
+}
 wait_state() {
     expected=$1
     i=0
@@ -37,6 +48,7 @@ else
 fi
 [ "$rc" -eq 3 ] || fail "blocked START returned $rc, expected timeout 3"
 wait_file "${NX_TEST_ROOT}/pre-entered"
+assert_job_generation 1 || fail "ExecStartPre job is not bound to the active generation"
 ctl status gated | grep 'state=STARTING' >/dev/null || fail "pre-hook barrier did not retain STARTING"
 ctl stop gated
 wait_state STOPPED
@@ -57,6 +69,7 @@ client=$!
 wait_file "${NX_TEST_ROOT}/pre-entered"
 touch "${NX_TEST_ROOT}/release-pre"
 wait_file "${NX_TEST_ROOT}/post-entered"
+assert_job_generation 2 || fail "ExecStartPost job is not bound to the active generation"
 ctl status gated | grep 'state=STARTING' >/dev/null || fail "post-hook barrier did not retain STARTING"
 
 # P3: concurrent independent IPC requests must complete while a real hook
@@ -76,6 +89,7 @@ wait "$client" || :
 [ "$(cat "${NX_TEST_ROOT}/start-post.rc")" -eq 3 ] ||
     fail "blocked ExecStartPost did not preserve the client timeout contract"
 wait_state RUNNING
+assert_job_generation 0 || fail "completed START still exposes a pending job generation"
 ctl stop gated
 wait_state STOPPED
 ctl start gated
