@@ -770,7 +770,9 @@ nx_status nx_manager_stop_unit(nx_manager_control *control, nx_unit *unit)
         unit->service.current == NX_SERVICE_STARTING) {
         /* Validate the entire closure before publishing desired=STOPPED. */
         const nx_status noted = nx_service_apply(&unit->service, NX_EVENT_STOP_REQUESTED, 0);
-        if (noted != NX_STATUS_OK) return noted;
+        if (noted != NX_STATUS_OK) {
+            return noted;
+        }
     }
     if (unit->service.current == NX_SERVICE_STOPPED &&
         unit->service.desired == NX_DESIRED_RUNNING) {
@@ -833,7 +835,9 @@ nx_status nx_manager_restart_unit(nx_manager_control *control, nx_unit *unit)
     }
     nx_stop_plan plan;
     const nx_status planned = nx_build_stop_plan(control, unit, true, &plan);
-    if (planned != NX_STATUS_OK) return planned;
+    if (planned != NX_STATUS_OK) {
+        return planned;
+    }
     unit->restart_intent = true;
     unit->start_intent = false;
     nx_apply_stop_plan(&plan, true);
