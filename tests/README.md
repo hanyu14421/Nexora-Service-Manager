@@ -53,10 +53,12 @@ root. Scenario fixtures and assertions live together:
 | `stop-post-hook` | ExecStopPost execution after stop and failure isolation from stop result |
 | `manager-shutdown` | SIGTERM shutdown must stop active Units and run their stop hooks |
 | `start-wait-contract` | A start request still in STARTING at its synchronous wait deadline must report timeout, not success; the Unit can then finish starting and be stopped normally |
-| `blackbox-arbitration` | Real Manager + nx-ctl + OS processes: STARTING cancellation, STOPPING last-request-wins, queued restart, shared-dependency reconnect, explicit cancellation of one parked dependent without disturbing its sibling, and a later failed Requires entry not masked by an earlier STARTING dependency |
+| `blackbox-arbitration` | Real Manager + nx-ctl + OS processes: STARTING cancellation, STOPPING last-request-wins, queued restart, shared-dependency reconnect, explicit cancellation of one parked dependent without disturbing its sibling, a later failed Requires entry not masked by an earlier STARTING dependency, and a failed Wants dependency that must not block its consumer |
 
 The original `integration.sh` remains as a broad end-to-end regression test while the scenario
 suite grows. New scenarios must not depend on state left by another scenario.
+The blackbox arbitration scenario additionally verifies best-effort Wants behavior with a real
+failing optional child and a consumer that remains RUNNING.
 
 ## Test design rules
 
