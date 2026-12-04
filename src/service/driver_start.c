@@ -164,6 +164,11 @@ nx_status nx_service_instance_start_begin(nx_service_instance *instance,
         (params->pid_file == nullptr || params->pid_file[0] == '\0')) {
         return NX_ERR_INVALID_ARGUMENT;
     }
+    if (params->exec_start_pre_count < 0 ||
+        params->exec_start_pre_count > NX_UNIT_EXEC_PRE_MAX ||
+        (params->exec_start_pre_count > 0 && params->exec_start_pre == nullptr)) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
 
     nx_status status = nx_operation_begin(&instance->operation, NX_OP_KIND_START,
                                           &instance->generation_counter);
@@ -171,6 +176,7 @@ nx_status nx_service_instance_start_begin(nx_service_instance *instance,
         return status;
     }
     instance->start_params = *params;
+    instance->pre_hook_index = 0;
     status = nx_driver_step(instance, NX_PHASE_WAIT_DEPS);
     if (status != NX_STATUS_OK) {
         return nx_driver_operation_finish(instance, status, 0);
@@ -184,9 +190,9 @@ nx_status nx_service_instance_start_begin(nx_service_instance *instance,
         return nx_driver_operation_finish(instance, status, 0);
     }
 
-    if (params->exec_start_pre != nullptr) {
-        status = nx_driver_hook_begin(instance, params->exec_start_pre, params->ready_timeout_ms,
-                               NX_JS_PRE_HOOK);
+    if (params->exec_start_pre_count > 0) {
+        status = nx_driver_hook_begin(instance, &params->exec_start_pre[0],
+                               params->ready_timeout_ms, NX_JS_PRE_HOOK);
         if (status != NX_STATUS_OK) {
             (void)nx_operation_fail(&instance->operation);
             (void)nx_service_apply(instance->service, NX_EVENT_START_FAILED, instance->job_code);
@@ -250,6 +256,17 @@ bool nx_service_instance_start_step(nx_service_instance *instance)
                 return true;
             }
             return nx_start_fail(instance, NX_EVENT_START_FAILED, instance->job_code, hook);
+        }
+        instance->pre_hook_index += 1;
+        if (instance->pre_hook_index < instance->start_params.exec_start_pre_count) {
+            const nx_status next = nx_driver_hook_begin(
+                instance, &instance->start_params.exec_start_pre[instance->pre_hook_index],
+                instance->start_params.ready_timeout_ms, NX_JS_PRE_HOOK);
+            if (next != NX_STATUS_OK) {
+                return nx_start_fail(instance, NX_EVENT_START_FAILED, instance->job_code,
+                                     NX_ERR_EXEC_FAILED);
+            }
+            return false;
         }
         return nx_launch_start(instance) == NX_STATUS_OK
                    ? false

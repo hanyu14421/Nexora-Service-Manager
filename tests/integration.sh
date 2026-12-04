@@ -71,6 +71,21 @@ Type=simple
 ExecStartPre=/bin/sleep 2
 ExecStart=/bin/sleep 300
 UNIT
+cat > "${ROOT}/pre-one.sh" <<SH
+#!/bin/sh
+echo one >> "${ROOT}/pre-order"
+SH
+cat > "${ROOT}/pre-two.sh" <<SH
+#!/bin/sh
+echo two >> "${ROOT}/pre-order"
+SH
+cat > "${ROOT}/units/prechain.service" <<UNIT
+[Service]
+Type=simple
+ExecStartPre=/bin/sh ${ROOT}/pre-one.sh
+ExecStartPre=/bin/sh ${ROOT}/pre-two.sh
+ExecStart=/bin/sleep 300
+UNIT
 cat > "${ROOT}/units/fail.service" <<'UNIT'
 [Service]
 Type=simple
@@ -156,6 +171,18 @@ check "${CTL}" --socket "${NX_SOCKET_PATH}" stop app
 expect_state app STOPPED
 check "${CTL}" --socket "${NX_SOCKET_PATH}" stop base
 expect_state base STOPPED
+
+# 多条 ExecStartPre 必须按文件中的顺序逐条执行，全部成功后才启动主进程
+check "${CTL}" --socket "${NX_SOCKET_PATH}" start prechain
+expect_state prechain RUNNING
+pre_order=$(cat "${ROOT}/pre-order")
+pre_expected=$(printf 'one\ntwo')
+if [ "${pre_order}" != "${pre_expected}" ]; then
+    echo "ExecStartPre order was: ${pre_order}" >&2
+    exit 1
+fi
+check "${CTL}" --socket "${NX_SOCKET_PATH}" stop prechain
+expect_state prechain STOPPED
 
 # 仲裁：重复 start 必须幂等
 check "${CTL}" --socket "${NX_SOCKET_PATH}" start app

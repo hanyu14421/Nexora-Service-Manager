@@ -169,18 +169,26 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
                 status = nx_service_file_parse_type(value, &definition.type, detail, sizeof detail);
                 type_set = status == NX_STATUS_OK;
             }
+        } else if (strcmp(line, "ExecStartPre") == 0) {
+            if (definition.exec_start_pre_count >= NX_UNIT_EXEC_PRE_MAX) {
+                (void)snprintf(detail, sizeof detail, "too many ExecStartPre entries");
+                status = NX_ERR_INVALID_ARGUMENT;
+            } else {
+                nx_unit_command *target =
+                    &definition.exec_start_pre[definition.exec_start_pre_count];
+                status = nx_unit_definition_set_command(target, value, detail, sizeof detail);
+                if (status == NX_STATUS_OK) {
+                    definition.exec_start_pre_count += 1;
+                }
+            }
         } else if (strcmp(line, "ExecStart") == 0 ||
-                   strcmp(line, "ExecStartPre") == 0 ||
                    strcmp(line, "ExecStartPost") == 0 ||
                    strcmp(line, "ExecStop") == 0 ||
                    strcmp(line, "ExecStopPost") == 0 ||
                    strcmp(line, "ExecReload") == 0) {
             nx_unit_command *target = &definition.exec_start;
             const char *label = "ExecStart";
-            if (strcmp(line, "ExecStartPre") == 0) {
-                target = &definition.exec_start_pre;
-                label = "ExecStartPre";
-            } else if (strcmp(line, "ExecStartPost") == 0) {
+            if (strcmp(line, "ExecStartPost") == 0) {
                 target = &definition.exec_start_post;
                 label = "ExecStartPost";
             } else if (strcmp(line, "ExecStop") == 0) {

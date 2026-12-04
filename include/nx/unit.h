@@ -63,7 +63,8 @@ typedef struct {
     int start_limit_interval_ms;
 
     nx_unit_command exec_start;
-    nx_unit_command exec_start_pre;
+    nx_unit_command exec_start_pre[NX_UNIT_EXEC_PRE_MAX];
+    int exec_start_pre_count;
     nx_unit_command exec_start_post;
     nx_unit_command exec_stop;
     nx_unit_command exec_stop_post;
@@ -88,7 +89,7 @@ typedef struct {
     nx_service service;
     nx_service_instance instance;
     nx_spawn_config start_cfg;
-    nx_spawn_config pre_cfg;
+    nx_spawn_config pre_cfg[NX_UNIT_EXEC_PRE_MAX];
     nx_spawn_config post_cfg;
     nx_spawn_config stop_cfg;
     nx_spawn_config stop_post_cfg;

@@ -16,7 +16,8 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 - **五态生命周期**：`STOPPED / STARTING / RUNNING / STOPPING / FAILED`，18 条显式转换规则，
   非法转换一律拒绝并保留现场（不做"看起来成功"的兜底）。
 - **Service 类型**：`Type=simple / exec / oneshot / forking / notify`。
-- **Exec 钩子**：`ExecStartPre`、`ExecStartPost`、`ExecStop`、`ExecStopPost`、`ExecReload`
+- **Exec 钩子**：`ExecStartPre`（最多 4 条，按文件顺序串行，全部成功才启动主进程）、
+  `ExecStartPost`、`ExecStop`、`ExecStopPost`、`ExecReload`
   （各自独立超时；ExecStopPost 在停止完成后执行，失败只记录不改变停止结果；
   ExecReload 是独立异步作业，不改变生命周期代次，失败停在 RUNNING）。
 - **进程身份**：`pid + /proc/<pid>/stat starttime`，防 PID 复用；forking 的目标进程用
@@ -83,7 +84,7 @@ notify socket，`NX_NOTIFY_DIR` 指定 notify 目录（不可写则回落），`
   当前 Manager 收到 `SIGTERM` 会按停止流程停掉已加载的活动 Unit，但不做全系统进程广播。
 - cgroup 资源记账与限制（`MemoryMax`、CPU 权重、`AllowedCPUs`）；当前只做归属与整组终止，
   且 attach 与进程退出存在竞态（见下方已知限制）。
-- Socket / Timer / Path 等其它 Unit 类型；`Type=notify-reload`；多条 `ExecStartPre`。
+- Socket / Timer / Path 等其它 Unit 类型；`Type=notify-reload`。
 - 二进制 Journal 格式、审计回放、转换历史、operation ID。
 - `PartOf/BindsTo`、Timer/Socket Unit。
 - `daemon-reload` 的增量 diff 输出、Unit 改名/依赖重排后的运行中实例迁移。
@@ -178,7 +179,8 @@ RestartSec=1s
 | | `Requires` / `Wants` / `After` / `Before` | 空格分隔，各最多 4 个；被引用 Unit 必须存在；`Before` 参与启动排序 |
 | `[Service]` | `Type` | `simple`（默认）/ `exec` / `oneshot` / `forking` / `notify` |
 | | `ExecStart` | 必填，首个 token 必须绝对路径，最多 8 个参数 |
-| | `ExecStartPre` / `ExecStartPost` / `ExecStop` / `ExecStopPost` / `ExecReload` | 可选，各一条 |
+| | `ExecStartPre` | 可选，最多 4 条；按文件顺序串行，全部成功后才执行 `ExecStart` |
+| | `ExecStartPost` / `ExecStop` / `ExecStopPost` / `ExecReload` | 可选，各一条 |
 | | `RemainAfterExit` | 仅 `oneshot`：成功退出后保持 RUNNING（无进程） |
 | | `PIDFile` | 仅 `forking`：绝对路径，读单个 PID |
 | | `WorkingDirectory` | 绝对路径 |

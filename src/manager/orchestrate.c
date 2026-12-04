@@ -163,8 +163,8 @@ static void nx_prepare_start_cfgs(nx_unit *unit)
 {
     nx_unit_definition *definition = &unit->definition;
     nx_fill_config(&definition->exec_start, definition, &unit->start_cfg);
-    if (definition->exec_start_pre.argc > 0) {
-        nx_fill_config(&definition->exec_start_pre, definition, &unit->pre_cfg);
+    for (int i = 0; i < definition->exec_start_pre_count; ++i) {
+        nx_fill_config(&definition->exec_start_pre[i], definition, &unit->pre_cfg[i]);
     }
     if (definition->exec_start_post.argc > 0) {
         nx_fill_config(&definition->exec_start_post, definition, &unit->post_cfg);
@@ -208,7 +208,8 @@ nx_status nx_orch_begin_start(nx_unit *unit)
     params.type = unit->definition.type;
     params.remain_after_exit = unit->definition.remain_after_exit;
     params.exec_start = &unit->start_cfg;
-    params.exec_start_pre = unit->definition.exec_start_pre.argc > 0 ? &unit->pre_cfg : nullptr;
+    params.exec_start_pre = unit->definition.exec_start_pre_count > 0 ? &unit->pre_cfg[0] : nullptr;
+    params.exec_start_pre_count = unit->definition.exec_start_pre_count;
     params.exec_start_post = unit->definition.exec_start_post.argc > 0 ? &unit->post_cfg : nullptr;
     params.pid_file = unit->definition.pid_file[0] != '\0' ? unit->definition.pid_file : nullptr;
     params.kill_mode = unit->definition.kill_mode;

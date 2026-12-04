@@ -241,6 +241,7 @@ static void test_start_and_stop_hooks(void)
 
     nx_start_params start = simple_start_params(&sleep_command);
     start.exec_start_pre = &true_command;
+    start.exec_start_pre_count = 1;
     start.exec_start_post = &true_command;
     start.ready_timeout_ms = 1000;
 
@@ -324,6 +325,7 @@ static void test_stop_cancels_pre_hook(void)
 
     nx_start_params start = simple_start_params(&sleep_command);
     start.exec_start_pre = &sleep_command;
+    start.exec_start_pre_count = 1;
     NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
     NX_CHECK(service.current == NX_SERVICE_STARTING);
     NX_CHECK(nx_service_instance_job_pending(&instance));
