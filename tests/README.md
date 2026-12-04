@@ -51,6 +51,7 @@ root. Scenario fixtures and assertions live together:
 | `restart-always` | Restart=always behavior after clean process exits |
 | `service-control` | Reload, restart, try-restart, stop, and operation generation behavior |
 | `stop-post-hook` | ExecStopPost execution after stop and failure isolation from stop result |
+| `restart-while-stopping` | A RESTART that arrives after an independent STOP has already begun queues only the root; the dependent stopped by that earlier STOP stays STOPPED until explicitly started |
 | `manager-shutdown` | SIGTERM shutdown must stop active Units and run their stop hooks |
 | `start-wait-contract` | A start request still in STARTING at its synchronous wait deadline must report timeout, not success; the Unit can then finish starting and be stopped normally |
 | `blackbox-arbitration` | Real Manager + nx-ctl + OS processes: STARTING cancellation, STOPPING last-request-wins, queued restart, shared-dependency reconnect, explicit cancellation of one parked dependent without disturbing its sibling, a later failed Requires entry not masked by an earlier STARTING dependency, and a failed Wants dependency that must not block its consumer |
