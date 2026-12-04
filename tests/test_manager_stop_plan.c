@@ -84,10 +84,17 @@ static void test_over_depth_closure_is_rejected_atomically(void)
 
     NX_CHECK(nx_manager_stop_unit(&control, units[0]) == NX_ERR_ILLEGAL_TRANSITION);
     for (unsigned i = 0; i < DEPTH; ++i) {
-        NX_CHECK(memcmp(&units[i]->service, &service_before[i],
-                        sizeof service_before[i]) == 0);
-        NX_CHECK(memcmp(&units[i]->instance.operation, &operation_before[i],
-                        sizeof operation_before[i]) == 0);
+        NX_CHECK(units[i]->service.current == service_before[i].current);
+        NX_CHECK(units[i]->service.desired == service_before[i].desired);
+        NX_CHECK(units[i]->service.failure_stage == service_before[i].failure_stage);
+        NX_CHECK(units[i]->service.failure_code == service_before[i].failure_code);
+        NX_CHECK(units[i]->service.cleanup_pending == service_before[i].cleanup_pending);
+        NX_CHECK(units[i]->service.restart_after_stop ==
+                 service_before[i].restart_after_stop);
+        NX_CHECK(units[i]->service.transition_count == service_before[i].transition_count);
+        NX_CHECK(units[i]->instance.operation.kind == operation_before[i].kind);
+        NX_CHECK(units[i]->instance.operation.phase == operation_before[i].phase);
+        NX_CHECK(units[i]->instance.operation.generation == operation_before[i].generation);
         NX_CHECK(units[i]->instance.generation_counter == generation_before[i]);
         NX_CHECK(units[i]->start_intent == start_before[i]);
         NX_CHECK(units[i]->stop_intent == stop_before[i]);
