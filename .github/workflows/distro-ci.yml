@@ -1,0 +1,175 @@
+name: distro-ci
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag, or commit SHA to verify"
+        required: true
+        default: "main"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: distro-ci-\${{ inputs.ref }}
+  cancel-in-progress: false
+
+jobs:
+  distro:
+    name: \${{ matrix.distro }} / \${{ matrix.arch }}
+    runs-on: \${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: alpine
+            image: alpine:edge
+            arch: x86_64
+            runner: ubuntu-24.04
+          - distro: alpine
+            image: alpine:edge
+            arch: aarch64
+            runner: ubuntu-24.04-arm
+          - distro: chimera
+            image: chimeralinux/chimera:latest
+            arch: x86_64
+            runner: ubuntu-24.04
+          - distro: chimera
+            image: chimeralinux/chimera:latest
+            arch: aarch64
+            runner: ubuntu-24.04-arm
+          - distro: arch
+            image: menci/archlinuxarm:base-devel
+            arch: x86_64
+            keyring: archlinux
+            runner: ubuntu-24.04
+          - distro: arch
+            image: menci/archlinuxarm:base-devel
+            arch: aarch64
+            keyring: archlinuxarm
+            runner: ubuntu-24.04-arm
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: \${{ inputs.ref }}
+          fetch-depth: 0
+
+      - name: Record requested source
+        shell: bash
+        env:
+          REQUESTED_REF: \${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          {
+            echo "requested_ref=$REQUESTED_REF"
+            echo "commit=$(git rev-parse HEAD)"
+            echo "runner_arch=$(uname -m)"
+            uname -a
+          } | tee evidence/environment.txt
+
+      - name: Build and test inside the target distribution
+        shell: bash
+        env:
+          DISTRO: \${{ matrix.distro }}
+          ARCH: \${{ matrix.arch }}
+          IMAGE: \${{ matrix.image }}
+          KEYRING: \${{ matrix.keyring }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$ARCH"
+          if [[ "$ARCH" == x86_64 ]]; then platform=linux/amd64; else platform=linux/arm64; fi
+          docker run --rm --platform "$platform" \
+            -e DISTRO="$DISTRO" -e EXPECTED_ARCH="$ARCH" -e KEYRING="$KEYRING" \
+            -v "$GITHUB_WORKSPACE:/work" -w /work \
+            "$IMAGE" sh -euc '
+              case "$DISTRO" in
+                alpine)
+                  apk update
+                  apk add build-base clang lld llvm meson ninja bash coreutils linux-headers pkgconf
+                  ;;
+                chimera)
+                  apk update
+                  apk add base-devel llvm-clang llvm-clang-devel llvm-lld llvm-runtimes-devel meson ninja bash pkgconf
+                  ;;
+                arch)
+                  sed -i "s/^#DisableSandbox/DisableSandbox/" /etc/pacman.conf
+                  pacman-key --init
+                  pacman-key --populate "$KEYRING"
+                  pacman -Syu --noconfirm --needed gcc clang llvm lld meson ninja pkgconf
+                  ;;
+                *) echo "unsupported distro: $DISTRO" >&2; exit 2 ;;
+              esac
+
+              actual="$(uname -m)"
+              test "$actual" = "$EXPECTED_ARCH"
+              echo "target_arch=$actual"
+              meson --version
+              ninja --version
+
+              failed=0
+              run_config() {
+                compiler="$1"
+                buildtype="$2"
+                build_dir="bdir/$DISTRO-$EXPECTED_ARCH-$compiler-$buildtype"
+                echo "::group::$DISTRO / $EXPECTED_ARCH / $compiler / $buildtype"
+                if [ "$compiler" = gcc ]; then
+                  export CC=gcc CXX=g++
+                  unset AR RANLIB LDFLAGS
+                else
+                  export CC=clang CXX=clang++
+                  export AR=llvm-ar RANLIB=llvm-ranlib LDFLAGS=-fuse-ld=lld
+                fi
+
+                if [ "$buildtype" = release ]; then
+                  meson setup "$build_dir" --buildtype=release -Doptimization=2 \
+                    -Dc_std=c2x -Db_lto=true -Db_lto_mode=full || {
+                      echo "configure failed: $compiler $buildtype" >&2
+                      echo "::endgroup::"
+                      return 1
+                    }
+                else
+                  meson setup "$build_dir" --buildtype=debug -Dc_std=c2x -Db_lto=false || {
+                    echo "configure failed: $compiler $buildtype" >&2
+                    echo "::endgroup::"
+                    return 1
+                  }
+                fi
+
+                if ! meson compile -C "$build_dir" -j2; then
+                  echo "build failed: $compiler $buildtype" >&2
+                  echo "::endgroup::"
+                  return 1
+                fi
+                if ! meson test -C "$build_dir" --print-errorlogs --num-processes 2; then
+                  echo "tests failed: $compiler $buildtype" >&2
+                  echo "::endgroup::"
+                  return 1
+                fi
+                echo "::endgroup::"
+                return 0
+              }
+
+              if [ "$DISTRO" = chimera ]; then
+                run_config clang debug || failed=1
+                run_config clang release || failed=1
+              else
+                run_config gcc debug || failed=1
+                run_config gcc release || failed=1
+                run_config clang debug || failed=1
+                run_config clang release || failed=1
+              fi
+              exit "$failed"
+            ' 2>&1 | tee evidence/"$DISTRO"-"$ARCH".log
+
+      - name: Upload distribution evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: distro-\${{ matrix.distro }}-\${{ matrix.arch }}
+          path: evidence/
+          if-no-files-found: warn
