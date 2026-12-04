@@ -270,9 +270,10 @@ static void test_restart_preflights_queued_start_of_stopping_dependent(void)
     NX_CHECK(!dependent->stop_intent && !dependent->start_intent);
 }
 
-/* FAILED dependencies also get a START after reset-failed, so exhaustion must
- * be rejected before the consumer publishes desired=RUNNING. */
-static void test_start_preflights_exhausted_failed_dependency_budget(void)
+/* The current scheduler does not reset/restart FAILED dependencies.
+ * Accept the consumer request, then converge it through dependency failure;
+ * a spent generation on the already-failed dependency is irrelevant. */
+static void test_failed_required_dependency_does_not_consume_start_budget(void)
 {
     nx_manager_control control;
     nx_manager_control_init(&control);
@@ -289,18 +290,42 @@ static void test_start_preflights_exhausted_failed_dependency_budget(void)
     consumer->service.current = NX_SERVICE_STOPPED;
     consumer->service.desired = NX_DESIRED_STOPPED;
 
-    NX_CHECK(nx_manager_start_unit(&control, consumer) == NX_ERR_ILLEGAL_TRANSITION);
+    NX_CHECK(nx_manager_start_unit(&control, consumer) == NX_STATUS_OK);
     NX_CHECK(dependency->service.current == NX_SERVICE_FAILED);
-    NX_CHECK(dependency->service.desired == NX_DESIRED_STOPPED);
     NX_CHECK(dependency->instance.generation_counter == UINT64_MAX);
-    NX_CHECK(dependency->instance.operation.kind == NX_OP_KIND_NONE);
-    NX_CHECK(!dependency->start_intent && !dependency->stop_intent &&
-             !dependency->restart_intent);
-    NX_CHECK(consumer->service.current == NX_SERVICE_STOPPED);
-    NX_CHECK(consumer->service.desired == NX_DESIRED_STOPPED);
+    NX_CHECK(!dependency->start_intent);
+    NX_CHECK(consumer->service.current == NX_SERVICE_FAILED);
+    NX_CHECK(consumer->service.failure_stage == NX_FAILURE_DEPENDENCY);
+    NX_CHECK(!consumer->start_intent);
     NX_CHECK(consumer->instance.generation_counter == 0);
-    NX_CHECK(!consumer->start_intent && !consumer->stop_intent &&
-             !consumer->restart_intent);
+}
+
+/* Wants are best-effort. An exhausted optional dependency must not reject the
+ * consumer's START; the optional start attempt may fail independently. */
+static void test_exhausted_optional_dependency_does_not_block_consumer(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "optional");
+    add_unit(&control, "consumer");
+    nx_unit *optional = unit_of(&control, "optional");
+    nx_unit *consumer = unit_of(&control, "consumer");
+    (void)snprintf(consumer->definition.wants[0],
+                   sizeof consumer->definition.wants[0], "%s", "optional");
+    consumer->definition.wants_count = 1;
+    optional->service.current = NX_SERVICE_STOPPED;
+    optional->service.desired = NX_DESIRED_STOPPED;
+    optional->instance.generation_counter = UINT64_MAX;
+    consumer->service.current = NX_SERVICE_STOPPED;
+    consumer->service.desired = NX_DESIRED_STOPPED;
+
+    NX_CHECK(nx_manager_start_unit(&control, consumer) == NX_STATUS_OK);
+    NX_CHECK(optional->service.current == NX_SERVICE_STOPPED);
+    NX_CHECK(optional->instance.generation_counter == UINT64_MAX);
+    NX_CHECK(!optional->start_intent);
+    NX_CHECK(consumer->service.current == NX_SERVICE_RUNNING);
+    NX_CHECK(consumer->service.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(consumer->instance.generation_counter == 1);
 }
 
 int main(void)
@@ -312,6 +337,7 @@ int main(void)
     test_stop_preflights_exhausted_dependent_budget();
     test_start_preflights_exhausted_dependency_budget();
     test_restart_preflights_queued_start_of_stopping_dependent();
-    test_start_preflights_exhausted_failed_dependency_budget();
+    test_failed_required_dependency_does_not_consume_start_budget();
+    test_exhausted_optional_dependency_does_not_block_consumer();
     return nx_test_result();
 }
