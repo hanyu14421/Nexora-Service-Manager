@@ -41,19 +41,35 @@ ctl status gated | grep 'state=STARTING' >/dev/null || fail "pre-hook barrier di
 ctl stop gated
 wait_state STOPPED
 
-# P1/P2: hold ExecStartPost across a client timeout, then release it and race
-# STOP followed by a fresh START. The previous generation must not complete
-# or overwrite the newly accepted operation.
+# P1/P2: hold ExecStartPost across a client deadline, then release it. The
+# generation must settle before a subsequent START is allowed to own the Unit.
 rm -f "${NX_TEST_ROOT}/pre-entered" "${NX_TEST_ROOT}/post-entered" \
       "${NX_TEST_ROOT}/release-pre" "${NX_TEST_ROOT}/release-post"
-(ctl --timeout 250 start gated >"${NX_TEST_ROOT}/start-post.out" 2>&1 || : ) &
+(
+    if ctl --timeout 250 start gated >"${NX_TEST_ROOT}/start-post.out" 2>&1; then
+        rc=0
+    else
+        rc=$?
+    fi
+    printf '%s\n' "$rc" >"${NX_TEST_ROOT}/start-post.rc"
+) &
 client=$!
 wait_file "${NX_TEST_ROOT}/pre-entered"
 touch "${NX_TEST_ROOT}/release-pre"
 wait_file "${NX_TEST_ROOT}/post-entered"
 ctl status gated | grep 'state=STARTING' >/dev/null || fail "post-hook barrier did not retain STARTING"
+
+# P3: concurrent independent IPC requests must complete while a real hook
+# remains blocked. The hook is released only after all probes have returned.
+i=1
+while [ "$i" -le 16 ]; do
+    ctl --timeout 1000 ping >/dev/null || fail "concurrent IPC ping $i failed"
+    i=$((i + 1))
+done
 release_all
 wait "$client" || :
+[ "$(cat "${NX_TEST_ROOT}/start-post.rc")" -eq 3 ] ||
+    fail "blocked ExecStartPost did not preserve the client timeout contract"
 wait_state RUNNING
 ctl stop gated
 wait_state STOPPED
@@ -61,12 +77,3 @@ ctl start gated
 wait_state RUNNING
 ctl stop gated
 wait_state STOPPED
-
-# P3: independent IPC clients must continue to make progress while lifecycle
-# transitions and cleanup are being driven. Every probe has a bounded timeout.
-i=1
-while [ "$i" -le 16 ]; do
-    (ctl --timeout 1000 ping >/dev/null) &
-    i=$((i + 1))
-done
-wait
