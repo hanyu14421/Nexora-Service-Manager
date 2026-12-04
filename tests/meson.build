@@ -88,6 +88,18 @@ test_service_driver_deterministic = executable(
   dependencies: [nx_service_dep],
 )
 
+test_service_stale_recovery = executable(
+  'test-service-stale-recovery',
+  ['test_service_stale_recovery.c', 'support/fake_runtime.c'],
+  dependencies: [nx_service_dep],
+)
+
+test_transition_actions = executable(
+  'test-transition-actions',
+  'test_transition_actions.c',
+  dependencies: [nx_service_dep],
+)
+
 test_hook_ownership = executable(
   'test-hook-ownership',
   ['test_hook_ownership.c', 'support/fake_runtime.c'],
@@ -191,6 +203,8 @@ test('ipc-server', test_ipc_server, timeout: 10)
 test('ipc-lifecycle', test_ipc_lifecycle, timeout: 10)
 test('service-driver', test_service_driver, timeout: 15)
 test('service-driver-deterministic', test_service_driver_deterministic, timeout: 10)
+test('service-stale-recovery', test_service_stale_recovery, timeout: 10)
+test('transition-actions', test_transition_actions, timeout: 10)
 test('hook-ownership', test_hook_ownership, timeout: 10)
 test('service-driver-contracts', test_service_driver_contracts, timeout: 10)
 test('manager-arbitration', test_manager_arbitration, timeout: 10)

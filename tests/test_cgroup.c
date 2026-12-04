@@ -99,6 +99,35 @@ static void test_kill_fallback_on_empty_group(void)
     NX_CHECK(rmdir(root) == 0);
 }
 
+static void test_kill_once_fallback_and_membership_read_failure(void)
+{
+    char root[] = "/tmp/nx-cgroup-kill-once-XXXXXX";
+    NX_CHECK(mkdtemp(root) != nullptr);
+    NX_CHECK(setenv("NX_CGROUP_ROOT", root, 1) == 0);
+
+    char path[256] = {0};
+    NX_CHECK(nx_cgroup_create("retry", path, sizeof path) == NX_STATUS_OK);
+    char procs[320];
+    (void)snprintf(procs, sizeof procs, "%s/cgroup.procs", path);
+    write_text(procs, "");
+
+    /* With no cgroup.kill file, an empty readable membership file is a
+     * successful one-shot sweep. */
+    NX_CHECK(nx_cgroup_kill_once(path) == NX_STATUS_OK);
+    NX_CHECK(nx_cgroup_empty(path));
+
+    NX_CHECK(unlink(procs) == 0);
+    /* Missing membership data is not evidence that the cgroup is empty. */
+    NX_CHECK(nx_cgroup_kill_once(path) == NX_ERR_SIGNAL_FAILED);
+    NX_CHECK(!nx_cgroup_empty(path));
+
+    nx_cgroup_destroy(path);
+    char base[256];
+    (void)snprintf(base, sizeof base, "%s/nexora", root);
+    NX_CHECK(rmdir(base) == 0);
+    NX_CHECK(rmdir(root) == 0);
+}
+
 static void test_cgroup_names_cannot_escape_the_managed_root(void)
 {
     char root[] = "/tmp/nx-cgroup-path-XXXXXX";
@@ -199,6 +228,7 @@ int main(void)
 {
     test_create_attach_empty_and_destroy();
     test_kill_fallback_on_empty_group();
+    test_kill_once_fallback_and_membership_read_failure();
     test_invalid_arguments();
     test_preexisting_cgroup_is_not_claimed_or_removed();
     test_cgroup_names_cannot_escape_the_managed_root();
