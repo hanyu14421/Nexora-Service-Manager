@@ -176,3 +176,11 @@ a different compiler.
 The five repository workflows currently trigger on `push`, `pull_request`, and
 `workflow_dispatch`. Pushing a branch or opening a pull request therefore starts automated CI;
 manual dispatch remains available as an additional trigger.
+
+
+### Adversarial lifecycle and input-boundary regressions
+
+- Hook ownership tests keep an unconfirmed ExecStartPost or timed-out ExecReload handle exclusive; a later ExecStop/ExecReload must not replace the still-owned handle.
+- Manager control initialization is exercised from nonzero-filled storage, including the no-unit-source daemon-reload path.
+- Duration parsing receives a decimal integer far beyond the representable range; sanitizer builds should catch arithmetic overflow.
+- Graph validation and dependency ordering receive unterminated fixed-width unit/dependency names, with dependency-order output required to remain unchanged on rejection.
