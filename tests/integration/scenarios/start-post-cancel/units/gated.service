@@ -1,0 +1,8 @@
+[Unit]
+Description=Cancelled post-hook generation barrier
+[Service]
+Type=simple
+ExecStart=/bin/sleep 300
+ExecStartPost=/bin/sh @NX_TEST_ROOT@/units/post-gate.sh
+TimeoutStartSec=5s
+TimeoutStopSec=5s
