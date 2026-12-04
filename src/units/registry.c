@@ -106,11 +106,18 @@ nx_status nx_unit_definition_set_command(nx_unit_command *command, const char *t
 void nx_unit_definition_rebind(nx_unit_definition *definition)
 {
     nx_unit_command *commands[] = {
-        &definition->exec_start, &definition->exec_start_pre, &definition->exec_start_post,
-        &definition->exec_stop, &definition->exec_stop_post, &definition->exec_reload,
+        &definition->exec_start, &definition->exec_start_post, &definition->exec_stop,
+        &definition->exec_stop_post, &definition->exec_reload,
     };
     for (size_t c = 0; c < sizeof commands / sizeof commands[0]; ++c) {
         nx_unit_command *command = commands[c];
+        for (int i = 0; i < NX_UNIT_ARGV_MAX; ++i) {
+            command->argv[i] = i < command->argc ? command->args[i] : nullptr;
+        }
+        command->argv[NX_UNIT_ARGV_MAX] = nullptr;
+    }
+    for (int p = 0; p < NX_UNIT_EXEC_PRE_MAX; ++p) {
+        nx_unit_command *command = &definition->exec_start_pre[p];
         for (int i = 0; i < NX_UNIT_ARGV_MAX; ++i) {
             command->argv[i] = i < command->argc ? command->args[i] : nullptr;
         }

@@ -12,6 +12,8 @@
 extern "C" {
 #endif
 
+#define NX_UNIT_EXEC_PRE_MAX 4
+
 typedef enum {
     NX_KILL_CONTROL_GROUP = 0,
     NX_KILL_MIXED,
@@ -32,6 +34,7 @@ typedef struct {
     bool remain_after_exit;
     const nx_spawn_config *exec_start;
     const nx_spawn_config *exec_start_pre;
+    int exec_start_pre_count;
     const nx_spawn_config *exec_start_post;
     const nx_spawn_config *exec_stop;
     const char *pid_file;
@@ -69,6 +72,7 @@ typedef struct {
     bool hook_active;
     nx_status job_status;
     int32_t job_code;
+    int pre_hook_index;
     nx_reload_params reload_params;
     int reload_result;
 } nx_service_instance;

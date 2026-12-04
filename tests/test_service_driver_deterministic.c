@@ -256,6 +256,7 @@ static void test_start_pre_hook_success(void)
 
     nx_start_params start = start_params(NX_SVC_TYPE_SIMPLE);
     start.exec_start_pre = &hook_command;
+    start.exec_start_pre_count = 1;
     NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
     NX_CHECK(service.current == NX_SERVICE_STARTING);
     NX_CHECK(drive_start(&instance));
@@ -272,6 +273,7 @@ static void test_start_pre_hook_failure_is_reported(void)
 
     nx_start_params start = start_params(NX_SVC_TYPE_SIMPLE);
     start.exec_start_pre = &hook_command;
+    start.exec_start_pre_count = 1;
     NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
     NX_CHECK(drive_start(&instance));
     NX_CHECK(service.current == NX_SERVICE_FAILED);
@@ -288,6 +290,7 @@ static void test_start_pre_hook_spawn_failure_is_reported(void)
 
     nx_start_params start = start_params(NX_SVC_TYPE_SIMPLE);
     start.exec_start_pre = &hook_command;
+    start.exec_start_pre_count = 1;
     NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_ERR_EXEC_FAILED);
     NX_CHECK(service.current == NX_SERVICE_FAILED);
     NX_CHECK(service.failure_stage == NX_FAILURE_START);
@@ -391,6 +394,7 @@ static void test_stop_cancels_pre_hook_and_reaps_it(void)
 
     nx_start_params start = start_params(NX_SVC_TYPE_SIMPLE);
     start.exec_start_pre = &hook_command;
+    start.exec_start_pre_count = 1;
     NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
     NX_CHECK(service.current == NX_SERVICE_STARTING);
     NX_CHECK(instance.hook_active);
@@ -414,6 +418,7 @@ static void test_hook_timeout_retains_ownership_until_reaped(void)
 
     nx_start_params start = start_params(NX_SVC_TYPE_SIMPLE);
     start.exec_start_pre = &hook_command;
+    start.exec_start_pre_count = 1;
     start.ready_timeout_ms = 1;
     NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
     NX_CHECK(instance.hook_active);
@@ -469,6 +474,7 @@ static void test_stale_hook_generation_is_fenced(void)
 
     nx_start_params start = start_params(NX_SVC_TYPE_SIMPLE);
     start.exec_start_pre = &hook_command;
+    start.exec_start_pre_count = 1;
     NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
     NX_CHECK(service.current == NX_SERVICE_STARTING);
     NX_CHECK(instance.hook_active);

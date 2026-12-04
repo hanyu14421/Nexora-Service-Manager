@@ -208,7 +208,7 @@ static void test_service_options_and_environment_file(void)
 
     const nx_unit_definition *definition = &unit->definition;
     NX_CHECK(definition->type == NX_SVC_TYPE_EXEC);
-    NX_CHECK(definition->exec_start_pre.argc == 1);
+    NX_CHECK(definition->exec_start_pre_count == 1 && definition->exec_start_pre[0].argc == 1);
     NX_CHECK(definition->exec_start_post.argc == 1);
     NX_CHECK(definition->exec_stop.argc == 1);
     NX_CHECK(definition->exec_stop_post.argc == 1);
@@ -384,6 +384,43 @@ static void test_multiple_environment_files_and_success_codes(void)
     NX_CHECK(unit->definition.success_exit_codes[2] == 143);
 }
 
+static void test_multiple_exec_start_pre(void)
+{
+    nx_unit_registry registry;
+    nx_unit *unit = parse_fixture(
+        "prechain",
+        "[Service]\nExecStartPre=/bin/true first\nExecStartPre=/bin/true second\n"
+        "ExecStart=/bin/true\n",
+        &registry);
+    NX_CHECK(unit != nullptr);
+    if (unit == nullptr) {
+        return;
+    }
+    NX_CHECK(unit->definition.exec_start_pre_count == 2);
+    NX_CHECK(unit->definition.exec_start_pre[0].argc == 2);
+    NX_CHECK(unit->definition.exec_start_pre[1].argc == 2);
+    NX_CHECK_STR(unit->definition.exec_start_pre[0].argv[1], "first");
+    NX_CHECK_STR(unit->definition.exec_start_pre[1].argv[1], "second");
+
+    char path[192];
+    (void)snprintf(path, sizeof path, "%s/too-many-pre.service", test_root);
+    const char *content =
+        "[Service]\n"
+        "ExecStartPre=/bin/true 1\n"
+        "ExecStartPre=/bin/true 2\n"
+        "ExecStartPre=/bin/true 3\n"
+        "ExecStartPre=/bin/true 4\n"
+        "ExecStartPre=/bin/true 5\n"
+        "ExecStart=/bin/true\n";
+    NX_CHECK(write_file(path, content) == 0);
+    nx_unit_registry rejected;
+    nx_unit_registry_init(&rejected);
+    char error[256] = {0};
+    NX_CHECK(nx_unit_parse_service_file(&rejected, path, error, sizeof error) != NX_STATUS_OK);
+    NX_CHECK(rejected.count == 0);
+    NX_CHECK(error[0] != '\0');
+}
+
 int main(void)
 {
     (void)snprintf(test_root, sizeof(test_root), "/tmp/nx-parser-XXXXXX");
@@ -402,6 +439,7 @@ int main(void)
     test_command_parser_boundaries();
     test_crlf_and_blank_lines_are_accepted();
     test_multiple_environment_files_and_success_codes();
+    test_multiple_exec_start_pre();
     test_empty_file_is_rejected_without_partial_unit();
 
     char command[192];
