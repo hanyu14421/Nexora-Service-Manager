@@ -1,6 +1,6 @@
 nx_service_lib = static_library(
   'nx-service',
-  ['state_names.c', 'transitions.c', 'service.c', 'operation.c', 'driver.c'],
+  ['state_names.c', 'transitions.c', 'service.c', 'operation.c', 'driver.c', 'driver_start.c'],
   include_directories: nx_inc,
   install: false,
 )

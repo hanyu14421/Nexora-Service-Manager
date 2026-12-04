@@ -108,7 +108,7 @@ ninja -C bdir/release
 - `bdir/debug/src/manager/nx-manager`
 - `bdir/debug/src/ctl/nx-ctl`
 
-工程约束：源码单文件 ≤ 650 行，项目自身代码 `-Werror`，`b_ndebug=false`（Release 也不靠
+工程约束：任何受版本控制的文本文件 ≤ 700 行，由 `tools/check_line_limit.py` 在 Meson 与 CI 中强制检查，项目自身代码 `-Werror`，`b_ndebug=false`（Release 也不靠
 `NDEBUG` 删除安全检查）。
 
 ## 测试

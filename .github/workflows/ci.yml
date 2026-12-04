@@ -65,3 +65,13 @@ jobs:
           name: meson-logs-${{ matrix.compiler }}-${{ matrix.buildtype }}
           path: bdir/build/meson-logs/
           if-no-files-found: ignore
+
+  line-limit:
+    name: line-limit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tracked file length
+        run: python3 tools/check_line_limit.py

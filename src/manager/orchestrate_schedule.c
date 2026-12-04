@@ -1,0 +1,406 @@
+#define _GNU_SOURCE
+#define _POSIX_C_SOURCE 200809L
+
+#include <errno.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <nx/capability.h>
+#include <nx/cgroup.h>
+#include <nx/control.h>
+#include <nx/graph.h>
+#include <nx/instance.h>
+#include <nx/runtime.h>
+#include <nx/service.h>
+
+#include "orchestrate_internal.h"
+
+bool nx_orch_dep_active(const nx_unit *unit)
+{
+    return unit->service.current == NX_SERVICE_RUNNING ||
+           unit->service.current == NX_SERVICE_STARTING ||
+           unit->service.current == NX_SERVICE_STOPPING;
+}
+
+nx_status nx_orch_mark_start_closure(nx_manager_control *control, nx_unit *unit)
+{
+    const char *ordered[NX_GRAPH_MAX_DEPS];
+    bool required[NX_GRAPH_MAX_DEPS];
+    unsigned count = 0;
+    char error[128];
+    const nx_status status = nx_graph_order_deps(&control->registry, unit, ordered, required,
+                                                 &count, error, sizeof error);
+    if (status != NX_STATUS_OK) {
+        fprintf(stderr, "nx-manager: %s: dependency order rejected: %s\n",
+                unit->definition.name, error[0] != '\0' ? error : "invalid");
+        (void)fflush(stderr);
+        return status;
+    }
+    (void)required;
+    for (unsigned i = 0; i < count; ++i) {
+        nx_unit *dep = nx_unit_find(&control->registry, ordered[i]);
+        if (dep != nullptr && dep->service.current != NX_SERVICE_RUNNING) {
+            dep->start_intent = true;
+            dep->stop_intent = false;
+            dep->restart_intent = false;
+        }
+    }
+    unit->start_intent = true;
+    unit->stop_intent = false;
+    if (unit->service.current == NX_SERVICE_STOPPING) {
+        unit->restart_intent = true;
+    }
+    return NX_STATUS_OK;
+}
+
+/* A request accepted while the unit is up or stopping must be reflected in the
+ * state machine's desired state immediately; the scheduling intents alone are
+ * an implementation detail and must not be the only record of the request. */
+nx_status nx_orch_note_start_request(nx_unit *unit)
+{
+    if (unit->service.current == NX_SERVICE_STOPPED ||
+        unit->service.current == NX_SERVICE_FAILED) {
+        return NX_STATUS_OK;
+    }
+    return nx_service_apply(&unit->service, NX_EVENT_START_REQUESTED, 0);
+}
+
+static nx_status nx_build_stop_plan_node(nx_manager_control *control, nx_unit *unit,
+                                         unsigned depth, nx_unit *origin,
+                                         nx_stop_plan *plan)
+{
+    if (depth > NX_DEPS_DEPTH_MAX || plan->count >= NX_UNIT_MAX) {
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
+    const unsigned index = (unsigned)(unit - control->registry.units);
+    if (index >= control->registry.count) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (plan->visited[index]) {
+        return NX_STATUS_OK;
+    }
+    plan->visited[index] = true;
+    for (unsigned i = 0; i < control->registry.count; ++i) {
+        nx_unit *other = &control->registry.units[i];
+        if (other == unit) {
+            continue;
+        }
+        const bool pending = other->reconnect_after[0] != '\0' ||
+                             other->restart_intent || other->start_intent;
+        if (!nx_orch_dep_active(other) && (plan->reconnect || !pending)) {
+            continue;
+        }
+        for (int r = 0; r < other->definition.requires_count; ++r) {
+            if (strcmp(other->definition.requires_names[r], unit->definition.name) == 0) {
+                const nx_status status =
+                    nx_build_stop_plan_node(control, other, depth + 1, unit, plan);
+                if (status != NX_STATUS_OK) {
+                    return status;
+                }
+                break;
+            }
+        }
+    }
+    if (plan->count >= NX_UNIT_MAX) {
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
+    nx_stop_plan_entry *entry = &plan->entries[plan->count++];
+    entry->unit = unit;
+    entry->reconnect = plan->reconnect && unit->service.current == NX_SERVICE_RUNNING;
+    entry->reconnect_origin = entry->reconnect ? origin : nullptr;
+    return NX_STATUS_OK;
+}
+
+
+nx_status nx_orch_build_stop_plan(nx_manager_control *control, nx_unit *unit,
+                                    bool reconnect, nx_stop_plan *plan)
+{
+    memset(plan, 0, sizeof *plan);
+    plan->reconnect = reconnect;
+    nx_status status = nx_build_stop_plan_node(control, unit, 0, nullptr, plan);
+    if (status != NX_STATUS_OK) {
+        return status;
+    }
+
+    /* Validate every operation the plan can schedule before publishing any
+     * intent. A dependent can exhaust its own generation budget even when the
+     * requested root still has ample room. Reconnected RUNNING units need both
+     * the STOP and subsequent START generations. */
+    for (unsigned i = 0; i < plan->count; ++i) {
+        const nx_stop_plan_entry *entry = &plan->entries[i];
+        const nx_unit *candidate = entry->unit;
+        uint64_t needed = 0;
+        if (entry->reconnect) {
+            needed = 2;
+        } else if (reconnect && candidate->service.current == NX_SERVICE_STOPPING &&
+                   candidate->restart_intent) {
+            /* An already-stopping dependent may have a queued START after its
+             * current STOP. Preserve that request only if its final generation
+             * is available. */
+            needed = 1;
+        } else if (candidate->service.current == NX_SERVICE_RUNNING ||
+                   candidate->service.current == NX_SERVICE_STARTING ||
+                   (candidate->service.current == NX_SERVICE_STOPPING &&
+                    (candidate->instance.operation.kind != NX_OP_KIND_STOP ||
+                     nx_operation_is_terminal(&candidate->instance.operation)))) {
+            needed = 1;
+        }
+        if (needed != 0 && !nx_orch_generation_budget_at_least(candidate, needed)) {
+            return NX_ERR_ILLEGAL_TRANSITION;
+        }
+    }
+    return NX_STATUS_OK;
+}
+
+void nx_orch_apply_stop_plan(nx_stop_plan *plan, bool reconnect)
+{
+    for (unsigned i = 0; i < plan->count; ++i) {
+        nx_stop_plan_entry *entry = &plan->entries[i];
+        nx_unit *unit = entry->unit;
+        unit->stop_intent = true;
+        unit->start_intent = false;
+        if (reconnect) {
+            if (entry->reconnect) {
+                unit->restart_intent = true;
+                if (entry->reconnect_origin != nullptr) {
+                    (void)snprintf(unit->reconnect_after, sizeof unit->reconnect_after,
+                                   "%s", entry->reconnect_origin->definition.name);
+                    unit->reconnect_generation =
+                        entry->reconnect_origin->instance.generation_counter + 1;
+                }
+            }
+            continue;
+        }
+        unit->restart_intent = false;
+        unit->reconnect_after[0] = '\0';
+        unit->reconnect_generation = 0;
+        if (unit->service.current == NX_SERVICE_STOPPED &&
+            unit->service.desired == NX_DESIRED_RUNNING) {
+            (void)nx_service_apply(&unit->service, NX_EVENT_STOP_REQUESTED, 0);
+        }
+    }
+}
+
+static bool nx_required_deps_running(nx_manager_control *control, nx_unit *unit, bool *failed)
+{
+    *failed = false;
+    bool all_running = true;
+    nx_unit_definition *definition = &unit->definition;
+    for (int i = 0; i < definition->requires_count; ++i) {
+        nx_unit *dep = nx_unit_find(&control->registry, definition->requires_names[i]);
+        /* Inspect the whole Requires set before deciding: an earlier dependency
+         * that is merely STARTING must not hide a later one that already
+         * FAILED, or the dependent would wait forever. */
+        if (dep == nullptr) {
+            *failed = true;
+            return false;
+        }
+        if (dep->service.current == NX_SERVICE_FAILED) {
+            *failed = true;
+            return false;
+        }
+        if (dep->service.current == NX_SERVICE_STOPPED && !dep->start_intent) {
+            *failed = true;
+            return false;
+        }
+        if (dep->service.current != NX_SERVICE_RUNNING) {
+            all_running = false;
+        }
+    }
+    return all_running;
+}
+
+static void nx_dependency_failed(nx_unit *unit)
+{
+    if (nx_service_apply(&unit->service, NX_EVENT_START_REQUESTED, 0) == NX_STATUS_OK) {
+        (void)nx_service_apply(&unit->service, NX_EVENT_DEPENDENCY_FAILED, 0);
+        (void)nx_manager_cleanup_if_idle(unit);
+    }
+    fprintf(stderr, "nx-manager: %s: dependency failed\n", unit->definition.name);
+    (void)fflush(stderr);
+}
+
+static void nx_schedule_starts(nx_manager_control *control)
+{
+    for (unsigned i = 0; i < control->registry.count; ++i) {
+        nx_unit *unit = &control->registry.units[i];
+        if (!unit->start_intent) {
+            continue;
+        }
+        switch (unit->service.current) {
+        case NX_SERVICE_RUNNING:
+        case NX_SERVICE_STARTING:
+            unit->start_intent = false;
+            break;
+        case NX_SERVICE_FAILED:
+            unit->start_intent = false;
+            break;
+        case NX_SERVICE_STOPPING:
+            break;
+        case NX_SERVICE_STOPPED:
+        default: {
+            if (unit->reconnect_after[0] != '\0') {
+                nx_unit *origin = nx_unit_find(&control->registry, unit->reconnect_after);
+                if (origin == nullptr || origin->service.current == NX_SERVICE_FAILED) {
+                    /* The dependency we are waiting for will not come back on
+                     * its own. Do not leave the dependent parked with a stale
+                     * reconnect marker: report the dependency failure. */
+                    unit->reconnect_after[0] = '\0';
+                    unit->reconnect_generation = 0;
+                    unit->start_intent = false;
+                    nx_dependency_failed(unit);
+                    break;
+                }
+                if (origin->service.current != NX_SERVICE_RUNNING ||
+                    origin->instance.generation_counter < unit->reconnect_generation) {
+                    break;
+                }
+                unit->reconnect_after[0] = '\0';
+                unit->reconnect_generation = 0;
+            }
+            bool failed = false;
+            if (!nx_required_deps_running(control, unit, &failed)) {
+                if (failed) {
+                    unit->start_intent = false;
+                    nx_dependency_failed(unit);
+                }
+                break;
+            }
+            const nx_status begin = nx_orch_begin_start(unit);
+            if (begin != NX_STATUS_OK) {
+                unit->start_intent = false;
+            }
+            unit->start_intent = false;
+            break;
+        }
+        }
+    }
+}
+
+static bool nx_has_active_dependents(nx_manager_control *control, nx_unit *unit)
+{
+    for (unsigned i = 0; i < control->registry.count; ++i) {
+        nx_unit *other = &control->registry.units[i];
+        if (other == unit || !nx_orch_dep_active(other)) {
+            continue;
+        }
+        /* Dependents that are already going down (and will come back after
+         * this unit restarted) must not pin the unit's stop forever. */
+        if (other->stop_intent || other->restart_intent) {
+            continue;
+        }
+        for (int r = 0; r < other->definition.requires_count; ++r) {
+            if (strcmp(other->definition.requires_names[r], unit->definition.name) == 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static void nx_schedule_stops(nx_manager_control *control)
+{
+    for (unsigned i = 0; i < control->registry.count; ++i) {
+        nx_unit *unit = &control->registry.units[i];
+        if (!unit->stop_intent || unit->start_intent) {
+            continue;
+        }
+        if (nx_has_active_dependents(control, unit)) {
+            continue;
+        }
+        switch (unit->service.current) {
+        case NX_SERVICE_STOPPED:
+            if (unit->instance.operation.kind == NX_OP_KIND_START &&
+                !nx_operation_is_terminal(&unit->instance.operation)) {
+                nx_service_instance_cancel_start(&unit->instance);
+            }
+            unit->stop_intent = false;
+            break;
+        case NX_SERVICE_FAILED:
+            if (nx_manager_cleanup_if_idle(unit) == NX_STATUS_OK) {
+                (void)nx_service_apply(&unit->service, NX_EVENT_RESET_REQUESTED, 0);
+                unit->stop_intent = false;
+            }
+            break;
+        case NX_SERVICE_RUNNING:
+        case NX_SERVICE_STARTING:
+            if (nx_orch_begin_stop(unit) != NX_STATUS_OK) {
+                unit->stop_intent = false;
+            }
+            unit->stop_intent = false;
+            break;
+        case NX_SERVICE_STOPPING:
+            if (unit->instance.operation.kind != NX_OP_KIND_STOP ||
+                nx_operation_is_terminal(&unit->instance.operation)) {
+                if (nx_orch_begin_stop(unit) != NX_STATUS_OK) {
+                    unit->stop_intent = false;
+                }
+            }
+            unit->stop_intent = false;
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+static void nx_step_jobs(nx_manager_control *control)
+{
+    for (unsigned i = 0; i < control->registry.count; ++i) {
+        nx_unit *unit = &control->registry.units[i];
+        nx_service_instance *instance = &unit->instance;
+        if (nx_operation_is_terminal(&instance->operation) &&
+            !nx_service_instance_job_pending(instance)) {
+            /* A failed operation can leave owned resources behind; the cleanup
+             * must keep progressing without any job to step. */
+            if (unit->service.current == NX_SERVICE_RUNNING &&
+                nx_service_instance_owns_resources(instance)) {
+                /* A running unit owns its process on purpose; only an orphan
+                 * hook (e.g. from a failed reload) may be collected here. */
+                (void)nx_service_instance_hook_cleanup_step(instance);
+            }
+            if (unit->service.cleanup_pending ||
+                (unit->service.current != NX_SERVICE_RUNNING &&
+                 nx_service_instance_owns_resources(instance))) {
+                (void)nx_manager_cleanup_if_idle(unit);
+            }
+            continue;
+        }
+        if (instance->operation.kind == NX_OP_KIND_START) {
+            (void)nx_service_instance_start_step(instance);
+        } else if (instance->operation.kind == NX_OP_KIND_STOP) {
+            (void)nx_service_instance_stop_step(instance);
+        } else if (instance->operation.kind == NX_OP_KIND_RELOAD) {
+            (void)nx_service_instance_reload_step(instance);
+        }
+        nx_orch_cgroup_track(unit);
+        if (nx_operation_is_terminal(&instance->operation) &&
+            !nx_service_instance_job_pending(instance)) {
+            if (unit->service.current == NX_SERVICE_FAILED) {
+                (void)nx_manager_cleanup_if_idle(unit);
+            }
+            if (unit->restart_intent && unit->service.current == NX_SERVICE_STOPPED) {
+                unit->restart_intent = false;
+                unit->start_intent = true;
+            }
+            if (unit->cgroup_path[0] != '\0' && unit->service.current == NX_SERVICE_FAILED) {
+                (void)nx_cgroup_kill(unit->cgroup_path);
+            }
+        }
+    }
+}
+
+
+void nx_orch_run_jobs(nx_manager_control *control)
+{
+    nx_step_jobs(control);
+    nx_schedule_starts(control);
+    nx_schedule_stops(control);
+    nx_step_jobs(control);
+}
+
