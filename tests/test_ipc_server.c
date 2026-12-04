@@ -598,15 +598,20 @@ static void test_server_reclaims_stale_socket_inode(void)
     char root[] = "/tmp/nx-ipc-stale-socket-XXXXXX";
     NX_CHECK(mkdtemp(root) != nullptr);
 
-    char path[128];
-    (void)snprintf(path, sizeof path, "%s/control.sock", root);
+    char path[sizeof(((struct sockaddr_un *)0)->sun_path)];
+    const int path_len = snprintf(path, sizeof path, "%s/control.sock", root);
+    NX_CHECK(path_len > 0 && (size_t)path_len < sizeof path);
+    if (path_len <= 0 || (size_t)path_len >= sizeof path) {
+        return;
+    }
+
     const int stale = socket(AF_UNIX, SOCK_STREAM, 0);
     NX_CHECK(stale >= 0);
     if (stale >= 0) {
         struct sockaddr_un addr;
         memset(&addr, 0, sizeof addr);
         addr.sun_family = AF_UNIX;
-        (void)snprintf(addr.sun_path, sizeof addr.sun_path, "%s", path);
+        memcpy(addr.sun_path, path, (size_t)path_len + 1);
         NX_CHECK(bind(stale, (const struct sockaddr *)&addr, sizeof addr) == 0);
         (void)close(stale);
     }
