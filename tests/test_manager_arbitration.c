@@ -327,7 +327,7 @@ static void test_control_init_clears_all_metadata(void)
     nx_manager_control_init(&control);
 
     NX_CHECK(control.registry.count == 0);
-    NX_CHECK(control.unit_source[0] == '\\0');
+    NX_CHECK(control.unit_source[0] == '\0');
     NX_CHECK(!control.unit_source_is_dir);
     NX_CHECK(control.shutdown_unresolved == 0);
 
