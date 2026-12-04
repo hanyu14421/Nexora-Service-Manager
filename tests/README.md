@@ -91,7 +91,10 @@ Known limits that must not be overstated:
    handling. It does **not** prove operation inside a genuinely delegated cgroup v2 subtree.
 2. The current real-Manager scenario set is still smaller than the component suite. In particular,
    delayed old-generation events racing a newly accepted generation need continued adversarial
-   coverage; the internal Operation tests alone do not prove the full Manager/OS interaction.
+   coverage. The driver now rejects start-process and hook handles whose generation no longer
+   matches the active operation (white-box `service-driver-deterministic` covers both), but that
+   handle-level fence does not by itself prove every Manager/OS interleaving; the internal
+   Operation tests alone do not prove the full Manager/OS interaction.
    Stop-plan depth-overflow atomicity is intentionally white-box: the required 10-Unit RUNNING
    state cannot be reached through the real Manager because start closure rejects it first.
 3. Tests that require unavailable kernel facilities must report the capability boundary explicitly.
@@ -137,7 +140,9 @@ budgets across start, stop, and restart closures, and treats descriptor flags an
 permissions as mandatory. Stop-plan depth-overflow atomicity is tested white-box because its
 required pre-state is unreachable through the real Manager. The signal path now prefers
 `pidfd_open` + identity validation + `pidfd_send_signal` and keeps the `starttime` + `kill(pid)`
-fallback as an explicit degraded contract; delayed old-generation Manager/OS races remain open.
+fallback as an explicit degraded contract. Start-process and hook handles are now generation-fenced:
+a handle from another operation cannot advance a newly accepted START or RELOAD. The remaining
+Manager/OS interleavings still need adversarial coverage; this fence is not a blanket proof.
 A RESTART received while the root is already STOPPING now has an explicit policy:
 only the root is queued; dependents already stopped by the earlier explicit STOP stay stopped.
 The white-box arbitration suite locks that contract. The branch's own CI is the authority for build and

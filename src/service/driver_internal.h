@@ -42,6 +42,7 @@ nx_status nx_driver_step(nx_service_instance *instance, nx_operation_phase phase
 nx_status nx_driver_raise(nx_service_instance *instance, nx_service_event event, int32_t code);
 bool nx_driver_group_gone(const nx_service_instance *instance);
 bool nx_driver_alive(const nx_service_instance *instance);
+bool nx_driver_generation_current(nx_service_instance *instance, uint64_t generation);
 void nx_driver_poll_main(nx_service_instance *instance);
 nx_status nx_driver_hook_begin(nx_service_instance *instance, const nx_spawn_config *hook,
                               int timeout_ms, int stage);
