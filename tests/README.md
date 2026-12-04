@@ -59,6 +59,7 @@ root. Scenario fixtures and assertions live together:
 | `blackbox-arbitration` | Real Manager + nx-ctl + OS processes: STARTING cancellation, STOPPING last-request-wins, queued restart, shared-dependency reconnect, explicit cancellation of one parked dependent without disturbing its sibling, a later failed Requires entry not masked by an earlier STARTING dependency, and a failed Wants dependency that must not block its consumer |
 | `start-post-commit` | Real `ExecStartPost` barrier: the Unit remains STARTING until the hook succeeds; a failing post hook must never be reported as a successful start and must eventually leave the Unit FAILED |
 | `manager-exit-responsiveness` | A real service leaves a TERM-handling process-group descendant after its main process exits; an independent ping must remain serviceable during group cleanup |
+| `lifecycle-adversarial` | Real ExecStartPre/ExecStartPost barriers exercise timed-out START cancellation, Hook ownership across operation boundaries, generation settlement before a fresh START, and concurrent IPC progress while a Hook is blocked |
 
 The original `integration.sh` remains as a broad end-to-end regression test while the scenario
 suite grows. The scenario runner continues after an individual scenario fails and reports the
