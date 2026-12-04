@@ -99,7 +99,7 @@ jobs:
           if-no-files-found: warn
 
   sanitizer:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'pull_request'
     name: ${{ matrix.sanitizer }} / ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -196,7 +196,7 @@ jobs:
           if-no-files-found: warn
 
   gcc-analyzer:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'pull_request'
     name: GCC -fanalyzer / ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -252,7 +252,7 @@ jobs:
           if-no-files-found: warn
 
   clang-analysis:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'pull_request'
     name: Clang analysis / ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
