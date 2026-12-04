@@ -300,7 +300,7 @@ jobs:
       - name: Run Clang Static Analyzer
         run: |
           set -euo pipefail
-          scan-build --status-bugs --keep-going --output=evidence/scan-build \
+          scan-build --status-bugs --keep-going -o evidence/scan-build \
             meson compile -C bdir/clang-analysis -j"$(nproc)" \
             2>&1 | tee evidence/scan-build.log
 
