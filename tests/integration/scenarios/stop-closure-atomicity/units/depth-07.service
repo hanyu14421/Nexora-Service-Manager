@@ -1,0 +1,6 @@
+[Unit]
+Requires=depth-06
+After=depth-06
+[Service]
+Type=simple
+ExecStart=/bin/sleep 300
