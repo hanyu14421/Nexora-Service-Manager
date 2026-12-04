@@ -58,11 +58,16 @@ test_notify = executable(
   dependencies: [nx_runtime_dep],
 )
 
+ipc_server_wrap_args = ['-Wl,--wrap=fcntl', '-Wl,--wrap=chmod']
+if cc.has_function('fcntl64')
+  ipc_server_wrap_args += '-Wl,--wrap=fcntl64'
+endif
+
 test_ipc_server = executable(
   'test-ipc-server',
   'test_ipc_server.c',
   dependencies: [nx_ipc_dep],
-  link_args: ['-Wl,--wrap=fcntl', '-Wl,--wrap=chmod'],
+  link_args: ipc_server_wrap_args,
 )
 
 test_ipc_lifecycle = executable(

@@ -23,13 +23,21 @@
 static int fail_next_fcntl_command = -1;
 static bool fail_next_chmod;
 
+static bool should_fail_fcntl(int command)
+{
+    if (command != fail_next_fcntl_command) {
+        return false;
+    }
+    fail_next_fcntl_command = -1;
+    errno = EIO;
+    return true;
+}
+
 int __real_fcntl(int fd, int command, ...);
 int __wrap_fcntl(int fd, int command, ...);
 int __wrap_fcntl(int fd, int command, ...)
 {
-    if (command == fail_next_fcntl_command) {
-        fail_next_fcntl_command = -1;
-        errno = EIO;
+    if (should_fail_fcntl(command)) {
         return -1;
     }
     if (command == F_GETFD || command == F_GETFL) {
@@ -42,6 +50,27 @@ int __wrap_fcntl(int fd, int command, ...)
     va_end(args);
     return __real_fcntl(fd, command, argument);
 }
+
+#if defined(__GLIBC__)
+/* _FILE_OFFSET_BITS=64 makes glibc headers emit fcntl64 for these calls. */
+int __real_fcntl64(int fd, int command, ...);
+int __wrap_fcntl64(int fd, int command, ...);
+int __wrap_fcntl64(int fd, int command, ...)
+{
+    if (should_fail_fcntl(command)) {
+        return -1;
+    }
+    if (command == F_GETFD || command == F_GETFL) {
+        return __real_fcntl64(fd, command);
+    }
+
+    va_list args;
+    va_start(args, command);
+    const int argument = va_arg(args, int);
+    va_end(args);
+    return __real_fcntl64(fd, command, argument);
+}
+#endif
 
 int __real_chmod(const char *path, mode_t mode);
 int __wrap_chmod(const char *path, mode_t mode);
