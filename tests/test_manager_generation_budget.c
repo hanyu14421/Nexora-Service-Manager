@@ -323,8 +323,9 @@ static void test_exhausted_optional_dependency_does_not_block_consumer(void)
     NX_CHECK(optional->service.current == NX_SERVICE_STOPPED);
     NX_CHECK(optional->instance.generation_counter == UINT64_MAX);
     NX_CHECK(!optional->start_intent);
-    NX_CHECK(consumer->service.current == NX_SERVICE_RUNNING);
+    NX_CHECK(consumer->service.current == NX_SERVICE_STARTING);
     NX_CHECK(consumer->service.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(consumer->instance.operation.kind == NX_OP_KIND_START);
     NX_CHECK(consumer->instance.generation_counter == 1);
 }
 
