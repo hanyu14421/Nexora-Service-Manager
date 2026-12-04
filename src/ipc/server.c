@@ -80,7 +80,11 @@ nx_ipc_code nx_ipc_server_open(nx_ipc_server *server, const char *socket_path)
         (void)close(fd);
         return NX_IPC_ERR_IO;
     }
-    (void)chmod(socket_path, S_IRUSR | S_IWUSR);
+    if (chmod(socket_path, S_IRUSR | S_IWUSR) != 0) {
+        (void)close(fd);
+        (void)unlink(socket_path);
+        return NX_IPC_ERR_IO;
+    }
 
     if (listen(fd, NX_IPC_BACKLOG) != 0) {
         (void)close(fd);
