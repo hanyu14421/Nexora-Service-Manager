@@ -98,8 +98,25 @@ static void test_merge_exact_capacity_succeeds_without_losing_units(void)
     }
 }
 
+static void test_add_rejects_unterminated_fixed_width_unit_name(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+    nx_unit_definition definition;
+    init_definition(&definition, "valid");
+    memset(definition.name, 'n', sizeof definition.name);
+
+    char error[128] = {0};
+    const nx_status status =
+        nx_unit_registry_add(&registry, &definition, error, sizeof error);
+    NX_CHECK(status == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(registry.count == 0);
+    NX_CHECK(error[0] != '\0');
+}
+
 int main(void)
 {
+    test_add_rejects_unterminated_fixed_width_unit_name();
     test_merge_rejects_duplicate_names_inside_source_atomically();
     test_merge_exact_capacity_succeeds_without_losing_units();
     return nx_test_result();
