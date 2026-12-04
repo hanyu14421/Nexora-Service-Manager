@@ -15,7 +15,7 @@ ninja -C bdir/debug-gcc
 ## Release（-O2 + Full LTO）
 
 ```sh
-meson setup bdir/release-clang --buildtype=release -Db_lto=true -Db_lto_mode=full
+meson setup bdir/release-clang --buildtype=release -Db_lto=true
 ninja -C bdir/release-clang
 ```
 

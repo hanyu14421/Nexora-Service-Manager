@@ -1,8 +1,6 @@
 name: ci
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -272,7 +270,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang clang-tools clang-tidy lld llvm meson ninja-build pkg-config
+          sudo apt-get install -y --no-install-recommends clang clang-tools clang-tidy lld llvm meson ninja-build pkg-config perl
 
       - name: Configure Clang analysis build
         env:
@@ -291,7 +289,8 @@ jobs:
             uname -a
             cat /etc/os-release
             clang --version
-            scan-build --version
+            echo "scan-build=$(command -v scan-build)"
+            scan-build --help >/dev/null
             clang-tidy --version
             meson --version
           } | tee evidence/environment.txt

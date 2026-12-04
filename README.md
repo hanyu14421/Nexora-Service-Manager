@@ -102,7 +102,7 @@ meson setup bdir/debug --buildtype=debug -Dc_std=c2x
 ninja -C bdir/debug
 
 # Release（-O2 + Full LTO，未开 LTO 会在 configure 阶段报错）
-meson setup bdir/release --buildtype=release -Dc_std=c2x -Db_lto=true -Db_lto_mode=full
+meson setup bdir/release --buildtype=release -Dc_std=c2x -Db_lto=true
 ninja -C bdir/release
 ```
 

@@ -142,7 +142,7 @@ jobs:
 
                 if [ "$buildtype" = release ]; then
                   meson setup "$build_dir" --buildtype=release -Doptimization=2 \
-                    -Dc_std=c2x -Db_lto=true -Db_lto_mode=full || {
+                    -Dc_std=c2x -Db_lto=true || {
                       echo "configure failed: $compiler $buildtype" >&2
                       echo "::endgroup::"
                       return 1

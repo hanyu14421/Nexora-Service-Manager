@@ -42,7 +42,7 @@ foreach arg : ['-Wpedantic', '-Wshadow']
 endforeach
 
 if nx_build_type == 'release' and get_option('b_lto') == false
-  error('Release 构建必须启用 -Db_lto=true，并使用 -Db_lto_mode=full')
+  error('Release 构建必须启用 -Db_lto=true（默认即 full LTO，不要传入 b_lto_mode=full）')
 endif
 
 subdir('src/common')
