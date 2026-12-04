@@ -319,20 +319,28 @@ static nx_status nx_build_stop_plan_node(nx_manager_control *control, nx_unit *u
     plan->visited[index] = true;
     for (unsigned i = 0; i < control->registry.count; ++i) {
         nx_unit *other = &control->registry.units[i];
-        if (other == unit) continue;
+        if (other == unit) {
+            continue;
+        }
         const bool pending = other->reconnect_after[0] != '\0' ||
                              other->restart_intent || other->start_intent;
-        if (!nx_dep_active(other) && (plan->reconnect || !pending)) continue;
+        if (!nx_dep_active(other) && (plan->reconnect || !pending)) {
+            continue;
+        }
         for (int r = 0; r < other->definition.requires_count; ++r) {
             if (strcmp(other->definition.requires_names[r], unit->definition.name) == 0) {
                 const nx_status status =
                     nx_build_stop_plan_node(control, other, depth + 1, unit, plan);
-                if (status != NX_STATUS_OK) return status;
+                if (status != NX_STATUS_OK) {
+                    return status;
+                }
                 break;
             }
         }
     }
-    if (plan->count >= NX_UNIT_MAX) return NX_ERR_ILLEGAL_TRANSITION;
+    if (plan->count >= NX_UNIT_MAX) {
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
     nx_stop_plan_entry *entry = &plan->entries[plan->count++];
     entry->unit = unit;
     entry->reconnect = plan->reconnect && unit->service.current == NX_SERVICE_RUNNING;
@@ -755,7 +763,9 @@ nx_status nx_manager_stop_unit(nx_manager_control *control, nx_unit *unit)
     }
     nx_stop_plan plan;
     const nx_status planned = nx_build_stop_plan(control, unit, false, &plan);
-    if (planned != NX_STATUS_OK) return planned;
+    if (planned != NX_STATUS_OK) {
+        return planned;
+    }
     if (unit->service.current == NX_SERVICE_RUNNING ||
         unit->service.current == NX_SERVICE_STARTING) {
         /* Validate the entire closure before publishing desired=STOPPED. */
