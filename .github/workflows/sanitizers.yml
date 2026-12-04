@@ -1,6 +1,8 @@
 name: sanitizers
 
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -33,6 +35,9 @@ jobs:
           - sanitizer: thread
             arch: x86_64
             runner: ubuntu-24.04
+          - sanitizer: memory
+            arch: x86_64
+            runner: ubuntu-24.04
           - sanitizer: address
             arch: aarch64
             runner: ubuntu-24.04-arm
@@ -45,6 +50,9 @@ jobs:
           - sanitizer: thread
             arch: aarch64
             runner: ubuntu-24.04-arm
+          - sanitizer: memory
+            arch: aarch64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
 
@@ -53,12 +61,27 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang meson ninja-build
 
+      - name: Verify architecture and toolchain
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          test "$(uname -m)" = "$ARCH"
+          clang --version
+          meson --version
+
       - name: Configure
         env:
           CC: clang
           CXX: clang++
+          SANITIZER: ${{ matrix.sanitizer }}
         run: |
-          meson setup bdir/build --buildtype=debug -Dc_std=c2x -Db_sanitize=${{ matrix.sanitizer }}
+          if [ "$SANITIZER" = memory ]; then
+            export CFLAGS="-fsanitize-memory-track-origins=2 -fno-omit-frame-pointer"
+            export CXXFLAGS="-fsanitize-memory-track-origins=2 -fno-omit-frame-pointer"
+            meson setup bdir/build --buildtype=debug -Doptimization=1 -Dc_std=c2x -Db_sanitize=memory -Db_pie=true
+          else
+            meson setup bdir/build --buildtype=debug -Dc_std=c2x -Db_sanitize="$SANITIZER"
+          fi
 
       - name: Build
         run: ninja -C bdir/build
@@ -79,6 +102,9 @@ jobs:
               ;;
             thread)
               export TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1"
+              ;;
+            memory)
+              export MSAN_OPTIONS="halt_on_error=1:print_stats=1"
               ;;
             *)
               echo "Unsupported sanitizer: $SANITIZER" >&2

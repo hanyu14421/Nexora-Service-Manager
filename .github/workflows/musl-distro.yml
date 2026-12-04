@@ -1,6 +1,8 @@
 name: musl-distro
 
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -14,143 +16,131 @@ concurrency:
 
 jobs:
   build-and-test:
-    name: ${{ matrix.distro }} / ${{ matrix.compiler }} / ${{ matrix.arch }} / ${{ matrix.buildtype }}
+    name: ${{ matrix.distro }} / ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
           - distro: alpine
             image: alpine:edge
-            compiler: gcc
             arch: x86_64
             runner: ubuntu-24.04
-            buildtype: debug
           - distro: alpine
             image: alpine:edge
-            compiler: gcc
-            arch: x86_64
-            runner: ubuntu-24.04
-            buildtype: release
-          - distro: alpine
-            image: alpine:edge
-            compiler: gcc
             arch: aarch64
             runner: ubuntu-24.04-arm
-            buildtype: debug
-          - distro: alpine
-            image: alpine:edge
-            compiler: gcc
-            arch: aarch64
-            runner: ubuntu-24.04-arm
-            buildtype: release
-          - distro: alpine
-            image: alpine:edge
-            compiler: clang
-            arch: x86_64
-            runner: ubuntu-24.04
-            buildtype: debug
-          - distro: alpine
-            image: alpine:edge
-            compiler: clang
-            arch: x86_64
-            runner: ubuntu-24.04
-            buildtype: release
-          - distro: alpine
-            image: alpine:edge
-            compiler: clang
-            arch: aarch64
-            runner: ubuntu-24.04-arm
-            buildtype: debug
-          - distro: alpine
-            image: alpine:edge
-            compiler: clang
-            arch: aarch64
-            runner: ubuntu-24.04-arm
-            buildtype: release
           - distro: chimera
             image: chimeralinux/chimera:latest
-            compiler: clang
             arch: x86_64
             runner: ubuntu-24.04
-            buildtype: debug
           - distro: chimera
             image: chimeralinux/chimera:latest
-            compiler: clang
-            arch: x86_64
-            runner: ubuntu-24.04
-            buildtype: release
-          - distro: chimera
-            image: chimeralinux/chimera:latest
-            compiler: clang
             arch: aarch64
             runner: ubuntu-24.04-arm
-            buildtype: debug
-          - distro: chimera
-            image: chimeralinux/chimera:latest
-            compiler: clang
-            arch: aarch64
-            runner: ubuntu-24.04-arm
-            buildtype: release
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build and test inside musl distribution
+      - name: Start persistent distribution container
+        id: container
         env:
           IMAGE: ${{ matrix.image }}
-          DISTRO: ${{ matrix.distro }}
-          COMPILER: ${{ matrix.compiler }}
-          ARCH: ${{ matrix.arch }}
-          BUILD_TYPE: ${{ matrix.buildtype }}
+          CONTAINER: nx-${{ matrix.distro }}-${{ matrix.arch }}
         run: |
-          docker run --rm \
-            -e DISTRO -e COMPILER -e ARCH -e BUILD_TYPE \
-            -v "$GITHUB_WORKSPACE:/work" -w /work \
-            "$IMAGE" sh -eu -c '
-              apk update
+          docker run --detach --name "$CONTAINER" \
+            --volume "$GITHUB_WORKSPACE:/work" --workdir /work \
+            "$IMAGE" sh -c 'while :; do sleep 3600; done'
 
-              if [ "$DISTRO" = alpine ]; then
-                if [ "$COMPILER" = gcc ]; then
-                  apk add build-base meson ninja bash coreutils linux-headers
-                  export CC=gcc
-                  export CXX=g++
-                else
-                  apk add clang lld llvm build-base meson ninja bash coreutils linux-headers
-                  export CC=clang
-                  export CXX=clang++
-                  export AR=llvm-ar
-                  export RANLIB=llvm-ranlib
-                  export LDFLAGS=-fuse-ld=lld
-                fi
+      - name: Install toolchain inside distribution
+        id: install
+        env:
+          DISTRO: ${{ matrix.distro }}
+          ARCH: ${{ matrix.arch }}
+          CONTAINER: nx-${{ matrix.distro }}-${{ matrix.arch }}
+        run: |
+          docker exec "$CONTAINER" sh -euc '
+            case "$(uname -m):$ARCH" in
+              x86_64:x86_64|aarch64:aarch64) ;;
+              *) echo "Container architecture mismatch: $(uname -m), expected $ARCH" >&2; exit 2 ;;
+            esac
+            apk update
+            if [ "$DISTRO" = alpine ]; then
+              apk add build-base clang lld llvm meson ninja bash coreutils linux-headers pkgconf
+            else
+              apk add base-devel llvm-clang llvm-clang-devel llvm-lld llvm-runtimes-devel meson ninja bash pkgconf
+            fi
+          '
+
+      - name: Configure, build and test all supported combinations
+        env:
+          DISTRO: ${{ matrix.distro }}
+          ARCH: ${{ matrix.arch }}
+          CONTAINER: nx-${{ matrix.distro }}-${{ matrix.arch }}
+        run: |
+          docker exec -i "$CONTAINER" sh -euc '
+            failed=0
+            run_config() {
+              compiler="$1"
+              buildtype="$2"
+              build_dir="bdir/$DISTRO-$ARCH-$compiler-$buildtype"
+              echo "::group::$DISTRO / $ARCH / $compiler / $buildtype"
+
+              if [ "$compiler" = gcc ]; then
+                export CC=gcc CXX=g++
+                unset AR RANLIB LDFLAGS
               else
-                apk add base-devel llvm-clang llvm-clang-devel llvm-lld llvm-runtimes-devel meson ninja bash pkgconf
-                export CC=clang
-                export CXX=clang++
+                export CC=clang CXX=clang++
+                export AR=llvm-ar RANLIB=llvm-ranlib LDFLAGS=-fuse-ld=lld
               fi
 
-              case "$ARCH" in
-                x86_64) test "$(uname -m)" = x86_64 ;;
-                aarch64) test "$(uname -m)" = aarch64 ;;
-                *) echo "Unsupported architecture: $ARCH" >&2; exit 2 ;;
-              esac
-
-              "$CC" --version
-              "$CXX" --version
-              if [ "$BUILD_TYPE" = release ]; then
-                meson setup bdir/build --buildtype=release -Dc_std=c2x -Db_lto=true -Db_lto_mode=thin
+              if [ "$buildtype" = release ]; then
+                meson setup "$build_dir" --buildtype=release -Doptimization=2 -Dc_std=c2x -Db_lto=true -Db_lto_mode=full || {
+                  echo "Configure failed: $compiler $buildtype" >&2
+                  echo "::endgroup::"
+                  return 1
+                }
               else
-                meson setup bdir/build --buildtype=debug -Dc_std=c2x
+                meson setup "$build_dir" --buildtype=debug -Dc_std=c2x || {
+                  echo "Configure failed: $compiler $buildtype" >&2
+                  echo "::endgroup::"
+                  return 1
+                }
               fi
 
-              ninja -C bdir/build
-              meson test -C bdir/build --print-errorlogs
-            '
+              if ! ninja -C "$build_dir"; then
+                echo "Build failed: $compiler $buildtype" >&2
+                echo "::endgroup::"
+                return 1
+              fi
+              if ! meson test -C "$build_dir" --print-errorlogs; then
+                echo "Test failed: $compiler $buildtype" >&2
+                echo "::endgroup::"
+                return 1
+              fi
+              echo "::endgroup::"
+              return 0
+            }
+
+            if [ "$DISTRO" = alpine ]; then
+              run_config gcc debug || failed=1
+              run_config gcc release || failed=1
+            fi
+            run_config clang debug || failed=1
+            run_config clang release || failed=1
+            exit "$failed"
+          '
 
       - name: Upload Meson test logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: musl-logs-${{ matrix.distro }}-${{ matrix.compiler }}-${{ matrix.arch }}-${{ matrix.buildtype }}
-          path: bdir/build/meson-logs/
+          name: musl-logs-${{ matrix.distro }}-${{ matrix.arch }}
+          path: bdir/${{ matrix.distro }}-${{ matrix.arch }}-*/meson-logs/
           if-no-files-found: ignore
+
+      - name: Remove distribution container
+        if: ${{ always() }}
+        env:
+          CONTAINER: nx-${{ matrix.distro }}-${{ matrix.arch }}
+        run: docker rm --force "$CONTAINER" 2>/dev/null || true
