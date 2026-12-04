@@ -19,6 +19,7 @@
 | 当前 | 事件 | 结果 | 守卫 |
 |---|---|---|---|
 | STOPPED | START_REQUESTED | STARTING | — |
+| STOPPED | STOP_REQUESTED | STOPPED（清 `desired`，取消自动重启） | — |
 | STARTING | START_REQUESTED | STARTING（幂等） | — |
 | STARTING | READY_CONFIRMED | RUNNING | — |
 | STARTING | START_FAILED / START_TIMEOUT / DEPENDENCY_FAILED | FAILED | — |
@@ -37,7 +38,9 @@
 | FAILED | RETRY_REQUESTED | STARTING | 无清理待办 |
 | FAILED | RESET_REQUESTED | STOPPED | 无清理待办 |
 
-表外组合一律 `NX_ERR_ILLEGAL_TRANSITION`，不静默兜底、不“看起来成功”。
+表外组合一律 `NX_ERR_ILLEGAL_TRANSITION`，不静默兜底、不“看起来成功”。表本身由
+`static_assert` 锁定为 21 条事件规则；只读判定入口 `nx_service_transition_check` 与
+`nx_service_apply` 共用同一套守卫选择逻辑，只返回结果、不改服务状态。
 
 副作用：START 置 `desired=RUNNING`；STOP 置 `desired=STOPPED`；从 STOPPING 收到的 START
 只记录重启意图；从 FAILED 收到、且清理尚未完成的 START 只记录 `start_after_cleanup` 排队意图；

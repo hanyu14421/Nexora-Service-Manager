@@ -35,6 +35,8 @@ static void expect_failure(nx_service *svc, nx_service_event event, nx_failure_s
     NX_CHECK(svc->cleanup_pending);
 }
 
+static bool same_service_state(const nx_service *left, const nx_service *right);
+
 static void test_start_path(void)
 {
     nx_service svc;
@@ -102,6 +104,7 @@ static void test_stop_then_start(void)
     expect_ok(&svc, NX_EVENT_START_REQUESTED, NX_SERVICE_STOPPING, NX_DESIRED_RUNNING);
     NX_CHECK(svc.restart_after_stop);
     expect_ok(&svc, NX_EVENT_STOP_COMPLETED, NX_SERVICE_STOPPED, NX_DESIRED_RUNNING);
+    NX_CHECK(!svc.restart_after_stop);
     expect_ok(&svc, NX_EVENT_START_REQUESTED, NX_SERVICE_STARTING, NX_DESIRED_RUNNING);
 
     nx_service_init(&svc);
@@ -143,6 +146,28 @@ static void test_failed_invariants(void)
     NX_CHECK(nx_service_invariant_holds(&svc));
     svc.current = NX_SERVICE_STOPPED;
     NX_CHECK(!nx_service_invariant_holds(&svc));
+
+    /* restart_after_stop is only meaningful while the stop is in flight. */
+    nx_service_init(&svc);
+    svc.current = NX_SERVICE_RUNNING;
+    svc.desired = NX_DESIRED_RUNNING;
+    svc.restart_after_stop = true;
+    NX_CHECK(!nx_service_invariant_holds(&svc));
+}
+
+static void test_transition_counter_does_not_wrap(void)
+{
+    nx_service svc;
+    nx_service_init(&svc);
+    svc.transition_count = UINT64_MAX;
+    const nx_service before = svc;
+
+    NX_CHECK(nx_service_transition_check(&svc, NX_EVENT_START_REQUESTED) ==
+             NX_ERR_ILLEGAL_TRANSITION);
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_START_REQUESTED, 0) ==
+             NX_ERR_ILLEGAL_TRANSITION);
+    NX_CHECK(same_service_state(&svc, &before));
+    NX_CHECK(svc.transition_count == UINT64_MAX);
 }
 
 static void test_names(void)
@@ -337,8 +362,12 @@ static void test_complete_transition_matrix(void)
             nx_service candidate = baseline;
             const nx_service before = candidate;
             const int expected_state = expected[state][event];
+            const nx_status checked =
+                nx_service_transition_check(&candidate, (nx_service_event)event);
+            NX_CHECK(same_service_state(&candidate, &before));
             const nx_status status =
                 nx_service_apply(&candidate, (nx_service_event)event, 42);
+            NX_CHECK(checked == status);
 
             if (expected_state < 0) {
                 NX_CHECK(status == NX_ERR_ILLEGAL_TRANSITION);
@@ -365,6 +394,7 @@ int main(void)
     test_stop_then_start();
     test_illegal_events();
     test_failed_invariants();
+    test_transition_counter_does_not_wrap();
     test_names();
     test_cleanup_guards_are_atomic();
     test_deferred_start_after_cleanup();

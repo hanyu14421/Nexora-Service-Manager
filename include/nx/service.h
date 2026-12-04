@@ -85,6 +85,11 @@ void nx_service_init(nx_service *svc);
 [[nodiscard]] nx_status nx_service_apply(nx_service *svc, nx_service_event event,
                                           int32_t error_code);
 
+/* Pure transition lookup: returns the status apply would return, without
+ * mutating the service. Used by preflight checks and contract tests. */
+[[nodiscard]] nx_status nx_service_transition_check(const nx_service *svc,
+                                                     nx_service_event event);
+
 [[nodiscard]] bool nx_service_invariant_holds(const nx_service *svc);
 
 const char *nx_service_state_name(nx_service_state state);

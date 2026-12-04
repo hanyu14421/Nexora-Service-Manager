@@ -56,5 +56,9 @@ bool nx_service_invariant_holds(const nx_service *svc)
         return false;
     }
 
+    if (svc->restart_after_stop && svc->current != NX_SERVICE_STOPPING) {
+        return false;
+    }
+
     return true;
 }

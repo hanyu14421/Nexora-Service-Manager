@@ -46,6 +46,9 @@ static const nx_rule nx_rules[] = {
     {NX_SERVICE_FAILED, NX_EVENT_RESET_REQUESTED, NX_SERVICE_STOPPED, NX_GUARD_NO_CLEANUP_PENDING},
 };
 
+static_assert(sizeof(nx_rules) / sizeof(nx_rules[0]) == 21,
+              "transition table locked to docs/semantics.md");
+
 static bool nx_guard_holds(nx_guard guard, const nx_service *svc)
 {
     switch (guard) {
@@ -122,6 +125,7 @@ static void nx_apply_side_effects(nx_service *svc, const nx_rule *rule,
         svc->cleanup_pending = false;
         svc->failure_stage = NX_FAILURE_NONE;
         svc->failure_code = 0;
+        svc->restart_after_stop = false;
         svc->start_after_cleanup = false;
     }
 
@@ -153,23 +157,52 @@ static void nx_apply_side_effects(nx_service *svc, const nx_rule *rule,
     }
 }
 
-nx_status nx_service_apply(nx_service *svc, nx_service_event event, int32_t error_code)
+static nx_status nx_select_rule(const nx_service *svc, nx_service_event event,
+                                const nx_rule **out_rule)
 {
+    *out_rule = nullptr;
     if (svc == nullptr || (unsigned)event >= NX_EVENT_COUNT) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if ((unsigned)svc->current >= NX_SERVICE_STATE_COUNT) {
         return NX_ERR_INVALID_ARGUMENT;
     }
-
     if (!nx_service_invariant_holds(svc)) {
         return NX_ERR_INVALID_ARGUMENT;
     }
+    if (svc->transition_count == UINT64_MAX) {
+        /* Do not wrap the audit counter and make old transitions look new. */
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
 
     bool cleanup_guard_blocked = false;
-    const nx_rule *rule = nx_find_rule(svc->current, event, svc, &cleanup_guard_blocked);
+    const nx_rule *rule =
+        nx_find_rule(svc->current, event, svc, &cleanup_guard_blocked);
     if (rule == nullptr) {
         return cleanup_guard_blocked ? NX_ERR_CLEANUP_PENDING : NX_ERR_ILLEGAL_TRANSITION;
+    }
+    if ((unsigned)rule->to >= NX_SERVICE_STATE_COUNT) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (nx_event_is_failure(event) && rule->to != NX_SERVICE_FAILED) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    *out_rule = rule;
+    return NX_STATUS_OK;
+}
+
+nx_status nx_service_transition_check(const nx_service *svc, nx_service_event event)
+{
+    const nx_rule *rule = nullptr;
+    return nx_select_rule(svc, event, &rule);
+}
+
+nx_status nx_service_apply(nx_service *svc, nx_service_event event, int32_t error_code)
+{
+    const nx_rule *rule = nullptr;
+    const nx_status checked = nx_select_rule(svc, event, &rule);
+    if (checked != NX_STATUS_OK) {
+        return checked;
     }
 
     svc->current = rule->to;

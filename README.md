@@ -13,7 +13,7 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 
 ## 已实现
 
-- **五态生命周期**：`STOPPED / STARTING / RUNNING / STOPPING / FAILED`，20 条显式转换规则，
+- **五态生命周期**：`STOPPED / STARTING / RUNNING / STOPPING / FAILED`，21 条显式转换规则，
   非法转换一律拒绝并保留现场（不做"看起来成功"的兜底）。`FAILED` 清理未完成时 START
   会记录为 `start_after_cleanup` 排队意图，清理屏障满足后立即启动；STOP 可撤销该意图。
 - **Service 类型**：`Type=simple / exec / oneshot / forking / notify`。
