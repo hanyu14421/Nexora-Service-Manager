@@ -1,0 +1,6 @@
+[Unit]
+Wants=optional-broken
+After=optional-broken
+[Service]
+Type=simple
+ExecStart=/bin/sleep 300
