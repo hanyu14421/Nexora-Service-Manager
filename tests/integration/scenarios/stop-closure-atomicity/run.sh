@@ -16,8 +16,19 @@ for i in 00 01 02 03 04 05 06 07 08 09; do
         fail "${unit} did not retain RUNNING intent before rejection"
 done
 
-# This request must be rejected as too deep. Rejection must happen before the
-# root desired state or any dependent scheduling intent is changed.
+# Both STOP and RESTART must reject the same over-depth closure before
+# publishing any root desired state or dependent scheduling intent.
+if ctl restart depth-00 >"${NX_TEST_ROOT}/restart.out" 2>&1; then
+    fail "restart accepted a closure deeper than the supported bound"
+fi
+for i in 00 01 02 03 04 05 06 07 08 09; do
+    unit="depth-${i}"
+    ctl status "${unit}" | grep 'state=RUNNING' >/dev/null ||
+        fail "${unit} changed state after rejected restart"
+    ctl status "${unit}" | grep 'desired=RUNNING' >/dev/null ||
+        fail "${unit} desired changed after rejected restart"
+done
+
 if ctl stop depth-00 >"${NX_TEST_ROOT}/stop.out" 2>&1; then
     fail "stop accepted a closure deeper than the supported bound"
 fi
