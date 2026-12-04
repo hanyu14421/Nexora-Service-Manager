@@ -88,6 +88,12 @@ test_service_driver_deterministic = executable(
   dependencies: [nx_service_dep],
 )
 
+test_hook_ownership = executable(
+  'test-hook-ownership',
+  ['test_hook_ownership.c', 'support/fake_runtime.c'],
+  dependencies: [nx_service_dep],
+)
+
 test_manager_arbitration = executable(
   'test-manager-arbitration',
   ['test_manager_arbitration.c', '../src/manager/orchestrate.c', '../src/manager/orchestrate_schedule.c', '../src/manager/supervise.c', '../src/manager/control.c', '../src/manager/reload.c', '../src/manager/boot.c', 'support/fake_runtime.c'],
@@ -178,6 +184,7 @@ test('ipc-server', test_ipc_server, timeout: 10)
 test('ipc-lifecycle', test_ipc_lifecycle, timeout: 10)
 test('service-driver', test_service_driver, timeout: 15)
 test('service-driver-deterministic', test_service_driver_deterministic, timeout: 10)
+test('hook-ownership', test_hook_ownership, timeout: 10)
 test('service-driver-contracts', test_service_driver_contracts, timeout: 10)
 test('manager-arbitration', test_manager_arbitration, timeout: 10)
 test('manager-generation-budget', test_manager_generation_budget, timeout: 10)
