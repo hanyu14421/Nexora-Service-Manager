@@ -101,7 +101,7 @@ meson setup bdir/release --buildtype=release -Dc_std=c2x -Db_lto=true -Db_lto_mo
 ninja -C bdir/release
 ```
 
-正式基线是 Ubuntu 24.04 及以后的发行版（GCC 13.3 / Clang 18）。GCC 11/12 尚未把 `c23` 暴露为 `c_std` 取值，需用 `c2x` 兜底，仅用于兼容旧环境。CI 在 Ubuntu 24.04 上同时跑 GCC 与 Clang，并额外跑一次 GCC Full LTO 构建。
+正式基线是 Ubuntu 24.04 及以后的发行版（GCC 13.3 / Clang 18）。GCC 13 与 Clang 18 也尚未把 `c23` 暴露为 `c_std` 取值，默认选项使用 `c2x`（同一 C23 标准）。CI 在 Ubuntu 24.04 上同时跑 GCC 与 Clang，并额外跑一次 GCC Full LTO 构建。
 
 产物：
 
