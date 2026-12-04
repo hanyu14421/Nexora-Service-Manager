@@ -21,7 +21,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-registry-contracts` | Duplicate definitions inside a merge source must be rejected before destination mutation; exact-capacity merge must preserve every Unit |
 | `test-registry-shape-contracts` | Reject oversized command argument counts, unterminated fixed-size dependency names, malformed dependency counts before traversal, and malformed merge destinations without mutation |
 | `test-ipc-protocol` | Request/response framing, embedded-NUL rejection, numeric overflow, token validation, length bounds, malformed frames, request-parser failure atomicity, response payload/message truncation rejection, and single-frame tail validation |
-| `test-ipc-server` | Real Unix stream socket, peer credentials, multiple clients per poll, slow-client isolation, socket collisions, malformed and concatenated frames, partial disconnects, and listener plus accepted-client O_NONBLOCK/FD_CLOEXEC postconditions |
+| `test-ipc-server` | Real Unix stream socket, peer credentials, multiple clients per poll, slow-client isolation, socket collisions, malformed and concatenated frames, partial disconnects, and listener plus accepted-client O_NONBLOCK/FD_CLOEXEC postconditions, and injected fcntl/chmod setup failures |
 | `test-ipc-lifecycle` | Unix socket path length boundaries, cleanup after open, client connection errors, and response framing boundaries |
 | `test-runtime-process` | Real spawn/exec failure, process identity, adopt, signal/reap lifecycle, stale/invalid handle rejection without consuming another child, process groups, and PID files |
 | `test-cgroup` | cgroup create/attach/empty/kill behavior, attach failures, and strict pre-existing-directory ownership preservation and path-traversal rejection |
@@ -121,11 +121,11 @@ decimal token can overflow the signed accumulator. Do not add a false-positive r
 
 The reviewed `main` baseline for this audit is `e0519e32c8345520913fee627825cb69fe936e0b`.
 This branch adds regression tests for the one-generation-remaining restart boundary, IPC response
-truncation and trailing frames, request-parser failure atomicity, real-socket multi-frame rejection,
-and listener/accepted-client descriptor flag postconditions. Production now treats descriptor flag
-installation as mandatory and closes the affected descriptor on failure. Deterministic fcntl
-failure injection, pidfd/PID-reuse protection, recursive stop-closure atomicity, and delayed
-old-generation Manager/OS races remain open. The branch's own CI is the authority for build and
+truncation and trailing frames, request-parser failure atomicity, real-socket multi-frame rejection, and injected listener/client
+fcntl plus socket chmod failures. Production now treats descriptor flags and restrictive socket
+permissions as mandatory, closing/unlinking partially initialized resources on failure. pidfd/PID-
+reuse protection, recursive stop-closure atomicity, and delayed old-generation Manager/OS races
+remain open. The branch's own CI is the authority for build and
 runtime verification; no test is claimed green until its latest branch run confirms it.
 
 ## Execution
