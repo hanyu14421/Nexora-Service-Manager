@@ -57,7 +57,7 @@ root. Scenario fixtures and assertions live together:
 | `manager-shutdown` | SIGTERM shutdown must stop active Units and run their stop hooks; a Requires dependent's stop hook must complete before its dependency's stop hook |
 | `start-wait-contract` | A start request still in STARTING at its synchronous wait deadline must report timeout, not success; the Unit can then finish starting and be stopped normally |
 | `blackbox-arbitration` | Real Manager + nx-ctl + OS processes: STARTING cancellation, STOPPING last-request-wins, queued restart, shared-dependency reconnect, explicit cancellation of one parked dependent without disturbing its sibling, a later failed Requires entry not masked by an earlier STARTING dependency, and a failed Wants dependency that must not block its consumer |
-| `start-post-commit` | Real `ExecStartPost` barrier: the Unit remains STARTING until the hook succeeds; a failing post hook makes the public start request fail and leaves the Unit FAILED |
+| `start-post-commit` | Real `ExecStartPost` barrier: the Unit remains STARTING until the hook succeeds; a failing post hook must never be reported as a successful start and must eventually leave the Unit FAILED |
 | `manager-exit-responsiveness` | A real service leaves a TERM-handling process-group descendant after its main process exits; an independent ping must remain serviceable during group cleanup |
 
 The original `integration.sh` remains as a broad end-to-end regression test while the scenario
