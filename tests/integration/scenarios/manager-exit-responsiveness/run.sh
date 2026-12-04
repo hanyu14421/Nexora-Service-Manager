@@ -3,8 +3,10 @@ set -eu
 CTL=$1
 ctl() { "${CTL}" --socket "${NX_SOCKET_PATH}" "$@"; }
 fail() { echo "manager-exit-responsiveness: $*" >&2; exit 1; }
+release_group() { touch "${NX_TEST_ROOT}/release-group" 2>/dev/null || :; }
 
-trap 'touch "${NX_TEST_ROOT}/release-group" 2>/dev/null || :' EXIT HUP INT TERM
+trap release_group EXIT
+trap 'release_group; exit 1' HUP INT TERM
 
 ctl start orphan-group
 i=0
@@ -25,7 +27,7 @@ else
     fail "Manager stopped servicing ping during process-group cleanup (exit $status)"
 fi
 
-touch "${NX_TEST_ROOT}/release-group"
+release_group
 i=0
 while [ "$i" -lt 120 ]; do
     if ctl status orphan-group | grep "state=STOPPED" >/dev/null; then
