@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,70 @@
 #include <nx/ipc.h>
 
 #include "test_util.h"
+
+static int fail_next_fcntl_command = -1;
+static bool fail_next_chmod;
+
+static bool should_fail_fcntl(int command)
+{
+    if (command != fail_next_fcntl_command) {
+        return false;
+    }
+    fail_next_fcntl_command = -1;
+    errno = EIO;
+    return true;
+}
+
+int __real_fcntl(int fd, int command, ...);
+int __wrap_fcntl(int fd, int command, ...);
+int __wrap_fcntl(int fd, int command, ...)
+{
+    if (should_fail_fcntl(command)) {
+        return -1;
+    }
+    if (command == F_GETFD || command == F_GETFL) {
+        return __real_fcntl(fd, command);
+    }
+
+    va_list args;
+    va_start(args, command);
+    const int argument = va_arg(args, int);
+    va_end(args);
+    return __real_fcntl(fd, command, argument);
+}
+
+#if defined(__GLIBC__)
+/* _FILE_OFFSET_BITS=64 makes glibc headers emit fcntl64 for these calls. */
+int __real_fcntl64(int fd, int command, ...);
+int __wrap_fcntl64(int fd, int command, ...);
+int __wrap_fcntl64(int fd, int command, ...)
+{
+    if (should_fail_fcntl(command)) {
+        return -1;
+    }
+    if (command == F_GETFD || command == F_GETFL) {
+        return __real_fcntl64(fd, command);
+    }
+
+    va_list args;
+    va_start(args, command);
+    const int argument = va_arg(args, int);
+    va_end(args);
+    return __real_fcntl64(fd, command, argument);
+}
+#endif
+
+int __real_chmod(const char *path, mode_t mode);
+int __wrap_chmod(const char *path, mode_t mode);
+int __wrap_chmod(const char *path, mode_t mode)
+{
+    if (fail_next_chmod) {
+        fail_next_chmod = false;
+        errno = EIO;
+        return -1;
+    }
+    return __real_chmod(path, mode);
+}
 
 static nx_ipc_response handle_request(const nx_ipc_request *request, void *context)
 {
@@ -210,6 +275,18 @@ static void test_server_client_roundtrip(void)
     nx_ipc_server server = {.fd = -1};
     NX_CHECK(nx_ipc_server_open(&server, path) == NX_IPC_OK);
 
+    /* The server's deadline and accept-loop guarantees require both flags. */
+    const int status_flags = fcntl(server.fd, F_GETFL);
+    const int descriptor_flags = fcntl(server.fd, F_GETFD);
+    NX_CHECK(status_flags >= 0);
+    NX_CHECK(descriptor_flags >= 0);
+    if (status_flags >= 0) {
+        NX_CHECK((status_flags & O_NONBLOCK) != 0);
+    }
+    if (descriptor_flags >= 0) {
+        NX_CHECK((descriptor_flags & FD_CLOEXEC) != 0);
+    }
+
     struct stat metadata;
     NX_CHECK(stat(path, &metadata) == 0);
     NX_CHECK((metadata.st_mode & 0777) == 0600);
@@ -344,6 +421,87 @@ static void test_server_rejects_malformed_frame(void)
     NX_CHECK(rmdir(root) == 0);
 }
 
+static void test_server_descriptor_flag_failures_are_fatal(void)
+{
+    char root[] = "/tmp/nx-ipc-fd-failure-XXXXXX";
+    NX_CHECK(mkdtemp(root) != nullptr);
+    char path[128];
+    (void)snprintf(path, sizeof path, "%s/control.sock", root);
+
+    nx_ipc_server server = {.fd = -1};
+    const int failing_commands[] = {F_GETFD, F_SETFD, F_GETFL, F_SETFL};
+    for (size_t i = 0; i < sizeof failing_commands / sizeof failing_commands[0]; ++i) {
+        fail_next_fcntl_command = failing_commands[i];
+        NX_CHECK(nx_ipc_server_open(&server, path) == NX_IPC_ERR_IO);
+        NX_CHECK(server.fd == -1);
+        NX_CHECK(access(path, F_OK) != 0);
+    }
+
+    fail_next_chmod = true;
+    NX_CHECK(nx_ipc_server_open(&server, path) == NX_IPC_ERR_IO);
+    NX_CHECK(server.fd == -1);
+    NX_CHECK(access(path, F_OK) != 0);
+
+    NX_CHECK(nx_ipc_server_open(&server, path) == NX_IPC_OK);
+    const int client = connect_socket(path);
+    NX_CHECK(client >= 0);
+    fail_next_fcntl_command = F_SETFL;
+
+    int calls = 0;
+    int handled = 0;
+    NX_CHECK(nx_ipc_server_poll(&server, 0, 1, handle_request, &calls, &handled) ==
+             NX_IPC_OK);
+    NX_CHECK(server.pending_count == 0);
+    NX_CHECK(calls == 0);
+    NX_CHECK(handled == 1);
+    if (client >= 0) {
+        char byte;
+        NX_CHECK(recv(client, &byte, 1, 0) == 0);
+        (void)close(client);
+    }
+
+    nx_ipc_server_close(&server);
+    NX_CHECK(access(path, F_OK) != 0);
+    NX_CHECK(rmdir(root) == 0);
+}
+
+static void test_server_rejects_multiple_frames_on_one_connection(void)
+{
+    char root[] = "/tmp/nx-ipc-multiframe-XXXXXX";
+    NX_CHECK(mkdtemp(root) != nullptr);
+
+    char path[128];
+    (void)snprintf(path, sizeof path, "%s/control.sock", root);
+    nx_ipc_server server = {.fd = -1};
+    NX_CHECK(nx_ipc_server_open(&server, path) == NX_IPC_OK);
+
+    const int client = connect_socket(path);
+    NX_CHECK(client >= 0);
+    static const char frames[] =
+        "NXIP/1 ping - 100\nNXIP/1 ping - 100\n";
+    if (client >= 0) {
+        NX_CHECK(send(client, frames, sizeof frames - 1, MSG_NOSIGNAL) ==
+                 (ssize_t)(sizeof frames - 1));
+    }
+
+    int calls = 0;
+    int handled = 0;
+    NX_CHECK(nx_ipc_server_poll(&server, 1000, 1, handle_request, &calls, &handled) ==
+             NX_IPC_OK);
+    NX_CHECK(calls == 0);
+    NX_CHECK(handled == 1);
+    if (client >= 0) {
+        char response[256];
+        NX_CHECK(read_line(client, response, sizeof response));
+        NX_CHECK(strncmp(response, "NXIP/1 ERR 1 ", 13) == 0);
+        (void)close(client);
+    }
+
+    nx_ipc_server_close(&server);
+    NX_CHECK(access(path, F_OK) != 0);
+    NX_CHECK(rmdir(root) == 0);
+}
+
 static void test_server_ignores_disconnected_partial_frame(void)
 {
     char root[] = "/tmp/nx-ipc-half-XXXXXX";
@@ -367,6 +525,54 @@ static void test_server_ignores_disconnected_partial_frame(void)
     NX_CHECK(wait_child_success(child));
 
     nx_ipc_server_close(&server);
+    NX_CHECK(rmdir(root) == 0);
+}
+
+
+static void test_server_accepted_client_flags(void)
+{
+    char root[] = "/tmp/nx-ipc-client-flags-XXXXXX";
+    NX_CHECK(mkdtemp(root) != nullptr);
+
+    char path[128];
+    (void)snprintf(path, sizeof path, "%s/control.sock", root);
+    nx_ipc_server server = {.fd = -1};
+    NX_CHECK(nx_ipc_server_open(&server, path) == NX_IPC_OK);
+
+    const int client = connect_socket(path);
+    NX_CHECK(client >= 0);
+    static const char partial[] = "NXIP/1 start";
+    if (client >= 0) {
+        NX_CHECK(send(client, partial, sizeof partial - 1, MSG_NOSIGNAL) ==
+                 (ssize_t)(sizeof partial - 1));
+    }
+
+    int calls = 0;
+    int handled = 0;
+    NX_CHECK(nx_ipc_server_poll(&server, 0, 1, handle_request, &calls, &handled) ==
+             NX_IPC_OK);
+    NX_CHECK(server.pending_count == 1);
+    if (server.pending_count == 1) {
+        const int fd = server.pending_fds[0];
+        const int status_flags = fcntl(fd, F_GETFL);
+        const int descriptor_flags = fcntl(fd, F_GETFD);
+        NX_CHECK(status_flags >= 0);
+        NX_CHECK(descriptor_flags >= 0);
+        if (status_flags >= 0) {
+            NX_CHECK((status_flags & O_NONBLOCK) != 0);
+        }
+        if (descriptor_flags >= 0) {
+            NX_CHECK((descriptor_flags & FD_CLOEXEC) != 0);
+        }
+    }
+    NX_CHECK(calls == 0);
+    NX_CHECK(handled == 0);
+
+    if (client >= 0) {
+        (void)close(client);
+    }
+    nx_ipc_server_close(&server);
+    NX_CHECK(access(path, F_OK) != 0);
     NX_CHECK(rmdir(root) == 0);
 }
 
@@ -394,6 +600,9 @@ int main(void)
     test_server_does_not_replace_existing_socket();
     test_server_rejects_malformed_frame();
     test_server_ignores_disconnected_partial_frame();
+    test_server_rejects_multiple_frames_on_one_connection();
+    test_server_descriptor_flag_failures_are_fatal();
+    test_server_accepted_client_flags();
     test_server_argument_validation();
     return nx_test_result();
 }
