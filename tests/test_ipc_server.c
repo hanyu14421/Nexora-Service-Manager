@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,28 @@
 #include <nx/ipc.h>
 
 #include "test_util.h"
+
+static bool fail_next_setfd;
+
+int __real_fcntl(int fd, int command, ...);
+int __wrap_fcntl(int fd, int command, ...)
+{
+    if (command == F_GETFD || command == F_GETFL) {
+        return __real_fcntl(fd, command);
+    }
+
+    va_list args;
+    va_start(args, command);
+    const int argument = va_arg(args, int);
+    va_end(args);
+
+    if (fail_next_setfd && command == F_SETFD) {
+        fail_next_setfd = false;
+        errno = EIO;
+        return -1;
+    }
+    return __real_fcntl(fd, command, argument);
+}
 
 static nx_ipc_response handle_request(const nx_ipc_request *request, void *context)
 {
@@ -356,6 +379,42 @@ static void test_server_rejects_malformed_frame(void)
     NX_CHECK(rmdir(root) == 0);
 }
 
+static void test_server_descriptor_flag_failures_are_fatal(void)
+{
+    char root[] = "/tmp/nx-ipc-fd-failure-XXXXXX";
+    NX_CHECK(mkdtemp(root) != nullptr);
+    char path[128];
+    (void)snprintf(path, sizeof path, "%s/control.sock", root);
+
+    nx_ipc_server server = {.fd = -1};
+    fail_next_setfd = true;
+    NX_CHECK(nx_ipc_server_open(&server, path) == NX_IPC_ERR_IO);
+    NX_CHECK(server.fd == -1);
+    NX_CHECK(access(path, F_OK) != 0);
+
+    NX_CHECK(nx_ipc_server_open(&server, path) == NX_IPC_OK);
+    const int client = connect_socket(path);
+    NX_CHECK(client >= 0);
+    fail_next_setfd = true;
+
+    int calls = 0;
+    int handled = 0;
+    NX_CHECK(nx_ipc_server_poll(&server, 0, 1, handle_request, &calls, &handled) ==
+             NX_IPC_OK);
+    NX_CHECK(server.pending_count == 0);
+    NX_CHECK(calls == 0);
+    NX_CHECK(handled == 1);
+    if (client >= 0) {
+        char byte;
+        NX_CHECK(recv(client, &byte, 1, 0) == 0);
+        (void)close(client);
+    }
+
+    nx_ipc_server_close(&server);
+    NX_CHECK(access(path, F_OK) != 0);
+    NX_CHECK(rmdir(root) == 0);
+}
+
 static void test_server_rejects_multiple_frames_on_one_connection(void)
 {
     char root[] = "/tmp/nx-ipc-multiframe-XXXXXX";
@@ -492,6 +551,7 @@ int main(void)
     test_server_rejects_malformed_frame();
     test_server_ignores_disconnected_partial_frame();
     test_server_rejects_multiple_frames_on_one_connection();
+    test_server_descriptor_flag_failures_are_fatal();
     test_server_accepted_client_flags();
     test_server_argument_validation();
     return nx_test_result();
