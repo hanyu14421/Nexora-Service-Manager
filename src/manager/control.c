@@ -16,6 +16,7 @@ void nx_manager_control_init(nx_manager_control *control)
     if (control == nullptr) {
         return;
     }
+    memset(control, 0, sizeof *control);
     nx_unit_registry_init(&control->registry);
 }
 
