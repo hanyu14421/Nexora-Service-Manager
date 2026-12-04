@@ -27,10 +27,36 @@ jobs:
         include:
           - arch: x86_64
             runner: ubuntu-24.04
+            compiler: gcc
+            buildtype: debug
+          - arch: x86_64
+            runner: ubuntu-24.04
+            compiler: gcc
+            buildtype: release
+          - arch: x86_64
+            runner: ubuntu-24.04
+            compiler: clang
+            buildtype: debug
+          - arch: x86_64
+            runner: ubuntu-24.04
+            compiler: clang
+            buildtype: release
           - arch: aarch64
             runner: ubuntu-24.04-arm
-        compiler: [gcc, clang]
-        buildtype: [debug, release]
+            compiler: gcc
+            buildtype: debug
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            compiler: gcc
+            buildtype: release
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            compiler: clang
+            buildtype: debug
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            compiler: clang
+            buildtype: release
     steps:
       - uses: actions/checkout@v4
         with:

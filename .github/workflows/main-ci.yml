@@ -31,9 +31,16 @@ jobs:
         include:
           - arch: x86_64
             runner: ubuntu-24.04
+            compiler: gcc
+          - arch: x86_64
+            runner: ubuntu-24.04
+            compiler: clang
           - arch: aarch64
             runner: ubuntu-24.04-arm
-        compiler: [gcc, clang]
+            compiler: gcc
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            compiler: clang
     steps:
       - uses: actions/checkout@v4
         with:
