@@ -20,7 +20,7 @@ done
 # The Manager must keep servicing independent IPC while an exited main process
 # has surviving group members. Exit cleanup belongs in the event-driven cleanup
 # path, not a synchronous multi-hundred-millisecond wait on the IPC thread.
-if ctl --timeout 100 ping >/dev/null 2>&1; then
+if ctl --timeout 150 ping >/dev/null 2>&1; then
     :
 else
     status=$?
