@@ -232,8 +232,53 @@ static void test_order_rejects_member_dependency_counts_over_capacity(void)
     expect_invalid_order_is_atomic(&registry, root);
 }
 
+static void test_order_rejects_unterminated_dependency_name_atomically(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+    nx_unit *root = add_unit(&registry, "root");
+    if (root == nullptr) {
+        return;
+    }
+    std::memset(root->definition.requires_names[0], 'x', NX_UNIT_NAME_MAX);
+    root->definition.requires_count = 1;
+    expect_invalid_order_is_atomic(&registry, root);
+}
+
+static void test_order_rejects_unterminated_registry_unit_name_atomically(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+    nx_unit *root = add_unit(&registry, "root");
+    nx_unit *member = add_unit(&registry, "member");
+    if (root == nullptr || member == nullptr) {
+        return;
+    }
+    add_name(root->definition.requires_names, &root->definition.requires_count, "member");
+    std::memset(member->definition.name, 'm', NX_UNIT_NAME_MAX);
+    expect_invalid_order_is_atomic(&registry, root);
+}
+
+static void test_validate_rejects_unterminated_dependency_name(void)
+{
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+    nx_unit *root = add_unit(&registry, "root");
+    if (root == nullptr) {
+        return;
+    }
+    std::memset(root->definition.requires_names[0], 'd', NX_UNIT_NAME_MAX);
+    root->definition.requires_count = 1;
+    char error[128] = {0};
+    NX_CHECK(nx_graph_validate(&registry, error, sizeof error) == NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(error[0] != '\0');
+}
+
 int main()
 {
+    test_order_rejects_unterminated_dependency_name_atomically();
+    test_order_rejects_unterminated_registry_unit_name_atomically();
+    test_validate_rejects_unterminated_dependency_name();
     test_maximum_ready_queue_is_sorted();
     test_dense_maximum_dag_uses_each_edge_slot_safely();
     test_order_rejects_registry_count_over_capacity_atomically();
