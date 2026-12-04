@@ -29,8 +29,6 @@ bool nx_orch_dep_active(const nx_unit *unit)
 
 nx_status nx_orch_mark_start_closure(nx_manager_control *control, nx_unit *unit)
 {
-    /* A new start closure gets a fresh optional-dependency receipt. */
-    unit->wants_failed[0] = '\0';
     const char *ordered[NX_GRAPH_MAX_DEPS];
     bool required[NX_GRAPH_MAX_DEPS];
     unsigned count = 0;
@@ -43,6 +41,10 @@ nx_status nx_orch_mark_start_closure(nx_manager_control *control, nx_unit *unit)
         (void)fflush(stderr);
         return status;
     }
+    /* A new start closure gets a fresh optional-dependency receipt. Do this
+     * only after the graph accepted the request, so a rejected closure leaves
+     * the previous receipt untouched. */
+    unit->wants_failed[0] = '\0';
     (void)required;
     for (unsigned i = 0; i < count; ++i) {
         nx_unit *dep = nx_unit_find(&control->registry, ordered[i]);
@@ -424,7 +426,8 @@ static void nx_step_jobs(nx_manager_control *control)
             }
             if (unit->service.cleanup_pending ||
                 (unit->service.current != NX_SERVICE_RUNNING &&
-                 nx_service_instance_owns_resources(instance))) {
+                 (nx_service_instance_owns_resources(instance) ||
+                  !nx_orch_cgroup_idle(unit)))) {
                 (void)nx_manager_cleanup_if_idle(unit);
             }
             continue;
@@ -447,8 +450,9 @@ static void nx_step_jobs(nx_manager_control *control)
                 unit->restart_intent = false;
                 unit->start_intent = true;
             }
-            if (unit->cgroup_path[0] != '\0' && unit->service.current == NX_SERVICE_FAILED) {
-                (void)nx_cgroup_kill(unit->cgroup_path);
+            if (unit->service.current == NX_SERVICE_FAILED &&
+                !nx_orch_cgroup_idle(unit)) {
+                (void)nx_cgroup_kill_once(unit->cgroup_path);
             }
         }
     }

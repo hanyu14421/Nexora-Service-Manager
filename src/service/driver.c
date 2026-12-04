@@ -180,7 +180,6 @@ bool nx_driver_hook_poll(nx_service_instance *instance, nx_status *result,
 
 static void nx_hook_cancel(nx_service_instance *instance, bool wait);
 void nx_driver_cleanup_process(nx_service_instance *instance);
-
 /* Mark the start operation failed as soon as the hook deadline passes, while the
  * hook handle stays owned: the job remains pending until its reap is confirmed. */
 void nx_driver_hook_report_failure(nx_service_instance *instance, nx_status failure)
@@ -202,7 +201,6 @@ nx_status nx_driver_operation_finish(nx_service_instance *instance, nx_status st
     instance->job_stage = NX_JOB_IDLE;
     return status;
 }
-
 
 /* True when the failure was already reported and only the pending hook reap
  * remains; the job can then be closed without reporting the failure twice. */
@@ -484,6 +482,13 @@ nx_status nx_service_instance_stop_begin(nx_service_instance *instance,
         return status;
     }
     nx_hook_cancel(instance, true);
+    if (instance->hook_active) {
+        /* The old START hook did not confirm its reap in the short stop
+         * window. Give the residual-hook path its own bounded grace instead of
+         * inheriting the (possibly much later) start deadline. */
+        instance->job_deadline_ms =
+            (uint64_t)nx_driver_now_ms() + NX_DRIVER_KILL_GRACE_MS;
+    }
     instance->stop_params = *params;
     if (!request_recorded) {
         status = nx_driver_raise(instance, NX_EVENT_STOP_REQUESTED, 0);
@@ -525,13 +530,18 @@ bool nx_service_instance_stop_step(nx_service_instance *instance)
         return true;
     }
 
-    /* A hook left active by a cancellation path that could not confirm its reap
-     * must still be collected before the stop can advance. */
+    /* A hook left active by a failed cancellation must be collected first. */
     if (instance->hook_active && instance->job_stage != NX_JS_STOP_HOOK &&
         instance->job_stage != NX_JS_ONESHOT_STOP && instance->job_stage != NX_JS_STOP_POST) {
         nx_status residual = NX_STATUS_OK;
         bool pending_failure = false;
         if (!nx_driver_hook_poll(instance, &residual, &pending_failure)) {
+            /* After grace, fail the stop but keep the handle for cleanup. */
+            if (pending_failure &&
+                nx_driver_now_ms() >= (int64_t)instance->job_deadline_ms +
+                                           NX_DRIVER_KILL_GRACE_MS) {
+                return nx_stop_fail(instance, NX_ERR_TIMEOUT);
+            }
             return false;
         }
     }

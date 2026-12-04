@@ -86,6 +86,12 @@ static void nx_fill_config(const nx_unit_command *command, const nx_unit_definit
     cfg->target_user = definition->user[0] != '\0' ? definition->user : nullptr;
 }
 
+bool nx_orch_cgroup_idle(const nx_unit *unit)
+{
+    return unit == nullptr || unit->cgroup_path[0] == '\0' ||
+           nx_cgroup_empty(unit->cgroup_path);
+}
+
 /* Drive the resources the instance still owns towards a confirmed end: the
  * driver escalates and reaps, the manager handles the cgroup. Returns OK only
  * when every resource is confirmed gone, NX_ERR_CLEANUP_PENDING while work
@@ -95,8 +101,10 @@ nx_status nx_orch_collect_resources(nx_unit *unit)
     if (nx_service_instance_cleanup_step(&unit->instance) != NX_STATUS_OK) {
         return NX_ERR_CLEANUP_PENDING;
     }
-    if (unit->cgroup_path[0] != '\0' && !nx_cgroup_empty(unit->cgroup_path)) {
-        (void)nx_cgroup_kill(unit->cgroup_path);
+    if (!nx_orch_cgroup_idle(unit)) {
+        /* Keep the IPC/event-loop thread responsive: one kill sweep, then let
+         * the next tick/cleanup step retry if members are still exiting. */
+        (void)nx_cgroup_kill_once(unit->cgroup_path);
         return NX_ERR_CLEANUP_PENDING;
     }
     return NX_STATUS_OK;
@@ -114,7 +122,7 @@ nx_status nx_manager_cleanup_if_idle(nx_unit *unit)
         return NX_STATUS_OK;
     }
     if (!unit->service.cleanup_pending &&
-        !nx_service_instance_owns_resources(&unit->instance)) {
+        !nx_service_instance_owns_resources(&unit->instance) && nx_orch_cgroup_idle(unit)) {
         nx_orch_notify_release_idle(unit);
         return NX_STATUS_OK;
     }
@@ -224,6 +232,14 @@ nx_status nx_orch_begin_start(nx_unit *unit)
     if (unit->service.current != NX_SERVICE_STOPPED) {
         return NX_ERR_ILLEGAL_TRANSITION;
     }
+    if (unit->instance.has_process || unit->instance.hook_active ||
+        (unit->instance.pgid > 0 && nx_runtime_group_alive(unit->instance.pgid)) ||
+        !nx_orch_cgroup_idle(unit)) {
+        /* START must not attach a new process to an old cgroup or reuse a
+         * handle the cleanup path still owns. The state-machine API covers the
+         * process/hook/group; the cgroup barrier is Manager-owned. */
+        return NX_ERR_CLEANUP_PENDING;
+    }
     const nx_status notify = nx_notify_ensure(unit);
     if (notify != NX_STATUS_OK) {
         return notify;
@@ -332,6 +348,21 @@ nx_status nx_manager_start_unit(nx_manager_control *control, nx_unit *unit)
     const nx_status budget = nx_orch_preflight_start_closure(control, unit);
     if (budget != NX_STATUS_OK) {
         return budget;
+    }
+    if (unit->service.current == NX_SERVICE_STOPPED &&
+        (unit->instance.has_process || unit->instance.hook_active ||
+         (unit->instance.pgid > 0 && nx_runtime_group_alive(unit->instance.pgid)) ||
+         !nx_orch_cgroup_idle(unit))) {
+        /* A stopped Unit can still retain a handle or an uncollected cgroup
+         * until the next cleanup tick. Drive one cleanup step, then reject only
+         * if the debt is still present; a settled handle can start immediately. */
+        (void)nx_manager_cleanup_if_idle(unit);
+        if (unit->instance.has_process || unit->instance.hook_active ||
+            (unit->instance.pgid > 0 &&
+             nx_runtime_group_alive(unit->instance.pgid)) ||
+            !nx_orch_cgroup_idle(unit)) {
+            return NX_ERR_CLEANUP_PENDING;
+        }
     }
     if (unit->service.current == NX_SERVICE_FAILED) {
         /* Explicit start on a failed unit is a retry request. If cleanup is
@@ -529,6 +560,12 @@ nx_status nx_manager_restart_unit(nx_manager_control *control, nx_unit *unit)
 {
     if (control == nullptr || unit == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (nx_unit_reloading(unit)) {
+        /* A restart would need to open a STOP operation while ExecReload still
+         * owns the hook. Refuse instead of silently dropping the restart when
+         * the reload later completes. */
+        return NX_ERR_ILLEGAL_TRANSITION;
     }
     switch (unit->service.current) {
     case NX_SERVICE_STOPPED:

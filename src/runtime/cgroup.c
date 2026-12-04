@@ -159,6 +159,31 @@ static int nx_read_pids(const char *path, int *pids, int max)
     return count;
 }
 
+/* Non-blocking variant for the manager's IPC/event-loop path: write the
+ * cgroup-wide kill file, or signal the currently visible members once. The
+ * caller re-checks emptiness and retries on a later tick instead of spinning
+ * here for up to two seconds. */
+nx_status nx_cgroup_kill_once(const char *path)
+{
+    if (path == nullptr || path[0] == '\0') {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    char kill_file[224];
+    const int written = snprintf(kill_file, sizeof kill_file, "%s/cgroup.kill", path);
+    if (written > 0 && (size_t)written < sizeof kill_file && nx_write_file(kill_file, "1")) {
+        return NX_STATUS_OK;
+    }
+    int pids[64];
+    const int count = nx_read_pids(path, pids, 64);
+    if (count < 0) {
+        return NX_ERR_SIGNAL_FAILED;
+    }
+    for (int i = 0; i < count; ++i) {
+        (void)kill(pids[i], SIGKILL);
+    }
+    return NX_STATUS_OK;
+}
+
 nx_status nx_cgroup_kill(const char *path)
 {
     if (path == nullptr || path[0] == '\0') {

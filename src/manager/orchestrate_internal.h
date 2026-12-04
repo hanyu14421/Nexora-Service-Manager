@@ -36,6 +36,7 @@ bool nx_orch_generation_budget_at_least(const nx_unit *unit, uint64_t needed);
 bool nx_orch_dep_active(const nx_unit *unit);
 nx_status nx_orch_mark_start_closure(nx_manager_control *control, nx_unit *unit);
 nx_status nx_orch_note_start_request(nx_unit *unit);
+bool nx_orch_cgroup_idle(const nx_unit *unit);
 nx_status nx_orch_build_stop_plan(nx_manager_control *control, nx_unit *unit,
                                  bool reconnect, nx_stop_plan *plan);
 void nx_orch_apply_stop_plan(nx_stop_plan *plan, bool reconnect);

@@ -26,12 +26,27 @@ static bool nx_unit_removable(const nx_unit *unit)
 {
     return !nx_unit_job_active(unit) && !unit->instance.has_process &&
            !unit->instance.hook_active && nx_unit_group_gone(unit) &&
-           !unit->service.cleanup_pending &&
+           !unit->service.cleanup_pending && nx_orch_cgroup_idle(unit) &&
            unit->service.current == NX_SERVICE_STOPPED && unit->notify_fd < 0;
 }
 
 static bool nx_unit_replaceable(const nx_unit *unit)
 {
+    if (unit->instance.hook_active) {
+        /* The old definition's hook still owns a pid. Replacing the definition
+         * would not invalidate that handle, but it would make the Unit's
+         * configuration and its in-flight resource disagree. */
+        return false;
+    }
+    if (unit->service.current == NX_SERVICE_STOPPED ||
+        unit->service.current == NX_SERVICE_FAILED) {
+        /* A stopped/failed Unit with leftover resources is not replaceable:
+         * the next start would attach the new definition to the old debt. */
+        if (unit->instance.has_process || !nx_unit_group_gone(unit) ||
+            !nx_orch_cgroup_idle(unit) || unit->service.cleanup_pending) {
+            return false;
+        }
+    }
     return !nx_unit_job_active(unit) && unit->service.current != NX_SERVICE_STARTING &&
            unit->service.current != NX_SERVICE_STOPPING;
 }
@@ -43,8 +58,9 @@ nx_status nx_manager_reset_failed(nx_manager_control *control, nx_unit *unit)
     }
 
     (void)nx_manager_cleanup_if_idle(unit);
-    if (unit->instance.has_process || unit->instance.hook_active ||
-        !nx_unit_group_gone(unit) || unit->service.cleanup_pending) {
+    if (nx_unit_job_active(unit) || unit->instance.has_process ||
+        unit->instance.hook_active || !nx_unit_group_gone(unit) ||
+        !nx_orch_cgroup_idle(unit) || unit->service.cleanup_pending) {
         return NX_ERR_CLEANUP_PENDING;
     }
     if (unit->service.current != NX_SERVICE_FAILED) {
@@ -176,6 +192,11 @@ nx_status nx_manager_daemon_reload(nx_manager_control *control, char *summary, s
         for (unsigned i = 0; i < registry->count; ++i) {
             if (nx_unit_find(&staging, registry->units[i].definition.name) != nullptr) {
                 registry->units[keep++] = registry->units[i];
+            } else {
+                /* Removable means the Unit owns no live resource; release the
+                 * now-empty per-unit cgroup before dropping the only path that
+                 * identifies it, otherwise daemon-reload leaks the directory. */
+                nx_orch_cgroup_release(&registry->units[i], nullptr);
             }
         }
         registry->count = keep;

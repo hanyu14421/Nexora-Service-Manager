@@ -85,6 +85,19 @@ nx_status nx_operation_begin(nx_operation *op, nx_operation_kind kind, uint64_t 
         return NX_ERR_UNSUPPORTED;
     }
 
+    /* At most one lifecycle operation may be in flight. STOP is the sole
+     * exception: it supersedes an active START (cancelling a starting unit),
+     * because the stop path immediately takes ownership of any hook/process
+     * the START still holds. Allowing any other overwrite would orphan a
+     * handle whose generation the new operation does not own. */
+    if (op->phase != NX_PHASE_NONE && !nx_operation_is_terminal(op)) {
+        const bool stop_cancels_start = kind == NX_OP_KIND_STOP &&
+                                       op->kind == NX_OP_KIND_START;
+        if (!stop_cancels_start) {
+            return NX_ERR_ILLEGAL_TRANSITION;
+        }
+    }
+
     if (kind != NX_OP_KIND_RELOAD && *generation_counter == UINT64_MAX) {
         /* Overflow would wrap a live generation back to zero and let stale
          * callbacks match the new operation. Reject without touching state. */

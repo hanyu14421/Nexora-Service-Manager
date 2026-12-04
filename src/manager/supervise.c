@@ -218,8 +218,8 @@ void nx_orch_detect_exit(nx_unit *unit)
         unit->instance.pgid = 0;
         unit->instance.group_kill_deadline_ms = 0;
     }
-    if (unit->cgroup_path[0] != '\0' && !nx_cgroup_empty(unit->cgroup_path)) {
-        (void)nx_cgroup_kill(unit->cgroup_path);
+    if (!nx_orch_cgroup_idle(unit)) {
+        (void)nx_cgroup_kill_once(unit->cgroup_path);
         if (!nx_cgroup_empty(unit->cgroup_path)) {
             fprintf(stderr,
                     "nx-manager: %s: cgroup still not empty after kill; "
@@ -268,6 +268,9 @@ void nx_orch_detect_exit(nx_unit *unit)
                 (void)fflush(stderr);
             }
         }
+        /* Close an in-flight reload before cleanup reaps its hook; a reaped
+         * handle must not later be mistaken for a completed ExecReload. */
+        (void)nx_service_instance_reload_step(&unit->instance);
         (void)nx_manager_cleanup_if_idle(unit);
         return;
     }
@@ -279,6 +282,7 @@ void nx_orch_detect_exit(nx_unit *unit)
         return;
     }
     unit->run_since_ms = 0;
+    (void)nx_service_instance_reload_step(&unit->instance);
     (void)nx_manager_cleanup_if_idle(unit);
 }
 

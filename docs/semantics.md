@@ -62,8 +62,11 @@ STOP_COMPLETED 清失败信息与 `cleanup_pending`；失败事件写
 ## 3. 操作仲裁
 
 - 同一 Unit 同一时刻只有一个操作在跑（`operation` 非终态），由 Manager 串行推进，不存在并发交错。
-  `START` 还要求主状态为 `STOPPED`，且没有未回收的钩子、主进程句柄、存活进程组或未终态作业；
-  资源债务未清时返回 `NX_ERR_CLEANUP_PENDING`，不会覆盖旧句柄或复用旧进程组。
+  这一条由 `nx_operation_begin` 本身强制：若已有非终态 operation，除 `STOP` 可以接替正在进行的
+  `START`（取消启动并接管其 hook/进程）外，其它任何开始都会返回 `NX_ERR_ILLEGAL_TRANSITION`，
+  不会覆盖旧 operation、旧 hook 或旧进程句柄。`START` 还要求主状态为 `STOPPED`，且没有未回收的
+  钩子、主进程句柄、存活进程组或未终态作业；资源债务未清时返回 `NX_ERR_CLEANUP_PENDING`，不会
+  覆盖旧句柄或复用旧进程组。
 - START/STOP 每次开启新操作时 `generation+1`；RELOAD 复用当前代次（它不改变主进程身份）。
   钩子结果带代次校验。启动进程或钩子句柄若属于其它代次，不会被当作
   当前 START/RELOAD 的完成证据，而是以 `NX_ERR_STALE_GENERATION` 失败并交给清理回收。计数值到达
@@ -149,6 +152,8 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
     一直保留，管理器仍按"持有资源"收尾。
   - 主进程自行退出但进程组仍有后代时，Manager 只发一次 TERM 并记录 200ms 宽限；到期的 KILL
     与组回收在清理步进中完成，不在 IPC/事件循环线程里 `sleep`。因此独立客户端在组清理期间仍可被服务。
+    cgroup 清理同样走单次 `cgroup.kill` 或一轮逐 PID `SIGKILL`，本轮不收敛就留给下一个 tick，
+    不在事件循环里自旋等待。只有 Manager 关停阶段的最终回收会重试到关停预算耗尽。
   - `process`：TERM/KILL 都只针对主进程，刻意保留的子进程不属于本 Unit 的清理责任。
   - `none`：不发任何信号；只有进程在 `TimeoutStopSec` 内自行退出才算 `STOPPED`，否则停止超时进入
     `FAILED(STOP_CLEANUP)`，Manager 不会替它决定生死。后续清理步进同样遵守这条边界：不补发
@@ -197,7 +202,8 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
   `CLEANUP_COMPLETED`；否则 `cleanup_pending` 阻止真正进入 `STARTING`。此时 START 仍可被
   记录为 `start_after_cleanup` 排队意图，但不会启动进程或推进代次。
 - 停止成功或进入 `FAILED` 且没有在途作业后，监督循环关闭 notify fd 并 unlink socket 路径；
-  下一次 start 会重新创建。Manager 退出时销毁自建 cgroup。
+  下一次 start 会重新创建。超时之后才到达的 `READY=1` 不再把 Unit 拉回 `RUNNING`，旧 socket
+  随清理关闭，避免下一次启动继承迟到的就绪消息。Manager 退出时销毁自建 cgroup。
 - Manager 收到 `SIGTERM/SIGINT` 后进入关闭流程：先取消所有排队中的 start/restart 意图，
   再按反向 `Requires` 分波停止——只有没有任何 `RUNNING/STARTING/STOPPING` 依赖者时，
   被依赖 Unit 才会收到 STOP，因此依赖者不会比依赖活得更久。超过 65s 关闭预算后，
@@ -261,14 +267,22 @@ Unit 状态行的 `degraded=` 记录具体原因：`cgroup-off`（无 v2 或根�
 0/1。作业期间拒绝同一 Unit 的 START/STOP/RESTART，避免和主进程变更交错。
 
 `ExecReload` 超时或回收无法确认时，作业立即以失败关闭，未回收的句柄仍由该 Unit 持有并交给
-清理路径，Unit 继续 `RUNNING`；在该句柄被回收前拒绝新的 `reload`。新钩子不得覆盖仍活跃的
-旧句柄，否则会丢失 pid 与回收责任。
+清理路径，Unit 继续 `RUNNING`；在该句柄被回收前拒绝新的 `reload`，也拒绝会覆盖该句柄的
+START/STOP/RESTART 组合。主进程在 `reload` 进行中退出（干净退出或 runtime 失败）时，先取消
+该 `reload`（hook 交清理路径，`reload=failed`），再进入清理，避免清理回收 hook 后把已失主的
+句柄误判成一次成功的 `ExecReload`。新钩子不得覆盖仍活跃的旧句柄，否则会丢失 pid 与回收责任。
+停止一个仍持有旧 START hook 的 Unit 时，`ExecStop` 会让位于旧句柄回收；旧 hook 在停止专用的
+短宽限内仍无法确认回收，则停止以 `NX_ERR_TIMEOUT` 进入 `FAILED(STOP_CLEANUP)`，句柄继续由
+清理路径持有，而不是无限等待或另起一个 hook 覆盖它。
 
 `daemon-reload` 先把来源解析到临时注册表并整批校验依赖，再合并；失败整批拒绝。
 同名只换定义，目录来源支持增删，运行中 Unit 不允许改 `Type`，操作中 Unit 不允许替换。
-删除一个 Unit 前必须确认它没有未回收的钩子、主进程句柄、存活进程组或打开的 notify
-socket；替换定义只要求没有在途操作。`reset-failed` 要求没有未回收的钩子、主进程句柄、存活
-进程组或 `cleanup_pending`，否则返回 `NX_ERR_CLEANUP_PENDING` 并保持失败记录不变；已打开的
+删除一个 Unit 前必须确认它没有未回收的钩子、主进程句柄、存活进程组、非空 cgroup 或打开的
+notify socket，且处于 `STOPPED`；删除成功时同时销毁已经为空的 per-unit cgroup，避免路径随
+Unit 记录一起丢失。替换定义要求没有在途操作；运行中的 Unit 仍持有主进程是允许的，但未回收的
+钩子、`cleanup_pending` 或 STOPPED/FAILED 状态下的残留进程/进程组/非空 cgroup 都会拒绝替换，
+避免新定义接管旧债务。`reset-failed` 要求没有未回收的钩子、主进程句柄、存活进程组、非空
+cgroup 或 `cleanup_pending`，否则返回 `NX_ERR_CLEANUP_PENDING` 并保持失败记录不变；已打开的
 notify socket 会在 reset 成功后关闭。`reset-failed` 同时清空排队中的 start/stop/restart
 意图，不会在清除失败记录后把 Unit 偷偷拉起或停掉。
 替换定义只影响后续操作（下一次 ExecStart、后续 ExecStop/TimeoutStopSec），不重启当前实例。

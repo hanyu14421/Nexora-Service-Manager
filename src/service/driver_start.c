@@ -478,6 +478,21 @@ bool nx_service_instance_reload_step(nx_service_instance *instance)
     if (instance == nullptr || instance->job_stage != NX_JS_RELOAD) {
         return true;
     }
+    if (instance->service->current != NX_SERVICE_RUNNING) {
+        /* The main process left RUNNING while ExecReload was still in flight.
+         * The reload can no longer describe a live instance: cancel its hook
+         * (the cleanup path reaps it) and close the operation as failed before
+         * cleanup mistakes a reaped handle for a successful reload. */
+        if (instance->hook_active) {
+            (void)nx_runtime_signal(&instance->hook, SIGKILL);
+        }
+        if (!nx_operation_is_terminal(&instance->operation)) {
+            (void)nx_operation_fail(&instance->operation);
+        }
+        instance->reload_result = 3;
+        instance->job_stage = NX_JOB_IDLE;
+        return true;
+    }
     nx_status result = NX_STATUS_OK;
     bool pending_failure = false;
     if (instance->hook_active &&
