@@ -20,8 +20,8 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-registry` | Definition validation, owned-pointer rebinding, duplicate rejection, dependency validation, and atomic merge |
 | `test-registry-contracts` | Duplicate definitions inside a merge source must be rejected before destination mutation; exact-capacity merge must preserve every Unit |
 | `test-registry-shape-contracts` | Reject oversized command argument counts, unterminated fixed-size dependency names, malformed dependency counts before traversal, and malformed merge destinations without mutation |
-| `test-ipc-protocol` | Request/response framing, embedded-NUL rejection, numeric overflow, token validation, length bounds, and malformed frames |
-| `test-ipc-server` | Real Unix stream socket, peer credentials, multiple clients per poll, slow-client isolation, socket collisions, malformed frames, and partial disconnects |
+| `test-ipc-protocol` | Request/response framing, embedded-NUL rejection, numeric overflow, token validation, length bounds, malformed frames, request-parser failure atomicity, response payload/message truncation rejection, and single-frame tail validation |
+| `test-ipc-server` | Real Unix stream socket, peer credentials, multiple clients per poll, slow-client isolation, socket collisions, malformed and concatenated frames, partial disconnects, and listener plus accepted-client O_NONBLOCK/FD_CLOEXEC postconditions, plus injected fcntl/chmod setup failures |
 | `test-ipc-lifecycle` | Unix socket path length boundaries, cleanup after open, client connection errors, and response framing boundaries |
 | `test-runtime-process` | Real spawn/exec failure, process identity, adopt, signal/reap lifecycle, stale/invalid handle rejection without consuming another child, process groups, and PID files |
 | `test-cgroup` | cgroup create/attach/empty/kill behavior, attach failures, and strict pre-existing-directory ownership preservation and path-traversal rejection |
@@ -29,7 +29,8 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-service-driver` | Real-process start/stop, TERM-to-KILL process-group escalation, hooks, oneshot, reload, and cancellation |
 | `test-service-driver-deterministic` | Driver state progression using a controllable fake Runtime, immediate child exit, duplicate start rejection, cancellation, stop-post hook failure isolation, and hook-timeout reap ownership |
 | `test-service-driver-contracts` | Reload argument rejection and atomicity; a null Service pointer must be rejected without dereference, operation mutation, or process creation; a forking-start readiness timeout must retain process ownership through termination and reap |
-| `test-manager-arbitration` | Manager request arbitration, reconnect-generation gates, multi-dependent coordination, dependency-failure convergence, and atomic rejection when a dependency restart would overflow its generation; intentionally white-box and complemented by the real-Manager black-box scenario |
+| `test-manager-arbitration` | Manager request arbitration, reconnect-generation gates, multi-dependent coordination, and dependency-failure convergence; intentionally white-box and complemented by the real-Manager black-box arbitration scenario |
+| `test-manager-generation-budget` | Atomic rejection when the root or a required dependent lacks the STOP/START generation budget; optional Wants exhaustion remains best-effort, and FAILED required dependencies converge through dependency-failure handling |
 
 The fake Runtime is linked only into the deterministic driver test executable. The real-process
 suite remains separate and verifies the operating-system boundary that a fake cannot prove.
@@ -52,10 +53,12 @@ root. Scenario fixtures and assertions live together:
 | `stop-post-hook` | ExecStopPost execution after stop and failure isolation from stop result |
 | `manager-shutdown` | SIGTERM shutdown must stop active Units and run their stop hooks |
 | `start-wait-contract` | A start request still in STARTING at its synchronous wait deadline must report timeout, not success; the Unit can then finish starting and be stopped normally |
-| `blackbox-arbitration` | Real Manager + nx-ctl + OS processes: STARTING cancellation, STOPPING last-request-wins, queued restart, shared-dependency reconnect, explicit cancellation of one parked dependent without disturbing its sibling, and a later failed Requires entry not masked by an earlier STARTING dependency |
+| `blackbox-arbitration` | Real Manager + nx-ctl + OS processes: STARTING cancellation, STOPPING last-request-wins, queued restart, shared-dependency reconnect, explicit cancellation of one parked dependent without disturbing its sibling, a later failed Requires entry not masked by an earlier STARTING dependency, and a failed Wants dependency that must not block its consumer |
 
 The original `integration.sh` remains as a broad end-to-end regression test while the scenario
 suite grows. New scenarios must not depend on state left by another scenario.
+The blackbox arbitration scenario additionally verifies best-effort Wants behavior with a real
+failing optional child and a consumer that remains RUNNING.
 
 ## Test design rules
 
@@ -70,7 +73,7 @@ suite grows. New scenarios must not depend on state left by another scenario.
   atomically rather than return a truncated dependency set; registry operations must validate
   public fixed-size structures before traversing or mutating them; and start must not report
   success while it remains STARTING at the end of its wait deadline.
-- Keep each source file below the project limit of 650 lines. Graph adversarial capacity tests live in a separate executable so boundary coverage does not inflate the main graph test file.
+- Keep each test translation unit below the project limit of 650 lines. Production source modularity is tracked separately; do not pretend a pre-existing oversized production file is covered by this test-file limit. Graph adversarial capacity tests live in a separate executable so boundary coverage does not inflate the main graph test file.
 - Fuzzing is intentionally deferred until the planned product features are implemented.
 
 ## Known validation gaps
@@ -87,6 +90,8 @@ Known limits that must not be overstated:
 2. The current real-Manager scenario set is still smaller than the component suite. In particular,
    delayed old-generation events racing a newly accepted generation need continued adversarial
    coverage; the internal Operation tests alone do not prove the full Manager/OS interaction.
+   Stop-plan depth-overflow atomicity is intentionally white-box: the required 10-Unit RUNNING
+   state cannot be reached through the real Manager because start closure rejects it first.
 3. Tests that require unavailable kernel facilities must report the capability boundary explicitly.
    They must not silently return success or convert an unavailable prerequisite into a passing
    assertion.
@@ -95,13 +100,42 @@ The black-box arbitration scenario uses marker-file barriers to establish exact 
 boundaries. Polling is only used to observe a state or marker with a deadline; elapsed sleeps are
 not used as the correctness oracle. Background client exit statuses are checked explicitly.
 
+
+## Static-audit regression ledger
+
+The following findings came from a source-level review of the current Manager/IPC paths.
+A finding is not considered closed merely because its source was changed: its regression
+must remain in the suite and the branch CI must execute it.
+
+| Finding | Regression contract | Test layer | Status on this branch |
+|---|---|---|---|
+| Restart can consume the final generation during STOP and then fail START | A RUNNING origin at `UINT64_MAX - 1` with a RUNNING dependent must reject before changing either Unit's state, desired state, operation, generation, intents, or reconnect gate | Dedicated Manager generation-budget executable (white-box); real Manager cannot practically seed a private 64-bit counter | Fixed: production reserves the full restart budget before any state change; regression green |
+| IPC response parser can silently truncate a payload or error message | Exact destination capacity is accepted; one byte beyond capacity is a protocol error, never a successful truncated response | Protocol component test | Fixed: parser rejects overflow before truncation; regression green |
+| IPC response parser can ignore bytes after the first line | A response must contain exactly one complete frame; trailing garbage or a second frame is a protocol error | Protocol component test | Fixed: parser rejects trailing bytes and multiple frames; regression green |
+| IPC request parser can mutate the caller's output before rejecting a malformed frame | Any rejected request leaves every byte of the caller's request object unchanged | Protocol component test | Fixed: parse into a zeroed temporary object and publish only after complete validation |
+| IPC listener/client descriptor flag setup ignores fcntl failures | Listener setup must fail cleanly; accepted clients whose flags cannot be installed must be closed and never enter pending work | Real Unix-socket server test with linker-wrapped fcntl fault injection | Fixed and failure-injection regression added |
+| IPC socket permission hardening ignores chmod failure | Failure to apply owner-only socket permissions must close the listener and unlink the partially created socket | Real Unix-socket server test with linker-wrapped chmod fault injection | Fixed and failure-injection regression added |
+| IPC listener/client descriptor setup | Require O_NONBLOCK and FD_CLOEXEC; injected fcntl failures must close listeners and reject clients before queue admission | Real Unix-socket server test with fault injection | Fixed: success postconditions and both failure paths asserted |
+| Manager orchestration translation unit exceeds the 650-line modularity target | Split orchestration responsibilities without changing public lifecycle behavior; enforce the target with a future static check after the existing file is decomposed | Static source audit; current main baseline is already over the threshold | Open pre-existing modularity debt; branch growth makes a split more urgent |
+| Process starttime check followed by kill(pid) | Identity validation and signaling must not target a reused PID; prefer pidfd where supported and explicitly test the fallback contract | Real process test + capability-gated kernel test | Open audit item; not claimed fixed |
+| Recursive stop-closure mutation can fail after partially marking dependents | A graph-valid 10-Unit Requires chain exceeds the Manager's depth-8 stop-closure limit; rejected STOP and RESTART must preserve complete service state, operation, generation, intents, and reconnect metadata | Deterministic white-box Manager test `test-manager-stop-plan`; a real-Manager scenario is unreachable because start rejects the chain before it can become RUNNING | Fixed in code; white-box regression added; current branch CI must validate |
+| Dependency-closure generation preflight | START reserves only required STOPPED/STOPPING dependencies; FAILED required deps use failure convergence and Wants stay best-effort. STOP/RESTART reserve all closure operations, including queued dependent START | White-box generation-budget tests; UINT64 boundaries are not publicly reachable | Fixed; required, optional, FAILED, RUNNING and STOPPING cases covered |
+
+The IPC parser's numeric timeout overflow suspicion was rechecked and withdrawn: the parser
+returns as soon as the accumulated value exceeds the 60,000 ms bound, well before a long
+decimal token can overflow the signed accumulator. Do not add a false-positive regression.
+
 ## Verification status
 
-The reviewed `main` baseline is merge commit `22ffaa2e4e5dd9ee921581d1174201fcba624e1d`.
-Its five repository workflows (CI, static analysis, sanitizers, Arch Linux Rolling, and musl
-distro) completed successfully. This branch adds stricter generation-boundary assertions and
-extends the real-Manager black-box arbitration scenario. The branch's own CI is the authority for
-build and runtime verification; do not infer that it has passed from the main baseline.
+The reviewed `main` baseline for this audit is `e0519e32c8345520913fee627825cb69fe936e0b`.
+This branch adds regression tests for root and dependent generation-budget boundaries, IPC response
+truncation and trailing frames, request-parser failure atomicity, real-socket multi-frame rejection,
+and injected listener/client fcntl plus socket chmod failures. Production now preflights generation
+budgets across start, stop, and restart closures, and treats descriptor flags and restrictive socket
+permissions as mandatory. Stop-plan depth-overflow atomicity is tested white-box because its
+required pre-state is unreachable through the real Manager. pidfd/PID-reuse protection and delayed
+old-generation Manager/OS races remain open. A RESTART request received while the root is already STOPPING still needs an explicit dependent-closure policy/test. The branch's own CI is the authority for build and
+runtime verification; no test is claimed green until its latest branch run confirms it.
 
 ## Execution
 

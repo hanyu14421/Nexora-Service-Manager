@@ -58,10 +58,16 @@ test_notify = executable(
   dependencies: [nx_runtime_dep],
 )
 
+ipc_server_wrap_args = ['-Wl,--wrap=fcntl', '-Wl,--wrap=chmod']
+if cc.has_function('fcntl64')
+  ipc_server_wrap_args += '-Wl,--wrap=fcntl64'
+endif
+
 test_ipc_server = executable(
   'test-ipc-server',
   'test_ipc_server.c',
   dependencies: [nx_ipc_dep],
+  link_args: ipc_server_wrap_args,
 )
 
 test_ipc_lifecycle = executable(
@@ -85,6 +91,21 @@ test_service_driver_deterministic = executable(
 test_manager_arbitration = executable(
   'test-manager-arbitration',
   ['test_manager_arbitration.c', '../src/manager/orchestrate.c', '../src/manager/control.c', '../src/manager/reload.c', '../src/manager/boot.c', 'support/fake_runtime.c'],
+  link_language: 'cpp',
+  dependencies: [nx_common_dep, nx_ipc_dep, nx_units_dep],
+)
+
+
+test_manager_generation_budget = executable(
+  'test-manager-generation-budget',
+  ['test_manager_generation_budget.c', '../src/manager/orchestrate.c', '../src/manager/control.c', '../src/manager/reload.c', '../src/manager/boot.c', 'support/fake_runtime.c'],
+  link_language: 'cpp',
+  dependencies: [nx_common_dep, nx_ipc_dep, nx_units_dep],
+)
+
+test_manager_stop_plan = executable(
+  'test-manager-stop-plan',
+  ['test_manager_stop_plan.c', '../src/manager/orchestrate.c', '../src/manager/control.c', '../src/manager/reload.c', '../src/manager/boot.c', 'support/fake_runtime.c'],
   link_language: 'cpp',
   dependencies: [nx_common_dep, nx_ipc_dep, nx_units_dep],
 )
@@ -143,6 +164,8 @@ test('service-driver', test_service_driver, timeout: 15)
 test('service-driver-deterministic', test_service_driver_deterministic, timeout: 10)
 test('service-driver-contracts', test_service_driver_contracts, timeout: 10)
 test('manager-arbitration', test_manager_arbitration, timeout: 10)
+test('manager-generation-budget', test_manager_generation_budget, timeout: 10)
+test('manager-stop-plan', test_manager_stop_plan, timeout: 10)
 test(
   'integration',
   find_program('sh'),

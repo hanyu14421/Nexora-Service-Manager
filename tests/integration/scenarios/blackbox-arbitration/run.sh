@@ -211,4 +211,11 @@ expect_state a-slow RUNNING
 ctl stop a-slow
 expect_state a-slow STOPPED
 
+# Wants is best-effort: a failed optional dependency must not fail the consumer.
+ctl start optional-consumer
+expect_state optional-broken FAILED
+expect_state optional-consumer RUNNING
+ctl stop optional-consumer
+expect_state optional-consumer STOPPED
+
 echo "blackbox-arbitration: all scenarios passed"

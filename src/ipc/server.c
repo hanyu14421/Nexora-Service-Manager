@@ -19,6 +19,22 @@
 #define NX_IPC_WRITE_DEADLINE_MS 1000
 #define NX_IPC_BACKLOG 64
 
+static bool nx_set_required_fd_flags(int fd)
+{
+    const int descriptor_flags = fcntl(fd, F_GETFD);
+    if (descriptor_flags < 0 ||
+        fcntl(fd, F_SETFD, descriptor_flags | FD_CLOEXEC) < 0) {
+        return false;
+    }
+
+    const int status_flags = fcntl(fd, F_GETFL);
+    if (status_flags < 0 ||
+        fcntl(fd, F_SETFL, status_flags | O_NONBLOCK) < 0) {
+        return false;
+    }
+    return true;
+}
+
 static int64_t nx_now_ms(void)
 {
     struct timespec ts;
@@ -49,10 +65,11 @@ nx_ipc_code nx_ipc_server_open(nx_ipc_server *server, const char *socket_path)
     if (fd < 0) {
         return NX_IPC_ERR_IO;
     }
-    (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
-
-    /* 监听 fd 必须非阻塞，否则 accept 可能卡死整个管理循环 */
-    (void)fcntl(fd, F_SETFL, O_NONBLOCK);
+    /* Both flags are correctness requirements, not best-effort hints. */
+    if (!nx_set_required_fd_flags(fd)) {
+        (void)close(fd);
+        return NX_IPC_ERR_IO;
+    }
 
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof addr);
@@ -63,7 +80,11 @@ nx_ipc_code nx_ipc_server_open(nx_ipc_server *server, const char *socket_path)
         (void)close(fd);
         return NX_IPC_ERR_IO;
     }
-    (void)chmod(socket_path, S_IRUSR | S_IWUSR);
+    if (chmod(socket_path, S_IRUSR | S_IWUSR) != 0) {
+        (void)close(fd);
+        (void)unlink(socket_path);
+        return NX_IPC_ERR_IO;
+    }
 
     if (listen(fd, NX_IPC_BACKLOG) != 0) {
         (void)close(fd);
@@ -184,9 +205,11 @@ nx_ipc_code nx_ipc_server_poll(nx_ipc_server *server, int timeout_ms, int max_co
                 break;
             }
             accepted++;
-            (void)fcntl(client_fd, F_SETFD, FD_CLOEXEC);
-            /* 客户端 fd 必须非阻塞：nx_reject/nx_write_response 的写截止时间才真正生效 */
-            (void)fcntl(client_fd, F_SETFL, O_NONBLOCK);
+            if (!nx_set_required_fd_flags(client_fd)) {
+                (void)close(client_fd);
+                completed++;
+                continue;
+            }
             if (!nx_peer_allowed(client_fd)) {
                 nx_reject(client_fd, NX_IPC_ERR_PERMISSION, "peer uid not permitted");
                 (void)close(client_fd);

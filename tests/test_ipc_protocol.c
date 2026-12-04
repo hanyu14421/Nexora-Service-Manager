@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <string.h>
 
 #include <nx/ipc.h>
@@ -50,6 +51,28 @@ static void test_request_rejects(void)
     memset(large, 'a', sizeof(large));
     NX_CHECK(nx_ipc_parse_request(large, sizeof(large), &parsed) == NX_IPC_ERR_BAD_REQUEST);
     NX_CHECK(nx_ipc_format_request(nullptr, large, sizeof(large)) == -1);
+}
+
+static void test_request_failure_is_atomic(void)
+{
+    nx_ipc_request parsed;
+    memset(&parsed, 0xA5, sizeof parsed);
+    const nx_ipc_request before = parsed;
+    static const char malformed[] = "NXIP/1 start changed-unit 500 trailing\n";
+    NX_CHECK(nx_ipc_parse_request(malformed, sizeof malformed - 1, &parsed) ==
+             NX_IPC_ERR_BAD_REQUEST);
+    NX_CHECK(memcmp(&parsed, &before, sizeof parsed) == 0);
+
+    static const char invalid_unit[] = "NXIP/1 start ../escape 500\n";
+    NX_CHECK(nx_ipc_parse_request(invalid_unit, sizeof invalid_unit - 1, &parsed) ==
+             NX_IPC_ERR_BAD_REQUEST);
+    NX_CHECK(memcmp(&parsed, &before, sizeof parsed) == 0);
+
+    static const char valid[] = "NXIP/1 status demo 500\n";
+    NX_CHECK(nx_ipc_parse_request(valid, sizeof valid - 1, &parsed) == NX_IPC_OK);
+    NX_CHECK(parsed.op == NX_IPC_OP_STATUS);
+    NX_CHECK_STR(parsed.unit, "demo");
+    NX_CHECK(parsed.timeout_ms == 500);
 }
 
 static void test_request_length_and_integer_boundaries(void)
@@ -113,6 +136,52 @@ static void test_response_rejects(void)
              NX_IPC_ERR_PROTOCOL);
 }
 
+
+/* Response parsing is a trust boundary: a valid prefix must not turn a
+ * truncated field or a second frame into a successful response. */
+static void test_response_rejects_truncation_and_trailing_frames(void)
+{
+    nx_ipc_response parsed;
+    char frame[NX_IPC_MAX_LINE];
+
+    int prefix = snprintf(frame, sizeof frame, "NXIP/1 OK ");
+    NX_CHECK(prefix > 0);
+    memset(frame + prefix, 'p', NX_IPC_PAYLOAD_MAX - 1);
+    frame[prefix + NX_IPC_PAYLOAD_MAX - 1] = '\n';
+    size_t length = (size_t)prefix + NX_IPC_PAYLOAD_MAX;
+    NX_CHECK(nx_ipc_parse_response(frame, length, &parsed) == NX_IPC_OK);
+    NX_CHECK(strlen(parsed.payload) == NX_IPC_PAYLOAD_MAX - 1);
+
+    memset(frame + prefix, 'p', NX_IPC_PAYLOAD_MAX);
+    frame[prefix + NX_IPC_PAYLOAD_MAX] = '\n';
+    length = (size_t)prefix + NX_IPC_PAYLOAD_MAX + 1;
+    NX_CHECK(nx_ipc_parse_response(frame, length, &parsed) == NX_IPC_ERR_PROTOCOL);
+
+    prefix = snprintf(frame, sizeof frame, "NXIP/1 ERR %d ",
+                      (int)NX_IPC_ERR_MANAGER);
+    NX_CHECK(prefix > 0);
+    memset(frame + prefix, 'm', NX_IPC_MESSAGE_MAX - 1);
+    frame[prefix + NX_IPC_MESSAGE_MAX - 1] = '\n';
+    length = (size_t)prefix + NX_IPC_MESSAGE_MAX;
+    NX_CHECK(nx_ipc_parse_response(frame, length, &parsed) == NX_IPC_OK);
+    NX_CHECK(strlen(parsed.message) == NX_IPC_MESSAGE_MAX - 1);
+
+    memset(frame + prefix, 'm', NX_IPC_MESSAGE_MAX);
+    frame[prefix + NX_IPC_MESSAGE_MAX] = '\n';
+    length = (size_t)prefix + NX_IPC_MESSAGE_MAX + 1;
+    NX_CHECK(nx_ipc_parse_response(frame, length, &parsed) == NX_IPC_ERR_PROTOCOL);
+
+    NX_CHECK(nx_ipc_parse_response("NXIP/1 OK first\ntrailing",
+                                   strlen("NXIP/1 OK first\ntrailing"), &parsed) ==
+             NX_IPC_ERR_PROTOCOL);
+    NX_CHECK(nx_ipc_parse_response("NXIP/1 OK first\nNXIP/1 OK second\n",
+                                   strlen("NXIP/1 OK first\nNXIP/1 OK second\n"), &parsed) ==
+             NX_IPC_ERR_PROTOCOL);
+    NX_CHECK(nx_ipc_parse_response("NXIP/1 ERR 5 failed\r\nextra",
+                                   strlen("NXIP/1 ERR 5 failed\r\nextra"), &parsed) ==
+             NX_IPC_ERR_PROTOCOL);
+}
+
 static void test_names(void)
 {
     NX_CHECK_STR(nx_ipc_op_name(NX_IPC_OP_DAEMON_RELOAD), "daemon-reload");
@@ -124,8 +193,10 @@ int main(void)
     test_request_roundtrip();
     test_request_rejects();
     test_request_length_and_integer_boundaries();
+    test_request_failure_is_atomic();
     test_response_roundtrip();
     test_response_rejects();
+    test_response_rejects_truncation_and_trailing_frames();
     test_names();
     return nx_test_result();
 }
