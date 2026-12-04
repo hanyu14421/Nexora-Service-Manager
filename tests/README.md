@@ -29,8 +29,8 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-service-driver` | Real-process start/stop, TERM-to-KILL process-group escalation, hooks, oneshot, reload, and cancellation |
 | `test-service-driver-deterministic` | Driver state progression using a controllable fake Runtime, immediate child exit, duplicate start rejection, cancellation, stop-post hook failure isolation, and hook-timeout reap ownership |
 | `test-service-driver-contracts` | Reload argument rejection and atomicity; a null Service pointer must be rejected without dereference, operation mutation, or process creation; a forking-start readiness timeout must retain process ownership through termination and reap |
-| `test-manager-arbitration` | Manager request arbitration, reconnect-generation gates, multi-dependent coordination, and dependency-failure convergence; intentionally white-box and complemented by the real-Manager black-box scenario |
-| `test-manager-generation-budget` | Atomic rejection of a two-stage restart at `UINT64_MAX - 1`, plus START/STOP rejection at exhaustion, preserving state, generation, operation, intents, and reconnect metadata |
+| `test-manager-arbitration` | Manager request arbitration, reconnect-generation gates, multi-dependent coordination, and dependency-failure convergence; intentionally white-box and complemented by the real-Manager black-box arbitration scenario |
+| `test-manager-generation-budget` | Atomic rejection when the root or any dependent lacks the STOP/START generation budget; START closure, STOP closure, and RESTART closure exhaustion preserve every affected Unit before mutation |
 
 The fake Runtime is linked only into the deterministic driver test executable. The real-process
 suite remains separate and verifies the operating-system boundary that a fake cannot prove.
@@ -54,7 +54,6 @@ root. Scenario fixtures and assertions live together:
 | `manager-shutdown` | SIGTERM shutdown must stop active Units and run their stop hooks |
 | `start-wait-contract` | A start request still in STARTING at its synchronous wait deadline must report timeout, not success; the Unit can then finish starting and be stopped normally |
 | `blackbox-arbitration` | Real Manager + nx-ctl + OS processes: STARTING cancellation, STOPPING last-request-wins, queued restart, shared-dependency reconnect, explicit cancellation of one parked dependent without disturbing its sibling, and a later failed Requires entry not masked by an earlier STARTING dependency |
-| `test-manager-stop-plan` | A deterministic Manager state with a graph-valid 10-Unit Requires chain rejects STOP and RESTART when the dependent closure exceeds the traversal limit, preserving every Unit's state, desired, generation, operation, intents, and reconnect metadata. A real Manager cannot start such a chain because the start closure has the same depth bound. |
 
 The original `integration.sh` remains as a broad end-to-end regression test while the scenario
 suite grows. New scenarios must not depend on state left by another scenario.
@@ -89,6 +88,8 @@ Known limits that must not be overstated:
 2. The current real-Manager scenario set is still smaller than the component suite. In particular,
    delayed old-generation events racing a newly accepted generation need continued adversarial
    coverage; the internal Operation tests alone do not prove the full Manager/OS interaction.
+   Stop-plan depth-overflow atomicity is intentionally white-box: the required 10-Unit RUNNING
+   state cannot be reached through the real Manager because start closure rejects it first.
 3. Tests that require unavailable kernel facilities must report the capability boundary explicitly.
    They must not silently return success or convert an unavailable prerequisite into a passing
    assertion.
@@ -115,7 +116,8 @@ must remain in the suite and the branch CI must execute it.
 | IPC listener/client descriptors require nonblocking and close-on-exec flags | After successful setup, listener and accepted client descriptors must have O_NONBLOCK and FD_CLOEXEC | Real Unix-socket server test plus fcntl failure injection | Fixed: successful postconditions and failure cleanup are both tested |
 | IPC descriptor setup ignores fcntl errors | Listener creation must fail and close the socket if required flags cannot be installed; accepted clients must be closed and excluded from pending work if setup fails | Real Unix-socket server test with linker-wrapped fcntl | Closed on this branch; both listener failure and accepted-client non-admission are injected and asserted |
 | Process starttime check followed by kill(pid) | Identity validation and signaling must not target a reused PID; prefer pidfd where supported and explicitly test the fallback contract | Real process test + capability-gated kernel test | Open audit item; not claimed fixed |
-| Recursive stop-closure mutation can fail after partially marking dependents | A graph-valid 10-Unit Requires chain exceeds the Manager's depth-8 stop-closure limit; rejected STOP and RESTART must leave every Unit RUNNING with desired=RUNNING | Deterministic Manager test `test-manager-stop-plan`; the equivalent real-Manager scenario is unreachable because start rejects the chain before it can become RUNNING | Fixed: full closure is planned before publishing desired state or dependent intents; regression added |
+| Recursive stop-closure mutation can fail after partially marking dependents | A graph-valid 10-Unit Requires chain exceeds the Manager's depth-8 stop-closure limit; rejected STOP and RESTART must preserve complete service state, operation, generation, intents, and reconnect metadata | Deterministic white-box Manager test `test-manager-stop-plan`; a real-Manager scenario is unreachable because start rejects the chain before it can become RUNNING | Fixed in code; white-box regression added; current branch CI must validate |
+| Root-only generation preflight can accept a lifecycle request whose dependent cannot complete its operation | START preflights every stopped dependency; STOP preflights every unit that will begin STOP; RESTART preflights STOP+START budget for every reconnecting RUNNING Unit | Dedicated Manager generation-budget executable (white-box; UINT64 exhaustion is not practical to reach through public Manager APIs) | Fixed in code; three dependent-closure boundary regressions added; current branch CI must validate |
 
 The IPC parser's numeric timeout overflow suspicion was rechecked and withdrawn: the parser
 returns as soon as the accumulated value exceeds the 60,000 ms bound, well before a long
@@ -124,13 +126,13 @@ decimal token can overflow the signed accumulator. Do not add a false-positive r
 ## Verification status
 
 The reviewed `main` baseline for this audit is `e0519e32c8345520913fee627825cb69fe936e0b`.
-This branch adds regression tests for the one-generation-remaining restart boundary, IPC response
-truncation and trailing frames, request-parser failure atomicity, real-socket multi-frame rejection, and injected listener/client
-fcntl plus socket chmod failures. Production now treats descriptor flags and restrictive socket
-permissions as mandatory, closing/unlinking partially initialized resources on failure. pidfd/PID-
-reuse protection and delayed old-generation Manager/OS races remain open. Recursive stop-closure
-atomicity now has a graph-valid black-box regression and a plan-before-commit implementation; its
-branch CI result is pending. The branch's own CI is the authority for build and
+This branch adds regression tests for root and dependent generation-budget boundaries, IPC response
+truncation and trailing frames, request-parser failure atomicity, real-socket multi-frame rejection,
+and injected listener/client fcntl plus socket chmod failures. Production now preflights generation
+budgets across start, stop, and restart closures, and treats descriptor flags and restrictive socket
+permissions as mandatory. Stop-plan depth-overflow atomicity is tested white-box because its
+required pre-state is unreachable through the real Manager. pidfd/PID-reuse protection and delayed
+old-generation Manager/OS races remain open. The branch's own CI is the authority for build and
 runtime verification; no test is claimed green until its latest branch run confirms it.
 
 ## Execution
