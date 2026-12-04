@@ -3,6 +3,7 @@ set -eu
 CTL=$1
 ctl() { "${CTL}" --socket "${NX_SOCKET_PATH}" "$@"; }
 fail() { echo "start-post-commit: $*" >&2; exit 1; }
+release_post() { touch "${NX_TEST_ROOT}/release-post" 2>/dev/null || :; }
 
 wait_file() {
     path=$1
@@ -30,7 +31,8 @@ wait_state() {
     fail "$unit did not reach $expected"
 }
 
-trap 'touch "${NX_TEST_ROOT}/release-post" 2>/dev/null || :' EXIT HUP INT TERM
+trap release_post EXIT
+trap 'release_post; exit 1' HUP INT TERM
 
 # The post hook is part of start readiness. A client deadline must not publish
 # RUNNING while the real hook is still blocked.
@@ -43,10 +45,11 @@ fi
 wait_file "${NX_TEST_ROOT}/post-entered"
 ctl status gated | grep "state=STARTING" >/dev/null ||
     fail "Unit left STARTING before ExecStartPost completed"
-ctl status gated | grep "state=RUNNING" >/dev/null &&
+if ctl status gated | grep "state=RUNNING" >/dev/null; then
     fail "Unit reported RUNNING while ExecStartPost was blocked"
+fi
 
-touch "${NX_TEST_ROOT}/release-post"
+release_post
 wait_state gated RUNNING
 ctl stop gated
 wait_state gated STOPPED
