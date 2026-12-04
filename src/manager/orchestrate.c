@@ -289,49 +289,84 @@ static nx_status nx_note_start_request(nx_unit *unit)
     return nx_service_apply(&unit->service, NX_EVENT_START_REQUESTED, 0);
 }
 
-static nx_status nx_mark_stop_closure(nx_manager_control *control, nx_unit *unit, int depth,
-                                      bool reconnect)
+typedef struct {
+    nx_unit *unit;
+    nx_unit *reconnect_origin;
+    bool reconnect;
+} nx_stop_plan_entry;
+
+typedef struct {
+    nx_stop_plan_entry entries[NX_UNIT_MAX];
+    bool visited[NX_UNIT_MAX];
+    unsigned count;
+    bool reconnect;
+} nx_stop_plan;
+
+static nx_status nx_build_stop_plan_node(nx_manager_control *control, nx_unit *unit,
+                                         unsigned depth, nx_unit *origin,
+                                         nx_stop_plan *plan)
 {
-    if (depth > NX_DEPS_DEPTH_MAX) {
+    if (depth > NX_DEPS_DEPTH_MAX || plan->count >= NX_UNIT_MAX) {
         return NX_ERR_ILLEGAL_TRANSITION;
     }
+    const unsigned index = (unsigned)(unit - control->registry.units);
+    if (index >= control->registry.count) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (plan->visited[index]) {
+        return NX_STATUS_OK;
+    }
+    plan->visited[index] = true;
     for (unsigned i = 0; i < control->registry.count; ++i) {
         nx_unit *other = &control->registry.units[i];
-        if (other == unit) {
-            continue;
-        }
-        const bool pending_dependent =
-            other->reconnect_after[0] != '\0' || other->restart_intent || other->start_intent;
-        if (!nx_dep_active(other) && (reconnect || !pending_dependent)) {
-            continue;
-        }
+        if (other == unit) continue;
+        const bool pending = other->reconnect_after[0] != '\0' ||
+                             other->restart_intent || other->start_intent;
+        if (!nx_dep_active(other) && (plan->reconnect || !pending)) continue;
         for (int r = 0; r < other->definition.requires_count; ++r) {
             if (strcmp(other->definition.requires_names[r], unit->definition.name) == 0) {
-                const nx_status status = nx_mark_stop_closure(control, other, depth + 1,
-                                                              reconnect);
-                if (status != NX_STATUS_OK) {
-                    return status;
-                }
-                if (reconnect && other->service.current == NX_SERVICE_RUNNING) {
-                    /* Restarting a dependency must not silently disconnect the
-                     * units that Require it: they stop with it and start again
-                     * once it is back — not before it, or they would restart
-                     * against the old incarnation. */
-                    other->restart_intent = true;
-                    memcpy(other->reconnect_after, unit->definition.name,
-                           strlen(unit->definition.name) + 1);
-                    other->reconnect_generation = unit->instance.generation_counter + 1;
-                }
+                const nx_status status =
+                    nx_build_stop_plan_node(control, other, depth + 1, unit, plan);
+                if (status != NX_STATUS_OK) return status;
                 break;
             }
         }
     }
-    unit->stop_intent = true;
-    unit->start_intent = false;
-    if (!reconnect) {
-        /* An explicit stop cancels a restart that was queued while the
-         * previous stop was still finishing, and a dependent that is parked
-         * waiting for a dependency restart must not stay queued. */
+    if (plan->count >= NX_UNIT_MAX) return NX_ERR_ILLEGAL_TRANSITION;
+    nx_stop_plan_entry *entry = &plan->entries[plan->count++];
+    entry->unit = unit;
+    entry->reconnect = plan->reconnect && unit->service.current == NX_SERVICE_RUNNING;
+    entry->reconnect_origin = entry->reconnect ? origin : nullptr;
+    return NX_STATUS_OK;
+}
+
+static nx_status nx_build_stop_plan(nx_manager_control *control, nx_unit *unit,
+                                    bool reconnect, nx_stop_plan *plan)
+{
+    memset(plan, 0, sizeof *plan);
+    plan->reconnect = reconnect;
+    return nx_build_stop_plan_node(control, unit, 0, nullptr, plan);
+}
+
+static void nx_apply_stop_plan(nx_stop_plan *plan, bool reconnect)
+{
+    for (unsigned i = 0; i < plan->count; ++i) {
+        nx_stop_plan_entry *entry = &plan->entries[i];
+        nx_unit *unit = entry->unit;
+        unit->stop_intent = true;
+        unit->start_intent = false;
+        if (reconnect) {
+            if (entry->reconnect) {
+                unit->restart_intent = true;
+                if (entry->reconnect_origin != nullptr) {
+                    (void)snprintf(unit->reconnect_after, sizeof unit->reconnect_after,
+                                   "%s", entry->reconnect_origin->definition.name);
+                    unit->reconnect_generation =
+                        entry->reconnect_origin->instance.generation_counter + 1;
+                }
+            }
+            continue;
+        }
         unit->restart_intent = false;
         unit->reconnect_after[0] = '\0';
         unit->reconnect_generation = 0;
@@ -340,7 +375,6 @@ static nx_status nx_mark_stop_closure(nx_manager_control *control, nx_unit *unit
             (void)nx_service_apply(&unit->service, NX_EVENT_STOP_REQUESTED, 0);
         }
     }
-    return NX_STATUS_OK;
 }
 
 static bool nx_required_deps_running(nx_manager_control *control, nx_unit *unit, bool *failed)
@@ -719,14 +753,14 @@ nx_status nx_manager_stop_unit(nx_manager_control *control, nx_unit *unit)
         !nx_generation_budget_at_least(unit, 1)) {
         return NX_ERR_ILLEGAL_TRANSITION;
     }
+    nx_stop_plan plan;
+    const nx_status planned = nx_build_stop_plan(control, unit, false, &plan);
+    if (planned != NX_STATUS_OK) return planned;
     if (unit->service.current == NX_SERVICE_RUNNING ||
         unit->service.current == NX_SERVICE_STARTING) {
-        /* The request itself records desired=STOPPED before any stop operation
-         * starts; stop_begin accepts the resulting STOPPING state. */
+        /* Validate the entire closure before publishing desired=STOPPED. */
         const nx_status noted = nx_service_apply(&unit->service, NX_EVENT_STOP_REQUESTED, 0);
-        if (noted != NX_STATUS_OK) {
-            return noted;
-        }
+        if (noted != NX_STATUS_OK) return noted;
     }
     if (unit->service.current == NX_SERVICE_STOPPED &&
         unit->service.desired == NX_DESIRED_RUNNING) {
@@ -747,10 +781,7 @@ nx_status nx_manager_stop_unit(nx_manager_control *control, nx_unit *unit)
             return noted;
         }
     }
-    const nx_status status = nx_mark_stop_closure(control, unit, 0, false);
-    if (status != NX_STATUS_OK) {
-        return status;
-    }
+    nx_apply_stop_plan(&plan, false);
     nx_run_jobs(control);
     return NX_STATUS_OK;
 }
@@ -790,13 +821,12 @@ nx_status nx_manager_restart_unit(nx_manager_control *control, nx_unit *unit)
          * need their own generation. Refuse before tearing anything down. */
         return NX_ERR_ILLEGAL_TRANSITION;
     }
+    nx_stop_plan plan;
+    const nx_status planned = nx_build_stop_plan(control, unit, true, &plan);
+    if (planned != NX_STATUS_OK) return planned;
     unit->restart_intent = true;
     unit->start_intent = false;
-    const nx_status status = nx_mark_stop_closure(control, unit, 0, true);
-    if (status != NX_STATUS_OK) {
-        unit->restart_intent = false;
-        return status;
-    }
+    nx_apply_stop_plan(&plan, true);
     nx_run_jobs(control);
     return NX_STATUS_OK;
 }
