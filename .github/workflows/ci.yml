@@ -105,12 +105,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { sanitizer: address, arch: x86_64, runner: ubuntu-24.04 }
-          - { sanitizer: undefined, arch: x86_64, runner: ubuntu-24.04 }
+          - { sanitizer: "address,undefined", arch: x86_64, runner: ubuntu-24.04 }
           - { sanitizer: thread, arch: x86_64, runner: ubuntu-24.04 }
           - { sanitizer: memory, arch: x86_64, runner: ubuntu-24.04 }
-          - { sanitizer: address, arch: aarch64, runner: ubuntu-24.04-arm }
-          - { sanitizer: undefined, arch: aarch64, runner: ubuntu-24.04-arm }
+          - { sanitizer: "address,undefined", arch: aarch64, runner: ubuntu-24.04-arm }
           - { sanitizer: thread, arch: aarch64, runner: ubuntu-24.04-arm }
           - { sanitizer: memory, arch: aarch64, runner: ubuntu-24.04-arm }
     steps:
@@ -174,8 +172,10 @@ jobs:
         run: |
           set -euo pipefail
           case "$SANITIZER" in
-            address) export ASAN_OPTIONS="detect_leaks=1:strict_string_checks=1:check_initialization_order=1" ;;
-            undefined) export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1" ;;
+            address,undefined)
+              export ASAN_OPTIONS="detect_leaks=1:strict_string_checks=1:check_initialization_order=1"
+              export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
+              ;;
             thread) export TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1" ;;
             memory) export MSAN_OPTIONS="halt_on_error=1:print_stats=1" ;;
             *) echo "unsupported sanitizer: $SANITIZER" >&2; exit 2 ;;
