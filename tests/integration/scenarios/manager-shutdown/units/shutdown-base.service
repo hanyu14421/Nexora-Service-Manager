@@ -3,4 +3,4 @@ Description=Shutdown dependency
 [Service]
 Type=simple
 ExecStart=/bin/sleep 30
-ExecStop=/bin/sh @NX_TEST_ROOT@/base-stop.sh
+ExecStop=/bin/sh @NX_TEST_ROOT@/units/base-stop.sh
