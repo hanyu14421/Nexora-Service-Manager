@@ -78,9 +78,10 @@ typedef struct {
 
 void nx_service_init(nx_service *svc);
 
-nx_status nx_service_apply(nx_service *svc, nx_service_event event, int32_t error_code);
+[[nodiscard]] nx_status nx_service_apply(nx_service *svc, nx_service_event event,
+                                          int32_t error_code);
 
-bool nx_service_invariant_holds(const nx_service *svc);
+[[nodiscard]] bool nx_service_invariant_holds(const nx_service *svc);
 
 const char *nx_service_state_name(nx_service_state state);
 const char *nx_service_desired_name(nx_desired_state state);
