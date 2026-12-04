@@ -20,8 +20,8 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-registry` | Definition validation, owned-pointer rebinding, duplicate rejection, dependency validation, and atomic merge |
 | `test-registry-contracts` | Duplicate definitions inside a merge source must be rejected before destination mutation; exact-capacity merge must preserve every Unit |
 | `test-registry-shape-contracts` | Reject oversized command argument counts, unterminated fixed-size dependency names, malformed dependency counts before traversal, and malformed merge destinations without mutation |
-| `test-ipc-protocol` | Request/response framing, embedded-NUL rejection, numeric overflow, token validation, length bounds, malformed frames, response payload/message truncation rejection, and single-frame tail validation |
-| `test-ipc-server` | Real Unix stream socket, peer credentials, multiple clients per poll, slow-client isolation, socket collisions, malformed frames, partial disconnects, and listener plus accepted-client O_NONBLOCK/FD_CLOEXEC postconditions |
+| `test-ipc-protocol` | Request/response framing, embedded-NUL rejection, numeric overflow, token validation, length bounds, malformed frames, request-parser failure atomicity, response payload/message truncation rejection, and single-frame tail validation |
+| `test-ipc-server` | Real Unix stream socket, peer credentials, multiple clients per poll, slow-client isolation, socket collisions, malformed and concatenated frames, partial disconnects, and listener plus accepted-client O_NONBLOCK/FD_CLOEXEC postconditions |
 | `test-ipc-lifecycle` | Unix socket path length boundaries, cleanup after open, client connection errors, and response framing boundaries |
 | `test-runtime-process` | Real spawn/exec failure, process identity, adopt, signal/reap lifecycle, stale/invalid handle rejection without consuming another child, process groups, and PID files |
 | `test-cgroup` | cgroup create/attach/empty/kill behavior, attach failures, and strict pre-existing-directory ownership preservation and path-traversal rejection |
@@ -109,7 +109,7 @@ must remain in the suite and the branch CI must execute it.
 | IPC response parser can silently truncate a payload or error message | Exact destination capacity is accepted; one byte beyond capacity is a protocol error, never a successful truncated response | Protocol component test | Fixed: parser rejects overflow before truncation; regression green |
 | IPC response parser can ignore bytes after the first line | A response must contain exactly one complete frame; trailing garbage or a second frame is a protocol error | Protocol component test | Fixed: parser rejects trailing bytes and multiple frames; regression green |
 | IPC listener setup relies on nonblocking and close-on-exec flags | After successful open, both the listening descriptor and every accepted client descriptor must have O_NONBLOCK and FD_CLOEXEC | Real Unix-socket server test | Added; verifies listener and accepted-client postconditions, not syscall-failure injection |
-| IPC accepted-client setup ignores fcntl errors | If setting required flags fails, the connection must be closed/rejected rather than entering a path whose deadlines depend on nonblocking I/O | Requires a narrow injectable syscall seam or equivalent deterministic fault injection | Open audit item; not claimed covered |
+| IPC descriptor setup ignores fcntl errors | Listener creation must fail and close the socket if required flags cannot be installed; accepted clients must be closed and excluded from pending work if setup fails | Production now checks every F_GETFL/F_GETFD/F_SETFL/F_SETFD result; postcondition tests cover success, but deterministic syscall-failure injection remains open | Fixed defensively; failure-injection regression still open |
 | Process starttime check followed by kill(pid) | Identity validation and signaling must not target a reused PID; prefer pidfd where supported and explicitly test the fallback contract | Real process test + capability-gated kernel test | Open audit item; not claimed fixed |
 | Recursive stop-closure mutation can fail after partially marking dependents | Any closure validation failure must leave all Unit intents and reconnect metadata unchanged | Manager deterministic test with a graph that passes registry validation but fails closure planning, if such a public-valid graph exists | Open audit item pending call-path proof |
 
@@ -121,10 +121,12 @@ decimal token can overflow the signed accumulator. Do not add a false-positive r
 
 The reviewed `main` baseline for this audit is `e0519e32c8345520913fee627825cb69fe936e0b`.
 This branch adds regression tests for the one-generation-remaining restart boundary, IPC response
-truncation and trailing frames, and listener descriptor flags. The branch's own CI is the
-authority for build and runtime verification; do not infer that it has passed from the main
-baseline. The restart-budget and strict IPC response contracts are fixed on this branch;
-the remaining static-audit items are still open and are not claimed as covered.
+truncation and trailing frames, request-parser failure atomicity, real-socket multi-frame rejection,
+and listener/accepted-client descriptor flag postconditions. Production now treats descriptor flag
+installation as mandatory and closes the affected descriptor on failure. Deterministic fcntl
+failure injection, pidfd/PID-reuse protection, recursive stop-closure atomicity, and delayed
+old-generation Manager/OS races remain open. The branch's own CI is the authority for build and
+runtime verification; no test is claimed green until its latest branch run confirms it.
 
 ## Execution
 
