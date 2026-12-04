@@ -32,7 +32,7 @@ jobs:
           - arch: aarch64
             runner: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.ref || github.sha }}
 
@@ -90,7 +90,7 @@ jobs:
 
       - name: Upload evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ubuntu-debug-${{ matrix.arch }}
           path: evidence/
@@ -112,7 +112,7 @@ jobs:
           - { sanitizer: thread, arch: aarch64, runner: ubuntu-24.04-arm }
           - { sanitizer: memory, arch: aarch64, runner: ubuntu-24.04-arm }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.ref || github.sha }}
           fetch-depth: 0
@@ -185,7 +185,7 @@ jobs:
 
       - name: Upload sanitizer evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sanitizer-${{ matrix.sanitizer }}-${{ matrix.arch }}
           path: |
@@ -205,7 +205,7 @@ jobs:
           - { arch: x86_64, runner: ubuntu-24.04 }
           - { arch: aarch64, runner: ubuntu-24.04-arm }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.ref || github.sha }}
           fetch-depth: 0
@@ -241,7 +241,7 @@ jobs:
 
       - name: Upload GCC analyzer evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gcc-analyzer-${{ matrix.arch }}
           path: |
@@ -261,7 +261,7 @@ jobs:
           - { arch: x86_64, runner: ubuntu-24.04 }
           - { arch: aarch64, runner: ubuntu-24.04-arm }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.ref || github.sha }}
           fetch-depth: 0
@@ -319,7 +319,7 @@ jobs:
 
       - name: Upload Clang analysis evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: clang-analysis-${{ matrix.arch }}
           path: |

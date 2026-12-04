@@ -35,7 +35,7 @@ jobs:
           - { distro: arch, image: menci/archlinuxarm:base-devel, arch: aarch64, keyring: archlinuxarm, runner: ubuntu-24.04-arm }
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
           fetch-depth: 0
@@ -186,7 +186,7 @@ jobs:
 
       - name: Upload distribution evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: distro-${{ matrix.distro }}-${{ matrix.arch }}
           path: evidence/
