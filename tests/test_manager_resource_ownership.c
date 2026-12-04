@@ -147,7 +147,7 @@ static void test_daemon_reload_does_not_drop_stopped_unit_process_group(void)
         (void)rmdir(directory);
         return;
     }
-    (void)fputs("[Service]\\nType=simple\\nExecStart=/bin/true\\n", file);
+    (void)fputs("[Service]\nType=simple\nExecStart=/bin/true\n", file);
     NX_CHECK(fclose(file) == 0);
     (void)snprintf(control.unit_source, sizeof control.unit_source, "%s", directory);
     control.unit_source_is_dir = true;
