@@ -90,22 +90,29 @@ test_service_driver_deterministic = executable(
 
 test_manager_arbitration = executable(
   'test-manager-arbitration',
-  ['test_manager_arbitration.c', '../src/manager/orchestrate.c', '../src/manager/control.c', '../src/manager/reload.c', '../src/manager/boot.c', 'support/fake_runtime.c'],
+  ['test_manager_arbitration.c', '../src/manager/orchestrate.c', '../src/manager/orchestrate_schedule.c', '../src/manager/supervise.c', '../src/manager/control.c', '../src/manager/reload.c', '../src/manager/boot.c', 'support/fake_runtime.c'],
   link_language: 'cpp',
   dependencies: [nx_common_dep, nx_ipc_dep, nx_units_dep],
 )
 
 
+test_manager_dependency = executable(
+  'test-manager-dependency',
+  ['test_manager_arbitration_dependency.c', '../src/manager/orchestrate.c', '../src/manager/orchestrate_schedule.c', '../src/manager/supervise.c', '../src/manager/control.c', '../src/manager/reload.c', '../src/manager/boot.c', 'support/fake_runtime.c'],
+  link_language: 'cpp',
+  dependencies: [nx_common_dep, nx_ipc_dep, nx_units_dep],
+)
+
 test_manager_generation_budget = executable(
   'test-manager-generation-budget',
-  ['test_manager_generation_budget.c', '../src/manager/orchestrate.c', '../src/manager/control.c', '../src/manager/reload.c', '../src/manager/boot.c', 'support/fake_runtime.c'],
+  ['test_manager_generation_budget.c', '../src/manager/orchestrate.c', '../src/manager/orchestrate_schedule.c', '../src/manager/supervise.c', '../src/manager/control.c', '../src/manager/reload.c', '../src/manager/boot.c', 'support/fake_runtime.c'],
   link_language: 'cpp',
   dependencies: [nx_common_dep, nx_ipc_dep, nx_units_dep],
 )
 
 test_manager_stop_plan = executable(
   'test-manager-stop-plan',
-  ['test_manager_stop_plan.c', '../src/manager/orchestrate.c', '../src/manager/control.c', '../src/manager/reload.c', '../src/manager/boot.c', 'support/fake_runtime.c'],
+  ['test_manager_stop_plan.c', '../src/manager/orchestrate.c', '../src/manager/orchestrate_schedule.c', '../src/manager/supervise.c', '../src/manager/control.c', '../src/manager/reload.c', '../src/manager/boot.c', 'support/fake_runtime.c'],
   link_language: 'cpp',
   dependencies: [nx_common_dep, nx_ipc_dep, nx_units_dep],
 )
@@ -165,6 +172,7 @@ test('service-driver-deterministic', test_service_driver_deterministic, timeout:
 test('service-driver-contracts', test_service_driver_contracts, timeout: 10)
 test('manager-arbitration', test_manager_arbitration, timeout: 10)
 test('manager-generation-budget', test_manager_generation_budget, timeout: 10)
+test('manager-dependency', test_manager_dependency, timeout: 10)
 test('manager-stop-plan', test_manager_stop_plan, timeout: 10)
 test(
   'integration',

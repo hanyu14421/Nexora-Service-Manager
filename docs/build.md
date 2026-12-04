@@ -30,7 +30,7 @@ Release 未启用 `-Db_lto=true` 会在 configure 阶段直接报错。
 
 ## 约定
 
-- 单文件 <= 650 行；项目自身代码 `-Werror`，第三方代码警告隔离。
+- 任何受版本控制的文本文件 <= 700 行，由 `tools/check_line_limit.py` 强制；项目自身代码 `-Werror`，第三方代码警告隔离。
 - `b_ndebug=false`，Release 也不靠 `NDEBUG` 删除安全检查。
 - C++17 仅用于必要时模块；跳 C/C++ 边界只走稳定 C ABI，异常不得穿越 ABI。
 - 当前实现包含五态生命周期、Service 类型与 Exec 钩子、依赖编排、运行期退出检测与
