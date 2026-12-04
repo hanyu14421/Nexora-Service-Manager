@@ -18,6 +18,7 @@ typedef struct {
     bool cgroup_writable;
     bool cgroup_kill;
     bool proc_starttime;
+    bool pidfd;
     bool peer_credentials;
     bool notify_abstract;
     const char *notify_dir;

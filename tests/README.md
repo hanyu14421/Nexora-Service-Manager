@@ -23,7 +23,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-ipc-protocol` | Request/response framing, embedded-NUL rejection, numeric overflow, token validation, length bounds, malformed frames, request-parser failure atomicity, response payload/message truncation rejection, and single-frame tail validation |
 | `test-ipc-server` | Real Unix stream socket, peer credentials, multiple clients per poll, slow-client isolation, socket collisions, malformed and concatenated frames, partial disconnects, and listener plus accepted-client O_NONBLOCK/FD_CLOEXEC postconditions, plus injected fcntl/chmod setup failures |
 | `test-ipc-lifecycle` | Unix socket path length boundaries, cleanup after open, client connection errors, and response framing boundaries |
-| `test-runtime-process` | Real spawn/exec failure, process identity, adopt, signal/reap lifecycle, stale/invalid handle rejection without consuming another child, process groups, and PID files |
+| `test-runtime-process` | Real spawn/exec failure, process identity, adopt, signal/reap lifecycle, stale/invalid handle rejection without consuming another child, process groups, PID files, and both pidfd plus forced `starttime` + `kill(pid)` fallback signal paths |
 | `test-cgroup` | cgroup create/attach/empty/kill behavior, attach failures, and strict pre-existing-directory ownership preservation and path-traversal rejection |
 | `test-notify` | Real Unix datagram socket, sender identity, exact READY field boundaries, multiline readiness, permissions, and cleanup |
 | `test-service-driver` | Real-process start/stop, TERM-to-KILL process-group escalation, hooks, oneshot, reload, and cancellation |
@@ -117,7 +117,7 @@ must remain in the suite and the branch CI must execute it.
 | IPC socket permission hardening ignores chmod failure | Failure to apply owner-only socket permissions must close the listener and unlink the partially created socket | Real Unix-socket server test with linker-wrapped chmod fault injection | Fixed and failure-injection regression added |
 | IPC listener/client descriptor setup | Require O_NONBLOCK and FD_CLOEXEC; injected fcntl failures must close listeners and reject clients before queue admission | Real Unix-socket server test with fault injection | Fixed: success postconditions and both failure paths asserted |
 | Manager orchestration translation unit exceeded the old 650-line modularity target | Split orchestration into lifecycle, scheduling, and supervision units; enforce the project-wide 700-line cap on every tracked text file | `tools/check_line_limit.py` in CI | Fixed: orchestration split into three units; file-length guard added |
-| Process starttime check followed by kill(pid) | Identity validation and signaling must not target a reused PID; prefer pidfd where supported and explicitly test the fallback contract | Real process test + capability-gated kernel test | Open audit item; not claimed fixed |
+| Process starttime check followed by kill(pid) | Identity validation and signaling must not target a reused PID; prefer pidfd where supported and explicitly test the fallback contract | Real process test + capability-gated kernel test | Signal path fixed when pidfd is available (open → validate → pidfd_send_signal); starttime+kill fallback remains the documented degraded path |
 | Recursive stop-closure mutation can fail after partially marking dependents | A graph-valid 10-Unit Requires chain exceeds the Manager's depth-8 stop-closure limit; rejected STOP and RESTART must preserve complete service state, operation, generation, intents, and reconnect metadata | Deterministic white-box Manager test `test-manager-stop-plan`; a real-Manager scenario is unreachable because start rejects the chain before it can become RUNNING | Fixed in code; white-box regression added; current branch CI must validate |
 | Dependency-closure generation preflight | START reserves only required STOPPED/STOPPING dependencies; FAILED required deps use failure convergence and Wants stay best-effort. STOP/RESTART reserve all closure operations, including queued dependent START | White-box generation-budget tests; UINT64 boundaries are not publicly reachable | Fixed; required, optional, FAILED, RUNNING and STOPPING cases covered |
 
@@ -133,8 +133,11 @@ truncation and trailing frames, request-parser failure atomicity, real-socket mu
 and injected listener/client fcntl plus socket chmod failures. Production now preflights generation
 budgets across start, stop, and restart closures, and treats descriptor flags and restrictive socket
 permissions as mandatory. Stop-plan depth-overflow atomicity is tested white-box because its
-required pre-state is unreachable through the real Manager. pidfd/PID-reuse protection and delayed
-old-generation Manager/OS races remain open. A RESTART request received while the root is already STOPPING still needs an explicit dependent-closure policy/test. The branch's own CI is the authority for build and
+required pre-state is unreachable through the real Manager. The signal path now prefers
+`pidfd_open` + identity validation + `pidfd_send_signal` and keeps the `starttime` + `kill(pid)`
+fallback as an explicit degraded contract; delayed old-generation Manager/OS races remain open.
+A RESTART request received while the root is already STOPPING still needs an explicit
+dependent-closure policy/test. The branch's own CI is the authority for build and
 runtime verification; no test is claimed green until its latest branch run confirms it.
 
 ## Execution

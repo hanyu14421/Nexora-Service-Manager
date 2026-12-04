@@ -163,6 +163,8 @@ test('graph-adversarial', test_graph_adversarial)
 test('graph-contracts', test_graph_contracts)
 test('public-abi', test_public_abi)
 test('runtime-process', test_runtime_process, timeout: 10)
+test('runtime-process-pidfd-fallback', test_runtime_process,
+     env: {'NX_PIDFD': 'off'}, timeout: 10)
 test('cgroup', test_cgroup, timeout: 10)
 test('notify', test_notify, timeout: 10)
 test('ipc-server', test_ipc_server, timeout: 10)
