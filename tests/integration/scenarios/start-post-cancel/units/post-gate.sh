@@ -2,7 +2,7 @@
 set -eu
 
 # Only the first start is blocked. The PID remains stable across exec, letting
-# the scenario verify that STOP does not return while the old hook is owned.
+# the scenario verify that STOPPED is not published while the old hook is owned.
 if [ ! -e "${NX_TEST_ROOT}/post-first-started" ]; then
     : > "${NX_TEST_ROOT}/post-first-started"
     printf '%s\n' "$$" > "${NX_TEST_ROOT}/post.pid"
