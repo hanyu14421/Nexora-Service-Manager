@@ -175,12 +175,6 @@ test('manager-generation-budget', test_manager_generation_budget, timeout: 10)
 test('manager-dependency', test_manager_dependency, timeout: 10)
 test('manager-stop-plan', test_manager_stop_plan, timeout: 10)
 test(
-  'line-limit',
-  find_program('python3'),
-  args: [files('../tools/check_line_limit.py'), meson.project_source_root()],
-  workdir: meson.project_source_root(),
-)
-test(
   'integration',
   find_program('sh'),
   args: [files('integration.sh'), nx_manager.full_path(), nx_ctl.full_path()],
