@@ -60,10 +60,18 @@ static nx_status nx_launch_start(nx_service_instance *instance)
     case NX_SVC_TYPE_SIMPLE:
     case NX_SVC_TYPE_EXEC:
     default:
-        if (instance->start_params.ready_timeout_ms <= 0) {
-            instance->job_deadline_ms =
-                (uint64_t)nx_driver_now_ms() + NX_DRIVER_MIN_READY_PROBE_MS;
-        }
+        /* Type=simple/exec is active once the process exists. Probe only for
+         * an immediate exit, capped independently of TimeoutStartSec: waiting
+         * the whole start budget would make every healthy start look pending to
+         * a short-lived IPC client. TimeoutStartSec still bounds hooks and
+         * notify/forking readiness above. */
+        instance->job_deadline_ms =
+            (uint64_t)nx_driver_now_ms() +
+            (uint64_t)(instance->start_params.ready_timeout_ms > 0 &&
+                               instance->start_params.ready_timeout_ms <
+                                   NX_DRIVER_MIN_READY_PROBE_MS
+                           ? instance->start_params.ready_timeout_ms
+                           : NX_DRIVER_MIN_READY_PROBE_MS);
         instance->job_stage = NX_JS_SIMPLE_WAIT;
         break;
     }

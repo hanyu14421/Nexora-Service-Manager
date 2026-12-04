@@ -125,8 +125,9 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 
 不适用阶段按 Type 跳过，但进入/退出条件固定：
 
-- `simple/exec`：进程创建成功即候选就绪；`TimeoutStartSec>0` 时等待该窗口确认没有立即退出，
-  超窗仍存活视为成功。
+- `simple/exec`：进程创建成功即候选就绪；只做最多 100ms（且不超过 `TimeoutStartSec`）的
+  立即退出探测，超窗仍存活视为成功，不再把整个 `TimeoutStartSec` 当成必须等待的窗口。
+  `TimeoutStartSec` 仍限制前置/后置钩子和 `notify/forking` 的就绪等待。
 - `oneshot`：退出码 0 且 `RemainAfterExit=yes` → RUNNING（无进程）；否则走完整停止相位回 STOPPED。
 - `forking`：父进程退出 0 后等 `PIDFile` 出现并收养目标进程，目标进程不是 Manager 子进程。
   等待预算取 `TimeoutStartSec`（未设置时为 60s），耗尽按 `START_TIMEOUT` 失败；PIDFile 必须是
