@@ -406,6 +406,16 @@ void nx_manager_shutdown(nx_manager_control *control)
                     (int)unit->service.cleanup_pending);
             (void)fflush(stderr);
         }
+        if (collect == NX_STATUS_OK && unit->service.cleanup_pending &&
+            nx_service_apply(&unit->service, NX_EVENT_CLEANUP_COMPLETED, 0) !=
+                NX_STATUS_OK) {
+            /* Resources are gone but the service still records cleanup debt.
+             * Do not report a clean shutdown while the state machine says a
+             * failure cleanup is outstanding. */
+            unresolved_unit = true;
+            fprintf(stderr, "nx-manager: shutdown could not clear a unit's cleanup debt\n");
+            (void)fflush(stderr);
+        }
         if (unresolved_unit) {
             unresolved += 1;
         }

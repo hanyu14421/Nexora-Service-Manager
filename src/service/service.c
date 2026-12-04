@@ -71,5 +71,13 @@ bool nx_service_invariant_holds(const nx_service *svc)
         return false;
     }
 
+    /* desired=RUNNING while STOPPING can only mean a START/RESTART was queued
+     * behind the in-flight stop. Without that explicit intent the pair would
+     * describe a start that no transition is allowed to produce. */
+    if (svc->current == NX_SERVICE_STOPPING &&
+        svc->desired == NX_DESIRED_RUNNING && !svc->restart_after_stop) {
+        return false;
+    }
+
     return true;
 }

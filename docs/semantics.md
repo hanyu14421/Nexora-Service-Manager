@@ -52,7 +52,8 @@ STOP_COMPLETED 清失败信息与 `cleanup_pending`；失败事件写
 `nx_service_apply` 是原子的：先把转换与副作用算到候选副本，校验
 `nx_service_invariant_holds` 通过后才整体发布；失败返回错误码，原状态一个字段都不改。不变量
 额外要求“无失败阶段则 `failure_code==0`”“`start_after_cleanup` 与 `restart_after_stop`
-不可同时为真”。
+不可同时为真”，以及 `STOPPING + desired=RUNNING` 必须同时置有 `restart_after_stop`：
+停止中的运行期望只能来自一次排队的 START/RESTART，不能是一个无来源的半状态。
 
 ## 3. 操作仲裁
 
@@ -65,9 +66,11 @@ STOP_COMPLETED 清失败信息与 `cleanup_pending`；失败事件写
   预算不足时在任何 intent、`desired`、依赖者状态或重连标记变更之前返回
   `NX_ERR_ILLEGAL_TRANSITION`。
 - 成功终态（`START_COMPLETE/STOP_COMPLETE`）之后的迟到失败只返回 `NX_ERR_ILLEGAL_PHASE`，
-  不把已完成的操作改写成 `FAILED`。取消一次尚未完成的 START（例如 STOPPED 上残留的 START
-  job）只做一次 `SIGKILL` + 非阻塞 `reap` 尝试；未确认回收的子进程继续由实例持有，交给
-  cleanup 分步完成，取消路径本身不阻塞 Manager 事件循环。
+  不把已完成的操作改写成 `FAILED`。因此 `ExecStartPost` 仍在 `WAIT_READY` 内执行：
+  `START_COMPLETE` 只在主进程与全部 post 钩子成功后才推进，post 钩子失败仍能合法地把操作
+  标为 `FAILED`，不会出现“服务 FAILED、操作却已完成”的配对。取消一次尚未完成的 START
+  （例如 STOPPED 上残留的 START job）只做一次 `SIGKILL` + 非阻塞 `reap` 尝试；未确认回收的
+  子进程继续由实例持有，交给 cleanup 分步完成，取消路径本身不阻塞 Manager 事件循环。
 - 重复 START/RUNNING、重复 STOP/STOPPING 是幂等；冲突请求（STARTING 收到 STOP、
   STOPPING 收到 START/RESTART）按第 2 节表处理，不新开第二个操作。
 - 仲裁细则（P38 固化，集成测试锁定）：
@@ -109,10 +112,12 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 - `simple/exec`：进程创建成功即候选就绪；`TimeoutStartSec>0` 时等待该窗口确认没有立即退出，
   超窗仍存活视为成功。
 - `oneshot`：退出码 0 且 `RemainAfterExit=yes` → RUNNING（无进程）；否则走完整停止相位回 STOPPED。
-- `forking`：父进程退出 0 后读 `PIDFile` 收养目标进程，目标进程不是 Manager 子进程。
-  PIDFile 必须是普通文件、非符号链接且非 world-writable；读取时用 `O_NOFOLLOW` 打开，
-  避免路径被替换成指向任意存活进程的 PID。
-- `notify`：只接受主进程 pid 的 `READY=1`；超时或来源不符 → FAILED。
+- `forking`：父进程退出 0 后等 `PIDFile` 出现并收养目标进程，目标进程不是 Manager 子进程。
+  等待预算取 `TimeoutStartSec`（未设置时为 60s），耗尽按 `START_TIMEOUT` 失败；PIDFile 必须是
+  普通文件、非符号链接且非 world-writable，读取时用 `O_NOFOLLOW` 打开，避免路径被替换成指向
+  任意存活进程的 PID。
+- `notify`：只接受主进程 pid 的 `READY=1`；等不到确认时按 `START_TIMEOUT` 进入
+  `FAILED(START)` 并清理主进程，不允许出现 STARTING 但无 pending job 的悬空状态。
 
 ## 5. 依赖模型（Nexora 自己的选择）
 
@@ -123,6 +128,8 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
   `status`/`inspect` 的 `wants_failed=` 字段按名称列出（逗号分隔）；该回执属于本次启动闭包，
   新的 START/RESTART 会清空，可选依赖随后被 reset 也不会自动抹掉已记录的历史。`Requires` 环在加载期整批拒绝，`After` 环在启动期拒绝。
 - 停止：按反向 `Requires` 先停依赖者，再停被依赖者。也就是说“依赖者不能比依赖活得久”。
+  只被标记 `stop_intent/restart_intent`、但仍处于 `RUNNING/STARTING/STOPPING` 的依赖者仍会
+  阻止被依赖者开始停止；调度按波次推进，直到依赖者真正离开活动状态。`Wants` 不做这个约束。
 - 停止信号按 `KillMode`：
   - `control-group`（默认）：整组 TERM→KILL，等组消失才算停止完成。
   - `mixed`：TERM 只发主进程；主进程退出后立即 KILL 整组，整组消失才算停止完成。组 ID 在确认消失前
@@ -175,8 +182,9 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 - Manager 收到 `SIGTERM/SIGINT` 后进入关闭流程：先取消所有排队中的 start/restart 意图，
   再按反向 `Requires` 分波停止——只有没有任何 `RUNNING/STARTING/STOPPING` 依赖者时，
   被依赖 Unit 才会收到 STOP，因此依赖者不会比依赖活得更久。超过 65s 关闭预算后，
-  仍处于活动状态或资源未收尾的 Unit 计入 `shutdown_unresolved`；Manager 以退出码
-  **4** 退出，而不是把泄漏报告成干净关闭。`Wants` 不参与关闭顺序。
+  仍处于活动状态或资源未收尾的 Unit 计入 `shutdown_unresolved`；最终资源收集成功但
+  `cleanup_pending` 仍无法清除的 Unit 也计入，不把“资源消失但清理债未销账”报告成干净关闭。
+  Manager 以退出码 **4** 退出。`Wants` 不参与关闭顺序。
 - 运行期退出由事件循环对具体 pid 做 `waitpid`（主进程、钩子、forking 收养者分别回收），
   不使用全局 `waitpid(-1)`，避免抢走异步钩子的退出状态。
 

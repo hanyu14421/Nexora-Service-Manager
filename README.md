@@ -255,13 +255,15 @@ name=demo state=RUNNING desired=RUNNING gen=3 type=simple policy=on-failure rest
 ## IPC 协议
 
 - 传输：Unix domain `SOCK_STREAM`，单连接单请求，服务端处理完即关闭连接。
-- 请求帧：`NXIP/1 <op> <unit|-> <timeout_ms>\n`，行上限 256 字节。
+- 请求帧：`NXIP/1 <op> <unit|-> <timeout_ms>\n`，行上限 1024 字节。
 - 响应帧：成功 `NXIP/1 OK <payload>\n`，失败 `NXIP/1 ERR <code> <message>\n`，单行，
   缓冲上限 1024 字节；解析器拒绝超容量内容、无行结束符以及首帧之后的任何尾随字节。
 - 操作：`ping / version / status / start / stop / restart / reload / reset / daemon-reload / list`。
 - 错误码：`OK / BAD_REQUEST / UNSUPPORTED / TIMEOUT / PERMISSION / MANAGER / CONNECT /
   PROTOCOL / IO / BUSY`。
 - 权限：`SO_PEERCRED` 取 uid，仅允许与 Manager 同 uid 或 uid 0；socket 文件 `0600`。
+- 启动恢复：若 socket 路径上已有残留 inode，只有它是当前 uid 的 Unix socket 且连接被拒绝时
+  才回收；仍能接受连接的 socket 视为另一个存活 Manager，启动失败而不 unlink。
 - 状态一致性：请求只经 `nx_manager_handle_request` → 编排层 → 状态机/驱动，任何路径都
   不能直接写 `nx_service`；请求失败、半帧断连不会触发状态转换。
 

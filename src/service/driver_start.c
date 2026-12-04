@@ -125,7 +125,12 @@ static bool nx_start_complete_ok(nx_service_instance *instance)
     return true;
 }
 
-static bool nx_start_ready(nx_service_instance *instance)
+/* Commit the start only after every readiness gate, including ExecStartPost,
+ * has succeeded. In particular, START_COMPLETE must not turn the operation
+ * terminal while a post hook can still fail it: nx_operation_fail() rejects a
+ * terminal operation, which would leave FAILED service state paired with a
+ * "completed" operation. */
+static bool nx_start_finish(nx_service_instance *instance)
 {
     if (nx_driver_step(instance, NX_PHASE_START_COMPLETE) != NX_STATUS_OK) {
         /* The phase bookkeeping refused the completion; treating the service as
@@ -133,19 +138,24 @@ static bool nx_start_ready(nx_service_instance *instance)
         return nx_start_fail(instance, NX_EVENT_START_FAILED, 0,
                              NX_ERR_ILLEGAL_PHASE);
     }
+    if (nx_driver_raise(instance, NX_EVENT_READY_CONFIRMED, 0) != NX_STATUS_OK) {
+        return nx_start_fail(instance, NX_EVENT_START_FAILED, 0, NX_ERR_ILLEGAL_TRANSITION);
+    }
+    return nx_start_complete_ok(instance);
+}
+
+static bool nx_start_ready(nx_service_instance *instance)
+{
     if (instance->start_params.exec_start_post != nullptr) {
         if (nx_driver_hook_begin(instance, instance->start_params.exec_start_post,
-                          instance->start_params.ready_timeout_ms, NX_JS_POST_HOOK) !=
-            NX_STATUS_OK) {
+                                 instance->start_params.ready_timeout_ms,
+                                 NX_JS_POST_HOOK) != NX_STATUS_OK) {
             return nx_start_fail(instance, NX_EVENT_START_FAILED, instance->job_code,
                                  NX_ERR_EXEC_FAILED);
         }
         return false;
     }
-    if (nx_driver_raise(instance, NX_EVENT_READY_CONFIRMED, 0) != NX_STATUS_OK) {
-        return nx_start_fail(instance, NX_EVENT_START_FAILED, 0, NX_ERR_ILLEGAL_TRANSITION);
-    }
-    return nx_start_complete_ok(instance);
+    return nx_start_finish(instance);
 }
 
 nx_status nx_service_instance_start_begin(nx_service_instance *instance,
@@ -296,11 +306,11 @@ bool nx_service_instance_start_step(nx_service_instance *instance)
                                  NX_ERR_NO_SUCH_PROCESS);
         }
         if (nx_driver_now_ms() >= (int64_t)instance->job_deadline_ms) {
-            nx_driver_cleanup_process(instance);
-            instance->job_deadline_ms = (uint64_t)nx_driver_now_ms() + NX_DRIVER_KILL_GRACE_MS;
-            instance->job_stage = NX_JS_CLEANUP;
-            instance->job_status = NX_ERR_TIMEOUT;
-            return false;
+            /* A notify start that never confirms readiness is a start timeout,
+             * not a silent transition to idle. Route it through the shared
+             * failure path so the operation is marked failed and the service
+             * leaves STARTING instead of remaining there with no pending job. */
+            return nx_start_fail(instance, NX_EVENT_START_TIMEOUT, 0, NX_ERR_TIMEOUT);
         }
         return false;
     case NX_JS_FORK_CHILD: {
@@ -319,7 +329,11 @@ bool nx_service_instance_start_step(nx_service_instance *instance)
         if (status != NX_STATUS_OK || reap != NX_REAP_EXITED || code != 0) {
             return nx_start_fail(instance, NX_EVENT_START_FAILED, code, NX_ERR_EXEC_FAILED);
         }
-        instance->job_deadline_ms = (uint64_t)nx_driver_now_ms() + NX_DRIVER_PIDFILE_GRACE_MS;
+        instance->job_deadline_ms =
+            (uint64_t)nx_driver_now_ms() +
+            (uint64_t)(instance->start_params.ready_timeout_ms > 0
+                           ? instance->start_params.ready_timeout_ms
+                           : NX_DRIVER_DEFAULT_EXEC_TIMEOUT_MS);
         instance->job_stage = NX_JS_FORK_PIDFILE;
         return false;
     }
@@ -338,8 +352,7 @@ bool nx_service_instance_start_step(nx_service_instance *instance)
             return nx_start_ready(instance);
         }
         if (nx_driver_now_ms() >= (int64_t)instance->job_deadline_ms) {
-            return nx_start_fail(instance, NX_EVENT_START_FAILED,
-                                 (int32_t)NX_ERR_INVALID_ARGUMENT, NX_ERR_INVALID_ARGUMENT);
+            return nx_start_fail(instance, NX_EVENT_START_TIMEOUT, 0, NX_ERR_TIMEOUT);
         }
         return false;
     }
@@ -391,10 +404,7 @@ bool nx_service_instance_start_step(nx_service_instance *instance)
             }
             return nx_start_fail(instance, NX_EVENT_START_FAILED, instance->job_code, hook);
         }
-        if (nx_driver_raise(instance, NX_EVENT_READY_CONFIRMED, 0) != NX_STATUS_OK) {
-            return nx_start_fail(instance, NX_EVENT_START_FAILED, 0, NX_ERR_ILLEGAL_TRANSITION);
-        }
-        return nx_start_complete_ok(instance);
+        return nx_start_finish(instance);
     }
     case NX_JS_CLEANUP:
         nx_driver_poll_main(instance);

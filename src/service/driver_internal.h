@@ -10,7 +10,6 @@
 #define NX_DRIVER_DEFAULT_EXEC_TIMEOUT_MS 60000
 #define NX_DRIVER_KILL_GRACE_MS 500
 #define NX_DRIVER_TERM_GRACE_MS 100
-#define NX_DRIVER_PIDFILE_GRACE_MS 500
 /* Readiness for Type=simple without TimeoutStartSec: a child that has not yet
  * had a chance to run is not evidence of a successful start. One probe window
  * separates "alive" from "did not immediately fail". */

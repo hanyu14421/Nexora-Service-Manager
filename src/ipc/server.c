@@ -44,6 +44,41 @@ static int64_t nx_now_ms(void)
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+/* A manager crash leaves the socket inode behind, so a blind bind() would make
+ * every later start fail until an operator removes it. Reclaim it only when it
+ * is a socket owned by this user and no live peer answers: a socket that still
+ * accepts connections belongs to another manager and must not be unlinked. */
+static nx_ipc_code nx_reclaim_stale_socket(const char *path,
+                                           const struct sockaddr_un *addr)
+{
+    struct stat st;
+    if (lstat(path, &st) != 0) {
+        return errno == ENOENT ? NX_IPC_OK : NX_IPC_ERR_IO;
+    }
+    if (!S_ISSOCK(st.st_mode) || st.st_uid != geteuid()) {
+        return NX_IPC_ERR_IO;
+    }
+
+    const int probe = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (probe < 0) {
+        return NX_IPC_ERR_IO;
+    }
+    errno = 0;
+    const int connected = connect(probe, (const struct sockaddr *)addr, sizeof *addr);
+    const int connect_errno = errno;
+    (void)close(probe);
+    if (connected == 0 || connect_errno == EINPROGRESS) {
+        return NX_IPC_ERR_IO;
+    }
+    if (connect_errno != ECONNREFUSED && connect_errno != ENOENT) {
+        return NX_IPC_ERR_IO;
+    }
+    if (unlink(path) != 0 && errno != ENOENT) {
+        return NX_IPC_ERR_IO;
+    }
+    return NX_IPC_OK;
+}
+
 nx_ipc_code nx_ipc_server_open(nx_ipc_server *server, const char *socket_path)
 {
     if (server == nullptr || socket_path == nullptr || socket_path[0] == '\0') {
@@ -75,6 +110,12 @@ nx_ipc_code nx_ipc_server_open(nx_ipc_server *server, const char *socket_path)
     memset(&addr, 0, sizeof addr);
     addr.sun_family = AF_UNIX;
     memcpy(addr.sun_path, socket_path, strlen(socket_path) + 1);
+
+    const nx_ipc_code prepared = nx_reclaim_stale_socket(socket_path, &addr);
+    if (prepared != NX_IPC_OK) {
+        (void)close(fd);
+        return prepared;
+    }
 
     if (bind(fd, (const struct sockaddr *)&addr, sizeof addr) != 0) {
         (void)close(fd);

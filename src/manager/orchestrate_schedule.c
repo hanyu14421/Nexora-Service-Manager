@@ -347,11 +347,11 @@ static bool nx_has_active_dependents(nx_manager_control *control, nx_unit *unit)
         if (other == unit || !nx_orch_dep_active(other)) {
             continue;
         }
-        /* Dependents that are already going down (and will come back after
-         * this unit restarted) must not pin the unit's stop forever. */
-        if (other->stop_intent || other->restart_intent) {
-            continue;
-        }
+        /* A dependent that has merely been marked for stop/restart is not gone
+         * yet. Skipping it here would let the dependency enter STOPPING while
+         * its dependent is still alive, violating the reverse-Requires order.
+         * Only a unit that has actually left the active states stops pinning
+         * its dependency. */
         for (int r = 0; r < other->definition.requires_count; ++r) {
             if (strcmp(other->definition.requires_names[r], unit->definition.name) == 0) {
                 return true;
@@ -460,6 +460,16 @@ void nx_orch_run_jobs(nx_manager_control *control)
     nx_schedule_starts(control);
     nx_schedule_stops(control);
     nx_step_jobs(control);
+
+    /* Reverse-Requires shutdown is wave-based. A dependent that finishes
+     * synchronously (no process left) unblocks its dependency in the same
+     * pump; without re-running the scheduler here the second wave would wait
+     * for an unrelated external tick. Bounded by unit count, and a still-active
+     * dependent simply leaves the next wave queued. */
+    for (unsigned pass = 0; pass < control->registry.count; ++pass) {
+        nx_schedule_stops(control);
+        nx_step_jobs(control);
+    }
     nx_orch_refresh_wants_receipts(control);
 }
 

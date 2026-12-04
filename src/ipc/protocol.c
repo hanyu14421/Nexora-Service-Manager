@@ -202,10 +202,11 @@ nx_ipc_code nx_ipc_parse_request(const char *line, size_t length, nx_ipc_request
     }
 
     const bool unit_required = parsed.op == NX_IPC_OP_START || parsed.op == NX_IPC_OP_STOP ||
-                              parsed.op == NX_IPC_OP_RESTART || parsed.op == NX_IPC_OP_RESET ||
-                              parsed.op == NX_IPC_OP_INSPECT || parsed.op == NX_IPC_OP_TRY_RESTART ||
-                              parsed.op == NX_IPC_OP_DEPENDENCIES || parsed.op == NX_IPC_OP_ENABLE ||
-                              parsed.op == NX_IPC_OP_DISABLE || parsed.op == NX_IPC_OP_IS_ENABLED;
+                              parsed.op == NX_IPC_OP_RESTART || parsed.op == NX_IPC_OP_RELOAD ||
+                              parsed.op == NX_IPC_OP_RESET || parsed.op == NX_IPC_OP_INSPECT ||
+                              parsed.op == NX_IPC_OP_TRY_RESTART || parsed.op == NX_IPC_OP_DEPENDENCIES ||
+                              parsed.op == NX_IPC_OP_ENABLE || parsed.op == NX_IPC_OP_DISABLE ||
+                              parsed.op == NX_IPC_OP_IS_ENABLED;
     if (parsed.unit[0] == '\0') {
         if (unit_required) {
             return NX_IPC_ERR_BAD_REQUEST;
