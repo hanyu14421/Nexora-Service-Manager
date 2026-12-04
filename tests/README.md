@@ -117,7 +117,7 @@ must remain in the suite and the branch CI must execute it.
 | IPC descriptor setup ignores fcntl errors | Listener creation must fail and close the socket if required flags cannot be installed; accepted clients must be closed and excluded from pending work if setup fails | Real Unix-socket server test with linker-wrapped fcntl | Closed on this branch; both listener failure and accepted-client non-admission are injected and asserted |
 | Process starttime check followed by kill(pid) | Identity validation and signaling must not target a reused PID; prefer pidfd where supported and explicitly test the fallback contract | Real process test + capability-gated kernel test | Open audit item; not claimed fixed |
 | Recursive stop-closure mutation can fail after partially marking dependents | A graph-valid 10-Unit Requires chain exceeds the Manager's depth-8 stop-closure limit; rejected STOP and RESTART must preserve complete service state, operation, generation, intents, and reconnect metadata | Deterministic white-box Manager test `test-manager-stop-plan`; a real-Manager scenario is unreachable because start rejects the chain before it can become RUNNING | Fixed in code; white-box regression added; current branch CI must validate |
-| Root-only generation preflight can accept a lifecycle request whose dependent cannot complete its operation | START preflights every stopped dependency; STOP preflights every unit that will begin STOP; RESTART preflights STOP+START budget for every reconnecting RUNNING Unit | Dedicated Manager generation-budget executable (white-box; UINT64 exhaustion is not practical to reach through public Manager APIs) | Fixed in code; three dependent-closure boundary regressions added; current branch CI must validate |
+| Root-only generation preflight can accept a lifecycle request whose dependent cannot complete its operation | START preflights every stopped dependency; STOP preflights every unit that will begin STOP; RESTART preflights STOP+START for reconnecting RUNNING dependents and START for already-STOPPING dependents with a queued restart | Dedicated Manager generation-budget executable (white-box; UINT64 exhaustion is not practical to reach through public Manager APIs) | Fixed in code; four dependent-closure boundary regressions added; current branch CI must validate |
 
 The IPC parser's numeric timeout overflow suspicion was rechecked and withdrawn: the parser
 returns as soon as the accumulated value exceeds the 60,000 ms bound, well before a long
@@ -132,7 +132,7 @@ and injected listener/client fcntl plus socket chmod failures. Production now pr
 budgets across start, stop, and restart closures, and treats descriptor flags and restrictive socket
 permissions as mandatory. Stop-plan depth-overflow atomicity is tested white-box because its
 required pre-state is unreachable through the real Manager. pidfd/PID-reuse protection and delayed
-old-generation Manager/OS races remain open. The branch's own CI is the authority for build and
+old-generation Manager/OS races remain open. A RESTART request received while the root is already STOPPING still needs an explicit dependent-closure policy/test. The branch's own CI is the authority for build and
 runtime verification; no test is claimed green until its latest branch run confirms it.
 
 ## Execution
