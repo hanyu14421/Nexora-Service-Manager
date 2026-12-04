@@ -5,4 +5,4 @@ After=shutdown-base
 [Service]
 Type=simple
 ExecStart=/bin/sleep 30
-ExecStop=/bin/sh @NX_TEST_ROOT@/dependent-stop.sh
+ExecStop=/bin/sh @NX_TEST_ROOT@/units/dependent-stop.sh
