@@ -62,6 +62,7 @@ test_ipc_server = executable(
   'test-ipc-server',
   'test_ipc_server.c',
   dependencies: [nx_ipc_dep],
+  link_args: ['-Wl,--wrap=fcntl'],
 )
 
 test_ipc_lifecycle = executable(
