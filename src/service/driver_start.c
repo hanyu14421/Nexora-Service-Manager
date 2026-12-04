@@ -15,6 +15,10 @@
 void nx_driver_job_bind(nx_service_instance *instance)
 {
     instance->job_generation = instance->operation.generation;
+    /* A new job edge starts with a clean result. In particular this clears a
+     * stale-generation marker left by the previous operation's fence. */
+    instance->job_status = NX_STATUS_OK;
+    instance->job_code = 0;
 }
 
 bool nx_driver_job_drop_if_stale(nx_service_instance *instance)
@@ -29,6 +33,17 @@ bool nx_driver_job_drop_if_stale(nx_service_instance *instance)
     instance->job_status = NX_ERR_STALE_GENERATION;
     instance->job_code = 0;
     return true;
+}
+
+bool nx_service_instance_job_pending(const nx_service_instance *instance)
+{
+    return instance != nullptr && instance->job_stage != NX_JOB_IDLE;
+}
+
+bool nx_service_instance_owns_resources(const nx_service_instance *instance)
+{
+    return instance != nullptr &&
+           (instance->has_process || instance->hook_active || instance->pgid > 0);
 }
 
 nx_status nx_driver_operation_finish(nx_service_instance *instance, nx_status status,
@@ -120,6 +135,7 @@ static bool nx_start_fail(nx_service_instance *instance, nx_service_event event,
         } else {
             (void)nx_runtime_signal(&instance->process, SIGTERM);
         }
+        nx_driver_job_bind(instance);
         instance->job_deadline_ms = (uint64_t)nx_driver_now_ms() + NX_DRIVER_TERM_GRACE_MS;
         instance->job_stage = NX_JS_CLEANUP;
         instance->job_status = status;
@@ -266,6 +282,16 @@ bool nx_service_instance_start_step(nx_service_instance *instance)
 {
     if (instance == nullptr || instance->service == nullptr) {
         return true;
+    }
+    if (instance->operation.kind == NX_OP_KIND_START &&
+        instance->job_stage == NX_JOB_IDLE &&
+        instance->job_status == NX_ERR_STALE_GENERATION &&
+        !nx_operation_is_terminal(&instance->operation)) {
+        /* The fence dropped the old job edge on the previous step. There is no
+         * live job left that could publish START_COMPLETE, so settle the
+         * operation as failed instead of leaving STARTING pending forever. */
+        return nx_start_fail(instance, NX_EVENT_START_FAILED,
+                             NX_ERR_STALE_GENERATION, NX_ERR_STALE_GENERATION);
     }
     if (nx_driver_job_drop_if_stale(instance)) {
         return true;
@@ -523,7 +549,24 @@ nx_status nx_service_instance_reload_begin(nx_service_instance *instance,
 
 bool nx_service_instance_reload_step(nx_service_instance *instance)
 {
-    if (instance == nullptr || instance->job_stage != NX_JS_RELOAD) {
+    if (instance == nullptr) {
+        return true;
+    }
+    if (instance->operation.kind == NX_OP_KIND_RELOAD &&
+        instance->job_stage == NX_JOB_IDLE &&
+        instance->job_status == NX_ERR_STALE_GENERATION &&
+        !nx_operation_is_terminal(&instance->operation)) {
+        /* The reload job edge was fenced off; no hook completion can close the
+         * operation. Cancel the orphan hook and record a failed reload instead
+         * of reporting pending=reload forever. */
+        if (instance->hook_active) {
+            (void)nx_runtime_signal(&instance->hook, SIGKILL);
+        }
+        (void)nx_operation_fail(&instance->operation);
+        instance->reload_result = 3;
+        return true;
+    }
+    if (instance->job_stage != NX_JS_RELOAD) {
         return true;
     }
     if (nx_driver_job_drop_if_stale(instance)) {

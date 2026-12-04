@@ -44,6 +44,11 @@
 `static_assert` 锁定为 21 条事件规则；只读判定入口 `nx_service_transition_check` 与
 `nx_service_apply` 共用同一套守卫选择逻辑，只返回结果、不改服务状态。
 
+每条规则同时声明自己的 `action`，副作用由动作执行，不再由事件名在表外推断。例如
+`STOPPING + START_REQUESTED` 显式使用 `START_QUEUE_RESTART`，`FAILED + START_REQUESTED`
+显式使用 `START_QUEUE_CLEANUP`。新增规则必须同时给出目标状态、守卫和动作；动作与失败事件
+不匹配时表选择直接返回 `NX_ERR_INVALID_ARGUMENT`，避免“表改了、副作用没改”的半更新。
+
 副作用：START 置 `desired=RUNNING`；STOP 置 `desired=STOPPED`；从 STOPPING 收到的 START
 只记录重启意图；从 FAILED 收到、且清理尚未完成的 START 只记录 `start_after_cleanup` 排队意图；
 STOP_COMPLETED 清失败信息与 `cleanup_pending`；失败事件写
@@ -75,6 +80,11 @@ STOP_COMPLETED 清失败信息与 `cleanup_pending`；失败事件写
   它是否等于当前 operation 代次；不相等说明这是旧操作遗留的异步完成，直接丢弃该 job 边（不改变
   service、不推进新 operation），因此迟到的退出/钩子/job 完成不会把新代次误推成 `RUNNING` 或
   `STOPPED`。
+  丢弃后该 operation 已经没有活 job 边可发布完成事件，下一次步进会收束而不是永久挂起：
+  START 以 `FAILED(START)`（`failure_code=NX_ERR_STALE_GENERATION`）进入清理；STOP 以
+  `FAILED(STOP_CLEANUP)` 保留剩余资源债；RELOAD 把 operation 置为失败、`reload=failed`，Unit
+  仍是 `RUNNING`，未回收的 reload 钩子交给清理。新 job 绑定时会清空上一次的 stale 标记，
+  不会把标记带进后续操作。
 - 复合请求按完整预算预检：`RUNNING/STARTING` 的 `restart` 需要 STOP 和 START 两个代次，
   `STOPPING` 的排队 restart 需要后续 START 一个代次，`STOPPED/FAILED` 的 start 需要一个代次。
   预算不足时在任何 intent、`desired`、依赖者状态或重连标记变更之前返回

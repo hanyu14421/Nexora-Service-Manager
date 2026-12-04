@@ -208,11 +208,6 @@ bool nx_driver_hook_failure_finished(nx_service_instance *instance)
     return true;
 }
 
-bool nx_service_instance_job_pending(const nx_service_instance *instance)
-{
-    return instance != nullptr && instance->job_stage != NX_JOB_IDLE;
-}
-
 bool nx_service_instance_start_post_active(const nx_service_instance *instance)
 {
     return instance != nullptr && instance->service != nullptr &&
@@ -235,12 +230,6 @@ nx_status nx_service_instance_hook_cleanup_step(nx_service_instance *instance)
         return NX_ERR_CLEANUP_PENDING;
     }
     return NX_STATUS_OK;
-}
-
-bool nx_service_instance_owns_resources(const nx_service_instance *instance)
-{
-    return instance != nullptr &&
-           (instance->has_process || instance->hook_active || instance->pgid > 0);
 }
 
 /* KillMode=none means the stop timeout must not turn into a Manager-issued
@@ -516,6 +505,15 @@ bool nx_service_instance_stop_step(nx_service_instance *instance)
 {
     if (instance == nullptr || instance->service == nullptr) {
         return true;
+    }
+    if (instance->operation.kind == NX_OP_KIND_STOP &&
+        instance->job_stage == NX_JOB_IDLE &&
+        instance->job_status == NX_ERR_STALE_GENERATION &&
+        !nx_operation_is_terminal(&instance->operation)) {
+        /* A stale job was fenced off on the previous step. No live edge can
+         * publish STOP_COMPLETE now, so fail the stop and hand the still-owned
+         * resources to the cleanup progression. */
+        return nx_stop_fail(instance, NX_ERR_STALE_GENERATION);
     }
     if (nx_driver_job_drop_if_stale(instance)) {
         return true;
