@@ -1,0 +1,8 @@
+[Unit]
+Description=Shutdown dependent
+Requires=shutdown-base
+After=shutdown-base
+[Service]
+Type=simple
+ExecStart=/bin/sleep 30
+ExecStop=/bin/sh @NX_TEST_ROOT@/dependent-stop.sh
