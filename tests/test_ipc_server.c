@@ -20,12 +20,17 @@
 
 #include "test_util.h"
 
-static bool fail_next_setfd;
+static int fail_next_fcntl_command = -1;
 static bool fail_next_chmod;
 
 int __real_fcntl(int fd, int command, ...);
 int __wrap_fcntl(int fd, int command, ...)
 {
+    if (command == fail_next_fcntl_command) {
+        fail_next_fcntl_command = -1;
+        errno = EIO;
+        return -1;
+    }
     if (command == F_GETFD || command == F_GETFL) {
         return __real_fcntl(fd, command);
     }
@@ -34,12 +39,6 @@ int __wrap_fcntl(int fd, int command, ...)
     va_start(args, command);
     const int argument = va_arg(args, int);
     va_end(args);
-
-    if (fail_next_setfd && command == F_SETFD) {
-        fail_next_setfd = false;
-        errno = EIO;
-        return -1;
-    }
     return __real_fcntl(fd, command, argument);
 }
 
@@ -399,10 +398,13 @@ static void test_server_descriptor_flag_failures_are_fatal(void)
     (void)snprintf(path, sizeof path, "%s/control.sock", root);
 
     nx_ipc_server server = {.fd = -1};
-    fail_next_setfd = true;
-    NX_CHECK(nx_ipc_server_open(&server, path) == NX_IPC_ERR_IO);
-    NX_CHECK(server.fd == -1);
-    NX_CHECK(access(path, F_OK) != 0);
+    const int failing_commands[] = {F_GETFD, F_SETFD, F_GETFL, F_SETFL};
+    for (size_t i = 0; i < sizeof failing_commands / sizeof failing_commands[0]; ++i) {
+        fail_next_fcntl_command = failing_commands[i];
+        NX_CHECK(nx_ipc_server_open(&server, path) == NX_IPC_ERR_IO);
+        NX_CHECK(server.fd == -1);
+        NX_CHECK(access(path, F_OK) != 0);
+    }
 
     fail_next_chmod = true;
     NX_CHECK(nx_ipc_server_open(&server, path) == NX_IPC_ERR_IO);
@@ -412,7 +414,7 @@ static void test_server_descriptor_flag_failures_are_fatal(void)
     NX_CHECK(nx_ipc_server_open(&server, path) == NX_IPC_OK);
     const int client = connect_socket(path);
     NX_CHECK(client >= 0);
-    fail_next_setfd = true;
+    fail_next_fcntl_command = F_SETFL;
 
     int calls = 0;
     int handled = 0;
