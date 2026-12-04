@@ -6,6 +6,8 @@
 #include <nx/control.h>
 #include <nx/instance.h>
 
+#include "support/fake_runtime.h"
+
 #include "test_util.h"
 
 static void add_unit(nx_manager_control *control, const char *name)
@@ -275,6 +277,10 @@ static void test_restart_preflights_queued_start_of_stopping_dependent(void)
  * a spent generation on the already-failed dependency is irrelevant. */
 static void test_failed_required_dependency_does_not_consume_start_budget(void)
 {
+    /* The fake runtime keeps a process table across Manager controls. A prior
+     * test's spawned child would otherwise leak into this fixture and change
+     * the observed state immediately after start. */
+    nx_fake_runtime_reset();
     nx_manager_control control;
     nx_manager_control_init(&control);
     add_unit(&control, "dependency");
@@ -304,6 +310,7 @@ static void test_failed_required_dependency_does_not_consume_start_budget(void)
  * consumer's START; the optional start attempt may fail independently. */
 static void test_exhausted_optional_dependency_does_not_block_consumer(void)
 {
+    nx_fake_runtime_reset();
     nx_manager_control control;
     nx_manager_control_init(&control);
     add_unit(&control, "optional");
