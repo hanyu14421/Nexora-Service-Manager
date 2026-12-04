@@ -83,8 +83,7 @@ notify socket，`NX_NOTIFY_DIR` 指定 notify 目录（不可写则回落），`
   当前 Manager 收到 `SIGTERM` 会按停止流程停掉已加载的活动 Unit，但不做全系统进程广播。
 - cgroup 资源记账与限制（`MemoryMax`、CPU 权重、`AllowedCPUs`）；当前只做归属与整组终止，
   且 attach 与进程退出存在竞态（见下方已知限制）。
-- Socket / Timer / Path 等其它 Unit 类型；`Type=notify-reload`；多条 `ExecStartPre`；
-  `Wants` 失败的结构化回执。
+- Socket / Timer / Path 等其它 Unit 类型；`Type=notify-reload`；多条 `ExecStartPre`。
 - 二进制 Journal 格式、审计回放、转换历史、operation ID。
 - `PartOf/BindsTo`、Timer/Socket Unit。
 - `daemon-reload` 的增量 diff 输出、Unit 改名/依赖重排后的运行中实例迁移。

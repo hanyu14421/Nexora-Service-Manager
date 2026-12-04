@@ -206,12 +206,17 @@ static const char *nx_pending_view(const nx_unit *unit)
     return "none";
 }
 
+static const char *nx_wants_failed_view(const nx_unit *unit)
+{
+    return unit->wants_failed[0] != '\0' ? unit->wants_failed : "-";
+}
+
 static void nx_status_payload(const nx_unit *unit, char *payload, size_t cap)
 {
     if (unit->service.current == NX_SERVICE_FAILED) {
         (void)snprintf(payload, cap,
                        "name=%s state=%s desired=%s stage=%s gen=%llu type=%s policy=%s restarts=%u"
-                       " active=%s sub=%s result=%s pending=%s reload=%s degraded=%s",
+                       " active=%s sub=%s result=%s pending=%s reload=%s degraded=%s wants_failed=%s",
                        unit->definition.name,
                        nx_service_state_name(unit->service.current),
                        nx_service_desired_name(unit->service.desired),
@@ -221,12 +226,13 @@ static void nx_status_payload(const nx_unit *unit, char *payload, size_t cap)
                        nx_restart_policy_name(unit->definition.restart_policy),
                        unit->auto_restarts,
                        nx_active_view(unit), nx_sub_view(unit), nx_result_view(unit),
-                       nx_pending_view(unit), nx_reload_view(unit), nx_degraded_view(unit));
+                       nx_pending_view(unit), nx_reload_view(unit), nx_degraded_view(unit),
+                       nx_wants_failed_view(unit));
         return;
     }
     (void)snprintf(payload, cap,
                    "name=%s state=%s desired=%s gen=%llu type=%s policy=%s restarts=%u"
-                   " active=%s sub=%s result=%s pending=%s reload=%s degraded=%s",
+                   " active=%s sub=%s result=%s pending=%s reload=%s degraded=%s wants_failed=%s",
                    unit->definition.name,
                    nx_service_state_name(unit->service.current),
                    nx_service_desired_name(unit->service.desired),
@@ -235,7 +241,8 @@ static void nx_status_payload(const nx_unit *unit, char *payload, size_t cap)
                    nx_restart_policy_name(unit->definition.restart_policy),
                    unit->auto_restarts,
                    nx_active_view(unit), nx_sub_view(unit), nx_result_view(unit),
-                   nx_pending_view(unit), nx_reload_view(unit), nx_degraded_view(unit));
+                   nx_pending_view(unit), nx_reload_view(unit), nx_degraded_view(unit),
+                       nx_wants_failed_view(unit));
 }
 
 static nx_ipc_response nx_operation_result(const nx_unit *unit, nx_status status,
@@ -435,7 +442,7 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
                        "name=%s state=%s desired=%s gen=%llu op=%s phase=%s type=%s "
                        "policy=%s restarts=%u/%d pid=%d pgid=%d hasproc=%d "
                        "cleanup=%d stage=%s code=%d cgroup=%s notify=%s active=%s sub=%s "
-                       "result=%s reload=%s degraded=%s",
+                       "result=%s reload=%s degraded=%s wants_failed=%s",
                        unit->definition.name, nx_service_state_name(unit->service.current),
                        nx_service_desired_name(unit->service.desired),
                        (unsigned long long)unit->instance.operation.generation,
@@ -452,7 +459,8 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
                        unit->cgroup_path[0] != '\0' ? unit->cgroup_path : "-",
                        unit->notify_path[0] != '\0' ? unit->notify_path : "-",
                        nx_active_view(unit), nx_sub_view(unit), nx_result_view(unit),
-                       nx_reload_view(unit), nx_degraded_view(unit));
+                       nx_reload_view(unit), nx_degraded_view(unit),
+                       nx_wants_failed_view(unit));
         return nx_ok(payload);
     }
 

@@ -38,6 +38,7 @@ nx_status nx_orch_note_start_request(nx_unit *unit);
 nx_status nx_orch_build_stop_plan(nx_manager_control *control, nx_unit *unit,
                                  bool reconnect, nx_stop_plan *plan);
 void nx_orch_apply_stop_plan(nx_stop_plan *plan, bool reconnect);
+void nx_orch_refresh_wants_receipts(nx_manager_control *control);
 void nx_orch_run_jobs(nx_manager_control *control);
 
 void nx_orch_detect_exit(nx_unit *unit);

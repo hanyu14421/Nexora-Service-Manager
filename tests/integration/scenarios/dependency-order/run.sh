@@ -19,10 +19,27 @@ expect_state() {
     return 1
 }
 
+expect_field() {
+    unit=$1
+    field=$2
+    i=0
+    while [ "$i" -lt 100 ]; do
+        if ctl status "$unit" | grep "$field" >/dev/null; then
+            return 0
+        fi
+        i=$((i + 1))
+        sleep 0.1
+    done
+    echo "$unit did not report $field" >&2
+    ctl status "$unit" >&2
+    return 1
+}
+
 ctl start app
 expect_state base RUNNING
 expect_state optional FAILED
 expect_state app RUNNING
+expect_field app "wants_failed=optional"
 ctl start worker
 expect_state worker RUNNING
 ctl is-active app >/dev/null
