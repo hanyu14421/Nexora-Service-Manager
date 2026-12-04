@@ -173,39 +173,39 @@ nx_ipc_code nx_ipc_parse_request(const char *line, size_t length, nx_ipc_request
 
     const char *cursor = buffer;
     char token[NX_IPC_UNIT_MAX];
+    nx_ipc_request parsed = {0};
 
     if (!nx_next_token(&cursor, token, sizeof token) ||
         strcmp(token, NX_IPC_VERSION_TOKEN) != 0) {
         return NX_IPC_ERR_BAD_REQUEST;
     }
 
-    nx_ipc_op op = NX_IPC_OP_PING;
-    if (!nx_next_token(&cursor, token, sizeof token) || !nx_parse_op(token, &op)) {
+    if (!nx_next_token(&cursor, token, sizeof token) || !nx_parse_op(token, &parsed.op)) {
         return NX_IPC_ERR_BAD_REQUEST;
     }
 
-    if (!nx_next_token(&cursor, out->unit, NX_IPC_UNIT_MAX)) {
+    if (!nx_next_token(&cursor, parsed.unit, sizeof parsed.unit)) {
         return NX_IPC_ERR_BAD_REQUEST;
     }
-    if (strcmp(out->unit, "-") == 0) {
-        out->unit[0] = '\0';
+    if (strcmp(parsed.unit, "-") == 0) {
+        parsed.unit[0] = '\0';
     }
 
-    const bool unit_required = op == NX_IPC_OP_START || op == NX_IPC_OP_STOP ||
-                              op == NX_IPC_OP_RESTART || op == NX_IPC_OP_RESET ||
-                              op == NX_IPC_OP_INSPECT || op == NX_IPC_OP_TRY_RESTART ||
-                              op == NX_IPC_OP_DEPENDENCIES || op == NX_IPC_OP_ENABLE ||
-                              op == NX_IPC_OP_DISABLE || op == NX_IPC_OP_IS_ENABLED;
-    if (out->unit[0] == '\0') {
+    const bool unit_required = parsed.op == NX_IPC_OP_START || parsed.op == NX_IPC_OP_STOP ||
+                              parsed.op == NX_IPC_OP_RESTART || parsed.op == NX_IPC_OP_RESET ||
+                              parsed.op == NX_IPC_OP_INSPECT || parsed.op == NX_IPC_OP_TRY_RESTART ||
+                              parsed.op == NX_IPC_OP_DEPENDENCIES || parsed.op == NX_IPC_OP_ENABLE ||
+                              parsed.op == NX_IPC_OP_DISABLE || parsed.op == NX_IPC_OP_IS_ENABLED;
+    if (parsed.unit[0] == '\0') {
         if (unit_required) {
             return NX_IPC_ERR_BAD_REQUEST;
         }
-    } else if (!nx_unit_charset_ok(out->unit)) {
+    } else if (!nx_unit_charset_ok(parsed.unit)) {
         return NX_IPC_ERR_BAD_REQUEST;
     }
 
     if (!nx_next_token(&cursor, token, sizeof token) ||
-        !nx_parse_timeout(token, &out->timeout_ms)) {
+        !nx_parse_timeout(token, &parsed.timeout_ms)) {
         return NX_IPC_ERR_BAD_REQUEST;
     }
 
@@ -216,7 +216,7 @@ nx_ipc_code nx_ipc_parse_request(const char *line, size_t length, nx_ipc_request
         return NX_IPC_ERR_BAD_REQUEST;
     }
 
-    out->op = op;
+    *out = parsed;
     return NX_IPC_OK;
 }
 
