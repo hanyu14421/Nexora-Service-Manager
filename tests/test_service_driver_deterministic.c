@@ -6,6 +6,8 @@
 
 #include <nx/instance.h>
 
+#include "../src/service/driver_internal.h"
+
 #include "support/fake_runtime.h"
 #include "test_util.h"
 
@@ -578,6 +580,93 @@ static void test_notify_timeout_closes_job_and_fails_start(void)
     NX_CHECK(nx_service_invariant_holds(&service));
 }
 
+
+static void test_stale_start_job_generation_is_dropped(void)
+{
+    nx_service service;
+    nx_service_instance instance;
+    init_instance(&service, &instance);
+    const nx_start_params start = start_params(NX_SVC_TYPE_SIMPLE);
+    NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
+    const uint64_t generation = instance.operation.generation;
+    const nx_operation_phase phase = instance.operation.phase;
+    NX_CHECK(instance.job_generation == generation);
+    instance.job_generation = 0;
+    NX_CHECK(nx_service_instance_start_step(&instance));
+    NX_CHECK(service.current == NX_SERVICE_STARTING);
+    NX_CHECK(instance.operation.generation == generation);
+    NX_CHECK(instance.operation.phase == phase);
+    NX_CHECK(instance.operation.kind == NX_OP_KIND_START);
+    NX_CHECK(instance.has_process);
+    NX_CHECK(instance.job_stage == NX_JOB_IDLE);
+    NX_CHECK(instance.job_generation == 0);
+    NX_CHECK(instance.job_status == NX_ERR_STALE_GENERATION);
+    NX_CHECK(!nx_service_instance_job_pending(&instance));
+}
+
+static void test_stale_stop_job_generation_is_dropped(void)
+{
+    nx_service service;
+    nx_service_instance instance;
+    init_instance(&service, &instance);
+    const nx_start_params start = start_params(NX_SVC_TYPE_SIMPLE);
+    NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
+    NX_CHECK(drive_start(&instance));
+    const nx_stop_params stop = stop_params(NX_KILL_CONTROL_GROUP);
+    NX_CHECK(nx_service_instance_stop_begin(&instance, &stop) == NX_STATUS_OK);
+    const uint64_t generation = instance.operation.generation;
+    const nx_operation_phase phase = instance.operation.phase;
+    NX_CHECK(instance.job_generation == generation);
+    instance.job_generation = generation - 1;
+    NX_CHECK(nx_service_instance_stop_step(&instance));
+    NX_CHECK(service.current == NX_SERVICE_STOPPING);
+    NX_CHECK(instance.operation.generation == generation);
+    NX_CHECK(instance.operation.phase == phase);
+    NX_CHECK(instance.operation.kind == NX_OP_KIND_STOP);
+    NX_CHECK(instance.has_process);
+    NX_CHECK(instance.job_stage == NX_JOB_IDLE);
+    NX_CHECK(instance.job_generation == 0);
+    NX_CHECK(instance.job_status == NX_ERR_STALE_GENERATION);
+    NX_CHECK(!nx_service_instance_job_pending(&instance));
+}
+
+static void test_stale_reload_job_generation_is_dropped(void)
+{
+    nx_service service;
+    nx_service_instance instance;
+    init_instance(&service, &instance);
+    const nx_start_params start = start_params(NX_SVC_TYPE_SIMPLE);
+    const nx_stop_params stop = stop_params(NX_KILL_CONTROL_GROUP);
+    NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
+    NX_CHECK(drive_start(&instance));
+    NX_CHECK(nx_service_instance_stop_begin(&instance, &stop) == NX_STATUS_OK);
+    NX_CHECK(drive_stop(&instance));
+    NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
+    NX_CHECK(drive_start(&instance));
+    const uint64_t generation = instance.operation.generation;
+    NX_CHECK(generation >= 2);
+    const nx_reload_params reload = {
+        .exec_reload = &hook_command,
+        .timeout_ms = 100,
+    };
+    NX_CHECK(nx_service_instance_reload_begin(&instance, &reload) == NX_STATUS_OK);
+    const nx_operation_phase phase = instance.operation.phase;
+    const int reload_result = instance.reload_result;
+    NX_CHECK(instance.hook_active);
+    NX_CHECK(instance.job_generation == generation);
+    instance.job_generation = generation - 1;
+    NX_CHECK(nx_service_instance_reload_step(&instance));
+    NX_CHECK(service.current == NX_SERVICE_RUNNING);
+    NX_CHECK(instance.operation.generation == generation);
+    NX_CHECK(instance.operation.phase == phase);
+    NX_CHECK(instance.reload_result == reload_result);
+    NX_CHECK(instance.hook_active);
+    NX_CHECK(instance.job_stage == NX_JOB_IDLE);
+    NX_CHECK(instance.job_generation == 0);
+    NX_CHECK(instance.job_status == NX_ERR_STALE_GENERATION);
+    NX_CHECK(!nx_service_instance_job_pending(&instance));
+}
+
 int main(void)
 {
     test_simple_start_stop_is_deterministic();
@@ -594,6 +683,9 @@ int main(void)
     test_start_post_hook_failure_cleans_main_process();
     test_start_post_hook_success_commits_only_after_hook();
     test_notify_timeout_closes_job_and_fails_start();
+    test_stale_start_job_generation_is_dropped();
+    test_stale_stop_job_generation_is_dropped();
+    test_stale_reload_job_generation_is_dropped();
     test_notify_readiness_requires_expected_pid();
     test_stop_hook_failure_does_not_skip_cleanup();
     test_reload_does_not_advance_generation();
