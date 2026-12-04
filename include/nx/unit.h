@@ -143,7 +143,7 @@ nx_unit *nx_unit_find(nx_unit_registry *registry, const char *name);
 nx_status nx_unit_registry_validate_deps(nx_unit_registry *registry,
                                          char *error, size_t error_cap);
 
-void nx_unit_supervise(nx_unit *unit, uint64_t now_ms);
+void nx_unit_supervise(nx_unit_registry *registry, nx_unit *unit, uint64_t now_ms);
 
 nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *path,
                                     char *error, size_t error_cap);

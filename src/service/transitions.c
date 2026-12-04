@@ -152,7 +152,11 @@ static void nx_apply_side_effects(nx_service *svc, const nx_rule *rule,
     if (nx_event_is_failure(event)) {
         svc->failure_stage = nx_failure_stage_for(event);
         svc->failure_code = error_code;
-
+        /* A failed stop cannot honour a restart queued while the stop was in
+         * flight; leaving the flag set would describe a transition that will
+         * never happen and violate the state invariant. */
+        svc->restart_after_stop = false;
+        svc->start_after_cleanup = false;
         svc->cleanup_pending = true;
     }
 }
@@ -205,8 +209,16 @@ nx_status nx_service_apply(nx_service *svc, nx_service_event event, int32_t erro
         return checked;
     }
 
-    svc->current = rule->to;
-    nx_apply_side_effects(svc, rule, event, error_code);
-    svc->transition_count += 1;
+    /* Apply to a candidate and publish only after the postcondition holds.
+     * Callers use the state and intent flags as a fence, so a half-applied
+     * failure side effect would be worse than a rejected request. */
+    nx_service next = *svc;
+    next.current = rule->to;
+    nx_apply_side_effects(&next, rule, event, error_code);
+    next.transition_count = svc->transition_count + 1;
+    if (!nx_service_invariant_holds(&next)) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    *svc = next;
     return NX_STATUS_OK;
 }

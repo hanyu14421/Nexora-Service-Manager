@@ -45,7 +45,14 @@
 副作用：START 置 `desired=RUNNING`；STOP 置 `desired=STOPPED`；从 STOPPING 收到的 START
 只记录重启意图；从 FAILED 收到、且清理尚未完成的 START 只记录 `start_after_cleanup` 排队意图；
 STOP_COMPLETED 清失败信息与 `cleanup_pending`；失败事件写
-`failure_stage`/`failure_code` 并置 `cleanup_pending`。
+`failure_stage`/`failure_code` 并置 `cleanup_pending`，同时**取消** `restart_after_stop` 与
+`start_after_cleanup`——停止清理失败后，之前排队的重启不再自动发生，必须显式 `reset-failed`
+或新的 START 重新建立意图。
+
+`nx_service_apply` 是原子的：先把转换与副作用算到候选副本，校验
+`nx_service_invariant_holds` 通过后才整体发布；失败返回错误码，原状态一个字段都不改。不变量
+额外要求“无失败阶段则 `failure_code==0`”“`start_after_cleanup` 与 `restart_after_stop`
+不可同时为真”。
 
 ## 3. 操作仲裁
 
@@ -58,7 +65,9 @@ STOP_COMPLETED 清失败信息与 `cleanup_pending`；失败事件写
   预算不足时在任何 intent、`desired`、依赖者状态或重连标记变更之前返回
   `NX_ERR_ILLEGAL_TRANSITION`。
 - 成功终态（`START_COMPLETE/STOP_COMPLETE`）之后的迟到失败只返回 `NX_ERR_ILLEGAL_PHASE`，
-  不把已完成的操作改写成 `FAILED`。
+  不把已完成的操作改写成 `FAILED`。取消一次尚未完成的 START（例如 STOPPED 上残留的 START
+  job）只做一次 `SIGKILL` + 非阻塞 `reap` 尝试；未确认回收的子进程继续由实例持有，交给
+  cleanup 分步完成，取消路径本身不阻塞 Manager 事件循环。
 - 重复 START/RUNNING、重复 STOP/STOPPING 是幂等；冲突请求（STARTING 收到 STOP、
   STOPPING 收到 START/RESTART）按第 2 节表处理，不新开第二个操作。
 - 仲裁细则（P38 固化，集成测试锁定）：
@@ -101,6 +110,8 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
   超窗仍存活视为成功。
 - `oneshot`：退出码 0 且 `RemainAfterExit=yes` → RUNNING（无进程）；否则走完整停止相位回 STOPPED。
 - `forking`：父进程退出 0 后读 `PIDFile` 收养目标进程，目标进程不是 Manager 子进程。
+  PIDFile 必须是普通文件、非符号链接且非 world-writable；读取时用 `O_NOFOLLOW` 打开，
+  避免路径被替换成指向任意存活进程的 PID。
 - `notify`：只接受主进程 pid 的 `READY=1`；超时或来源不符 → FAILED。
 
 ## 5. 依赖模型（Nexora 自己的选择）
@@ -150,6 +161,10 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 - 发信号时若内核支持 `pidfd`（`capabilities` 显示 `pidfd=yes`），先 `pidfd_open` 固定进程，
   再校验 starttime，最后 `pidfd_send_signal`；校验与投递之间不再存在 PID 复用窗口。
   内核不支持时回退为校验后 `kill(pid)`。
+- 回收时 starttime 不匹配说明 PID 已被复用，原实例再也无法通过该句柄回收。`nx_runtime_reap`
+  仍返回 `NX_ERR_STALE_INSTANCE`（供需要区分身份的场景使用），但 Manager 的退出检测把
+  stale 视为“原进程已消失”，释放句柄，不会让服务永远停在幽灵 `RUNNING`；信号路径仍以
+  `NX_ERR_STALE_INSTANCE` 拒绝触碰复用后的陌生进程。
 - 非 forking 服务独立进程组，停止按组 TERM（`KillSignal`，默认 TERM）→ KILL；
   forking 收养进程只对单 PID 发信号，按 starttime 存活状态等待。
 - 可选 cgroup v2 归属（`NX_CGROUP_ROOT` 可覆盖），不能创建/attach 时回退进程组语义。
@@ -157,6 +172,11 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
   `CLEANUP_COMPLETED`；否则 `cleanup_pending` 阻止真正进入 `STARTING`。此时 START 仍可被
   记录为 `start_after_cleanup` 排队意图，但不会启动进程或推进代次。
 - 停止成功后关闭 notify fd 并 unlink socket 路径；Manager 退出时销毁自建 cgroup。
+- Manager 收到 `SIGTERM/SIGINT` 后进入关闭流程：先取消所有排队中的 start/restart 意图，
+  再按反向 `Requires` 分波停止——只有没有任何 `RUNNING/STARTING/STOPPING` 依赖者时，
+  被依赖 Unit 才会收到 STOP，因此依赖者不会比依赖活得更久。超过 65s 关闭预算后，
+  仍处于活动状态或资源未收尾的 Unit 计入 `shutdown_unresolved`；Manager 以退出码
+  **4** 退出，而不是把泄漏报告成干净关闭。`Wants` 不参与关闭顺序。
 - 运行期退出由事件循环对具体 pid 做 `waitpid`（主进程、钩子、forking 收养者分别回收），
   不使用全局 `waitpid(-1)`，避免抢走异步钩子的退出状态。
 
@@ -170,13 +190,15 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 | cgroup 根可写 | `cgroup_attach=no`，只保留进程组语义；attach 失败时销毁该 cgroup 并回退，不影响服务状态 |
 | `cgroup.kill` | 读 `cgroup.procs` 后逐个 `SIGKILL`，并接受“读与杀之间新增进程”的竞态 |
 | notify 目录 `/run/nx-notify`、`/tmp/nexora-notify` 都不可写 | 用 Linux 抽象 `AF_UNIX` 名字 `@nx-notify-<pid>-<unit>`，`NOTIFY_SOCKET` 仍可用，status 显示 `notify=@...` |
-| `SO_PASSCRED`/`SCM_CREDENTIALS`（notify 发送者校验） | `peercred=no` 时接受不带凭据的 `READY=1`；socket 权限 0600、每个 Unit 独立路径作为补偿 |
+| `SO_PASSCRED`/`SCM_CREDENTIALS`（notify 发送者校验） | `peercred=no` 时接受不带凭据的 `READY=1`；socket 权限 0660（同组可写，供 `User=` 服务回报）、每个 Unit 独立路径作为补偿 |
 | procfs `starttime` | 降级为仅 PID 存活/信号校验，`proc=pid-only`，不提供 PID 复用防护 |
 | `pidfd_open` / `pidfd_send_signal` | 信号路径回退为“校验 starttime 后 `kill(pid)`”，保留极小的 PID 复用窗口；`pidfd=yes` 时先 open pidfd 再校验，最后经 pidfd 投递 |
 | IPC `SO_PEERCRED` | **不降级**：拿不到对端 uid 就拒绝连接，socket 0600 不足以区分 root 与同 uid 进程 |
 
 cgroup 只做归属与整组终止，不做 `MemoryMax`/CPU 权重；没有 cgroup 时全部回退到
 `setpgid` 进程组，`KillMode` 仍按配置生效。降级只影响资源与收尾强度，不改变五态状态机。
+Manager 崩溃留下的空同名 cgroup 会被复用；同名 cgroup 仍有进程时拒绝接管，避免把陌生
+进程纳入本 Unit 的清理责任。
 Unit 状态行的 `degraded=` 记录具体原因：`cgroup-off`（无 v2 或根不可写）、`cgroup-create`
 （建目录失败）、`cgroup-attach`（写 `cgroup.procs` 失败后已销毁 cgroup）。cgroup 的 attach
 发生在主进程真正出现之后，因此 `ExecStartPre` 阶段不会漏挂。
@@ -192,6 +214,9 @@ Unit 状态行的 `degraded=` 记录具体原因：`cgroup-off`（无 v2 或根�
 - 重启策略：`none / on-failure / always` + `RestartSec`。干净退出（exit 0）在 `always` 下不记
   `FAILED`，而是回 `STOPPED` 且保持 `desired=RUNNING`，由重启调度重新拉起；非 `always` 时干净退出
   按 inactive 处理并清空重启意图。非零退出或信号退出记 `FAILED/RUNTIME`。
+- 自动重启同样受 `Requires` 约束：依赖未运行时不推进 `RestartSec`、不消耗启动配额；
+  依赖被显式停止时通过 `STOP_REQUESTED` 取消本 Unit 的 `desired=RUNNING`，不会在依赖
+  停掉后把依赖者重新拉起。依赖失败则保持等待，待其恢复后仍可自动重启。
 - 限流：`StartLimitBurst`（默认 5）在 `StartLimitIntervalSec`（默认 10s）内用完即放弃，
   该 burst 计数只统计自动重启；显式 START/RESTART 不增加 `auto_restarts`，但仍受时间窗约束。
   两个键均定义在 `[Service]` 段。
@@ -216,8 +241,10 @@ Unit 状态行的 `degraded=` 记录具体原因：`cgroup-off`（无 v2 或根�
   但开机清单是“按名字拉起已加载 Unit”，没有 Target 依赖树、没有 enable 掩码/别名。
 - 不是 PID 1：不接管全系统 reaper、不做关机/重启协调与服务会话初始化。
 - 无资源记账（`MemoryMax` 等）与资源账本持久化。
-- **控制面是异步的**：IPC 请求只登记意图并立即返回；START/STOP 的钩子、spawn、就绪等待、
-  超时、信号与回收都在 Manager 事件循环里分步推进，单个 Unit 的长等待不阻塞其它 Unit。
+- **控制面以意图为单位**：START 在 IPC handler 内做最多 250ms 的同步探测，仍未稳定就返回
+  `ERR timeout`（`nx-ctl` 退出码 3），客户端随后继续轮询；其余操作只登记意图。START/STOP
+  的钩子、spawn、就绪等待、超时、信号与回收都在 Manager 事件循环里分步推进。IPC 服务器
+  是单线程 poll，因此该 250ms 探测会短暂推迟其它客户端，但不改变状态机语义。
   状态行带 `pending=start|stop|restart|reload|none`；`nx-ctl` 轮询到 `pending=none` 且不在
   `STARTING/STOPPING` 才算稳定。操作期间再次请求由状态机仲裁：STARTING 时 STOP 会取消
   启动并转入 STOPPING，STOPPING 时 START 记录重启意图，突发请求不会绕过转换表。

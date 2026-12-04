@@ -12,6 +12,9 @@
 #define NX_MANAGER_EXIT_OK 0
 #define NX_MANAGER_EXIT_NOT_IMPLEMENTED 1
 #define NX_MANAGER_EXIT_USAGE 2
+/* Shutdown could not prove every unit released its process, process group and
+ * cgroup before the budget expired; reporting success would hide the leak. */
+#define NX_MANAGER_EXIT_CLEANUP_FAILED 4
 #define NX_MANAGER_SERVE_POLL_MS 20
 #define NX_DEFAULT_SOCKET_PATH "/run/nexora/control.sock"
 
@@ -85,7 +88,8 @@ static int nx_run_server(nx_manager_control *control)
 
     nx_ipc_server_close(&server);
     nx_manager_shutdown(control);
-    return NX_MANAGER_EXIT_OK;
+    return control->shutdown_unresolved == 0 ? NX_MANAGER_EXIT_OK
+                                             : NX_MANAGER_EXIT_CLEANUP_FAILED;
 }
 
 int main(int argc, char **argv)

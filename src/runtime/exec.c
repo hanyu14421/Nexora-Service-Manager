@@ -22,8 +22,22 @@ nx_status nx_runtime_read_pidfile(const char *path, int *pid)
         return NX_ERR_INVALID_ARGUMENT;
     }
 
-    FILE *file = fopen(path, "r");
+    /* PIDFile is an adoption input, not a trusted one: refuse symlinks and
+     * world-writable files so a tampered path cannot redirect adopt() at an
+     * arbitrary live PID. */
+    const int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || (st.st_mode & S_IWOTH) != 0 ||
+        st.st_size > 63) {
+        (void)close(fd);
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    FILE *file = fdopen(fd, "r");
     if (file == nullptr) {
+        (void)close(fd);
         return NX_ERR_INVALID_ARGUMENT;
     }
     char buffer[64];

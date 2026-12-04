@@ -78,8 +78,9 @@ static bool nx_start_fail(nx_service_instance *instance, nx_service_event event,
     }
     (void)nx_service_apply(instance->service, event, code);
     if (instance->has_process) {
-        (void)nx_runtime_kill_group(instance->pgid, SIGTERM);
-        if (instance->pgid <= 0) {
+        if (instance->pgid > 0) {
+            (void)nx_runtime_kill_group(instance->pgid, SIGTERM);
+        } else {
             (void)nx_runtime_signal(&instance->process, SIGTERM);
         }
         instance->job_deadline_ms = (uint64_t)nx_driver_now_ms() + NX_DRIVER_TERM_GRACE_MS;

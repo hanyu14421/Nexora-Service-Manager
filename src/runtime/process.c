@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,12 +14,24 @@
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <nx/capability.h>
 #include <nx/runtime.h>
 
 extern char **environ;
+
+#define NX_SPAWN_EXEC_CONFIRM_MS 5000
+
+static int64_t nx_spawn_now_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return 0;
+    }
+    return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);
+}
 
 static void nx_write_int(int fd, int value)
 {
@@ -149,14 +162,58 @@ nx_status nx_runtime_spawn(const nx_spawn_config *cfg, uint64_t generation,
     }
 
     (void)close(fds[1]);
+    (void)fcntl(fds[0], F_SETFL, O_NONBLOCK);
 
     int32_t exec_error = 0;
     ssize_t got = 0;
-    do {
+    bool confirm_timeout = false;
+    bool confirm_error = false;
+    const int64_t deadline = nx_spawn_now_ms() + NX_SPAWN_EXEC_CONFIRM_MS;
+    for (;;) {
+        const int64_t remaining = deadline - nx_spawn_now_ms();
+        if (remaining <= 0) {
+            confirm_timeout = true;
+            break;
+        }
+        struct pollfd pfd;
+        pfd.fd = fds[0];
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        const int ready = poll(&pfd, 1, (int)remaining);
+        if (ready < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            confirm_error = true;
+            break;
+        }
+        if (ready == 0) {
+            confirm_timeout = true;
+            break;
+        }
         got = read(fds[0], &exec_error, sizeof exec_error);
-    } while (got < 0 && errno == EINTR);
+        if (got > 0 || got == 0) {
+            break;
+        }
+        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+            continue;
+        }
+        break;
+    }
     (void)close(fds[0]);
 
+    if (confirm_timeout || confirm_error) {
+        /* A child that never reaches exec must not hold the manager loop in a
+         * blocking read (NSS/initgroups or a stuck pre-exec hook). Kill it and
+         * return an explicit spawn failure. */
+        (void)kill(pid, SIGKILL);
+        int status = 0;
+        (void)waitpid(pid, &status, 0);
+        if (child_errno != nullptr) {
+            *child_errno = confirm_timeout ? ETIMEDOUT : EIO;
+        }
+        return NX_ERR_SPAWN_FAILED;
+    }
     if (got > 0) {
         int status = 0;
         (void)waitpid(pid, &status, 0);
@@ -164,6 +221,12 @@ nx_status nx_runtime_spawn(const nx_spawn_config *cfg, uint64_t generation,
             *child_errno = exec_error;
         }
         return NX_ERR_EXEC_FAILED;
+    }
+    if (got < 0) {
+        (void)kill(pid, SIGKILL);
+        int status = 0;
+        (void)waitpid(pid, &status, 0);
+        return NX_ERR_SPAWN_FAILED;
     }
 
     uint64_t start_ticks = 0;

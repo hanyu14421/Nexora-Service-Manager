@@ -183,6 +183,27 @@ static void nx_handle_frame(int fd, const char *line, size_t length, nx_ipc_hand
     nx_write_response(fd, &response);
 }
 
+static void nx_pending_compact(nx_ipc_server *server)
+{
+    int kept = 0;
+    for (int i = 0; i < server->pending_count; ++i) {
+        if (server->pending_fds[i] < 0) {
+            continue;
+        }
+        if (kept != i) {
+            server->pending_fds[kept] = server->pending_fds[i];
+            server->pending_lengths[kept] = server->pending_lengths[i];
+            server->pending_since[kept] = server->pending_since[i];
+            if (server->pending_lengths[i] > 0) {
+                memcpy(server->pending_lines[kept], server->pending_lines[i],
+                       server->pending_lengths[i]);
+            }
+        }
+        kept++;
+    }
+    server->pending_count = kept;
+}
+
 nx_ipc_code nx_ipc_server_poll(nx_ipc_server *server, int timeout_ms, int max_connections,
                                nx_ipc_handler handler, void *context, int *handled)
 {
@@ -319,22 +340,7 @@ nx_ipc_code nx_ipc_server_poll(nx_ipc_server *server, int timeout_ms, int max_co
             }
         }
 
-        int kept = 0;
-        for (int i = 0; i < server->pending_count; ++i) {
-            if (server->pending_fds[i] >= 0) {
-                if (kept != i) {
-                    server->pending_fds[kept] = server->pending_fds[i];
-                    server->pending_lengths[kept] = server->pending_lengths[i];
-                    server->pending_since[kept] = server->pending_since[i];
-                    if (server->pending_lengths[i] > 0) {
-                        memcpy(server->pending_lines[kept], server->pending_lines[i],
-                               server->pending_lengths[i]);
-                    }
-                }
-                kept++;
-            }
-        }
-        server->pending_count = kept;
+        nx_pending_compact(server);
 
         const int64_t now = nx_now_ms();
         for (int i = server->pending_count - 1; i >= 0; --i) {
@@ -345,20 +351,7 @@ nx_ipc_code nx_ipc_server_poll(nx_ipc_server *server, int timeout_ms, int max_co
                 completed++;
             }
         }
-        kept = 0;
-        for (int i = 0; i < server->pending_count; ++i) {
-            if (server->pending_fds[i] >= 0) {
-                server->pending_fds[kept] = server->pending_fds[i];
-                server->pending_lengths[kept] = server->pending_lengths[i];
-                server->pending_since[kept] = server->pending_since[i];
-                if (server->pending_lengths[i] > 0) {
-                    memcpy(server->pending_lines[kept], server->pending_lines[i],
-                           server->pending_lengths[i]);
-                }
-                kept++;
-            }
-        }
-        server->pending_count = kept;
+        nx_pending_compact(server);
 
         if (deadline >= 0 && nx_now_ms() >= deadline) {
             break;

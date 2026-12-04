@@ -3,6 +3,7 @@
 
 #include <errno.h>
 #include <signal.h>
+#include <stddef.h>
 #include <sys/wait.h>
 #include <stdio.h>
 #include <string.h>
@@ -20,7 +21,64 @@
 
 #include "orchestrate_internal.h"
 
-void nx_unit_supervise(nx_unit *unit, uint64_t now_ms)
+typedef enum {
+    NX_DEP_GATE_READY = 0,
+    NX_DEP_GATE_WAIT,
+    NX_DEP_GATE_STOPPED,
+} nx_dep_gate;
+
+/* Automatic restart is still a start. It must not resurrect a dependent while
+ * a required dependency is down, and an explicitly stopped dependency must
+ * cancel the dependent's Run intent instead of leaving it parked forever. */
+static nx_dep_gate nx_supervise_gate_walk(nx_unit_registry *registry, const nx_unit *unit,
+                                           bool visited[NX_UNIT_MAX], int depth)
+{
+    if (depth > NX_UNIT_MAX) {
+        return NX_DEP_GATE_WAIT;
+    }
+    const ptrdiff_t index = unit - registry->units;
+    if (index < 0 || index >= (ptrdiff_t)registry->count || visited[index]) {
+        return NX_DEP_GATE_READY;
+    }
+    visited[index] = true;
+    nx_dep_gate gate = NX_DEP_GATE_READY;
+    for (int i = 0; i < unit->definition.requires_count; ++i) {
+        nx_unit *dep = nx_unit_find(registry, unit->definition.requires_names[i]);
+        if (dep == nullptr || dep->service.current == NX_SERVICE_FAILED) {
+            gate = NX_DEP_GATE_WAIT;
+            continue;
+        }
+        if (dep->service.current == NX_SERVICE_RUNNING) {
+            const nx_dep_gate nested =
+                nx_supervise_gate_walk(registry, dep, visited, depth + 1);
+            if (nested == NX_DEP_GATE_STOPPED) {
+                visited[index] = false;
+                return NX_DEP_GATE_STOPPED;
+            }
+            if (nested == NX_DEP_GATE_WAIT) {
+                gate = NX_DEP_GATE_WAIT;
+            }
+            continue;
+        }
+        if (dep->service.current == NX_SERVICE_STOPPED && !dep->start_intent &&
+            dep->service.desired != NX_DESIRED_RUNNING) {
+            visited[index] = false;
+            return NX_DEP_GATE_STOPPED;
+        }
+        gate = NX_DEP_GATE_WAIT;
+    }
+    visited[index] = false;
+    return gate;
+}
+
+static nx_dep_gate nx_supervise_dependency_gate(nx_unit_registry *registry,
+                                                const nx_unit *unit)
+{
+    bool visited[NX_UNIT_MAX] = {false};
+    return nx_supervise_gate_walk(registry, unit, visited, 0);
+}
+
+void nx_unit_supervise(nx_unit_registry *registry, nx_unit *unit, uint64_t now_ms)
 {
     if (unit == nullptr) {
         return;
@@ -53,6 +111,21 @@ void nx_unit_supervise(nx_unit *unit, uint64_t now_ms)
     }
     if (unit->definition.restart_policy == NX_RESTART_NONE ||
         unit->service.desired != NX_DESIRED_RUNNING) {
+        unit->restart_at_ms = 0;
+        return;
+    }
+    const nx_dep_gate gate = nx_supervise_dependency_gate(registry, unit);
+    if (gate == NX_DEP_GATE_STOPPED) {
+        fprintf(stderr, "nx-manager: %s: auto restart cancelled; required dependency stopped\n",
+                unit->definition.name);
+        (void)fflush(stderr);
+        unit->restart_at_ms = 0;
+        (void)nx_service_apply(&unit->service, NX_EVENT_STOP_REQUESTED, 0);
+        return;
+    }
+    if (gate == NX_DEP_GATE_WAIT) {
+        /* Keep the Run intent, but do not burn restart delay or start-limit
+         * budget while a required dependency is not running. */
         unit->restart_at_ms = 0;
         return;
     }
@@ -184,22 +257,28 @@ void nx_orch_detect_exit(nx_unit *unit)
             }
         }
     }
-    if (clean && unit->definition.restart_policy == NX_RESTART_ALWAYS) {
+    if (clean) {
         unit->run_since_ms = 0;
+        unit->restart_at_ms = 0;
         if (nx_service_apply(&unit->service, NX_EVENT_CLEAN_EXIT, code) != NX_STATUS_OK) {
             fprintf(stderr, "nx-manager: %s: clean exit rejected by state machine\n",
                     unit->definition.name);
             (void)fflush(stderr);
+            return;
         }
-        return;
-    }
-    if (clean && unit->definition.restart_policy != NX_RESTART_ALWAYS) {
-        unit->run_since_ms = 0;
-        unit->restart_at_ms = 0;
-        if (nx_service_apply(&unit->service, NX_EVENT_RUNTIME_EXIT, code) == NX_STATUS_OK &&
-            nx_manager_cleanup_if_idle(unit) == NX_STATUS_OK) {
-            (void)nx_service_apply(&unit->service, NX_EVENT_RESET_REQUESTED, 0);
+        if (unit->definition.restart_policy != NX_RESTART_ALWAYS) {
+            /* A clean exit without Restart=always is inactive, not a failure.
+             * CLEAN_EXIT leaves desired untouched, so cancel the Run intent
+             * explicitly instead of routing this through RUNTIME_EXIT. */
+            if (nx_service_apply(&unit->service, NX_EVENT_STOP_REQUESTED, 0) !=
+                NX_STATUS_OK) {
+                fprintf(stderr,
+                        "nx-manager: %s: clean exit could not clear desired state\n",
+                        unit->definition.name);
+                (void)fflush(stderr);
+            }
         }
+        (void)nx_manager_cleanup_if_idle(unit);
         return;
     }
 
@@ -213,18 +292,42 @@ void nx_orch_detect_exit(nx_unit *unit)
     (void)nx_manager_cleanup_if_idle(unit);
 }
 
+/* Shutdown is still a stop: a dependency must outlive every active unit that
+ * requires it. Starting every stop in registry order could tear a dependency
+ * down while its dependents were still running. */
+static bool nx_shutdown_has_live_dependents(const nx_manager_control *control,
+                                            const nx_unit *unit)
+{
+    for (unsigned i = 0; i < control->registry.count; ++i) {
+        const nx_unit *other = &control->registry.units[i];
+        if (other == unit || !nx_orch_dep_active(other)) {
+            continue;
+        }
+        for (int r = 0; r < other->definition.requires_count; ++r) {
+            if (strcmp(other->definition.requires_names[r], unit->definition.name) == 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 void nx_manager_shutdown(nx_manager_control *control)
 {
     if (control == nullptr) {
         return;
     }
 
+    /* Shutdown cancels every queued run intent. Otherwise a unit waiting for
+     * RestartSec or a dependency could start again while the manager is trying
+     * to converge to STOPPED. */
     for (unsigned i = 0; i < control->registry.count; ++i) {
         nx_unit *unit = &control->registry.units[i];
-        if (unit->service.current == NX_SERVICE_RUNNING ||
-            unit->service.current == NX_SERVICE_STARTING) {
-            (void)nx_orch_begin_stop(unit);
-        }
+        unit->start_intent = false;
+        unit->restart_intent = false;
+        unit->reconnect_after[0] = '\0';
+        unit->reconnect_generation = 0;
+        unit->restart_at_ms = 0;
     }
 
     const uint64_t deadline = nx_orch_now_ms() + NX_SHUTDOWN_TIMEOUT_MS;
@@ -233,11 +336,36 @@ void nx_manager_shutdown(nx_manager_control *control)
         pending = false;
         for (unsigned i = 0; i < control->registry.count; ++i) {
             nx_unit *unit = &control->registry.units[i];
-            if (unit->service.current == NX_SERVICE_STOPPING ||
-                nx_service_instance_job_pending(&unit->instance)) {
-                (void)nx_service_instance_stop_step(&unit->instance);
+            if ((unit->service.current == NX_SERVICE_RUNNING ||
+                 unit->service.current == NX_SERVICE_STARTING) &&
+                !nx_shutdown_has_live_dependents(control, unit)) {
+                const nx_status began = nx_orch_begin_stop(unit);
+                if (began != NX_STATUS_OK && began != NX_ERR_ILLEGAL_TRANSITION) {
+                    fprintf(stderr, "nx-manager: %s: shutdown stop rejected: %s\n",
+                            unit->definition.name, nx_service_status_name(began));
+                    (void)fflush(stderr);
+                }
+            }
+            if (nx_service_instance_job_pending(&unit->instance)) {
+                /* A leftover START job must not keep the shutdown loop alive
+                 * forever (stop_step only advances STOP operations). Cancel a
+                 * queued start on a stopped unit; let other operation kinds
+                 * finish their own cleanup stages. */
+                if (unit->service.current == NX_SERVICE_STOPPED &&
+                    unit->instance.operation.kind == NX_OP_KIND_START &&
+                    !nx_operation_is_terminal(&unit->instance.operation)) {
+                    nx_service_instance_cancel_start(&unit->instance);
+                } else if (unit->instance.operation.kind == NX_OP_KIND_START) {
+                    (void)nx_service_instance_start_step(&unit->instance);
+                } else if (unit->instance.operation.kind == NX_OP_KIND_RELOAD) {
+                    (void)nx_service_instance_reload_step(&unit->instance);
+                }
             }
             if (unit->service.current == NX_SERVICE_STOPPING ||
+                unit->instance.operation.kind == NX_OP_KIND_STOP) {
+                (void)nx_service_instance_stop_step(&unit->instance);
+            }
+            if (nx_orch_dep_active(unit) ||
                 nx_service_instance_job_pending(&unit->instance)) {
                 pending = true;
             }
@@ -258,8 +386,18 @@ void nx_manager_shutdown(nx_manager_control *control)
             (void)nanosleep(&pause, nullptr);
             collect = nx_orch_collect_resources(unit);
         }
+        bool unresolved_unit = false;
+        if (nx_orch_dep_active(unit) ||
+            nx_service_instance_job_pending(&unit->instance)) {
+            unresolved_unit = true;
+            fprintf(stderr,
+                    "nx-manager: %s: shutdown deadline expired before the unit "
+                    "reached a terminal lifecycle state (state=%s)\n",
+                    unit->definition.name, nx_service_state_name(unit->service.current));
+            (void)fflush(stderr);
+        }
         if (collect != NX_STATUS_OK) {
-            unresolved += 1;
+            unresolved_unit = true;
             fprintf(stderr,
                     "nx-manager: %s: shutdown left resources uncollected "
                     "(has_process=%d hook_active=%d pgid=%d cleanup_pending=%d)\n",
@@ -267,6 +405,9 @@ void nx_manager_shutdown(nx_manager_control *control)
                     (int)unit->instance.hook_active, unit->instance.pgid,
                     (int)unit->service.cleanup_pending);
             (void)fflush(stderr);
+        }
+        if (unresolved_unit) {
+            unresolved += 1;
         }
         if (unit->notify_fd >= 0) {
             nx_notify_close(unit->notify_fd, unit->notify_path);
@@ -297,7 +438,7 @@ void nx_manager_tick(nx_manager_control *control)
         nx_orch_detect_exit(&control->registry.units[i]);
     }
     for (unsigned i = 0; i < control->registry.count; ++i) {
-        nx_unit_supervise(&control->registry.units[i], now);
+        nx_unit_supervise(&control->registry, &control->registry.units[i], now);
     }
     nx_orch_run_jobs(control);
 }

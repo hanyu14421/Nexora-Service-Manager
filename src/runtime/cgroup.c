@@ -102,8 +102,17 @@ nx_status nx_cgroup_create(const char *name, char *path, size_t cap)
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (mkdir(path, 0755) != 0) {
-        path[0] = '\0';
-        return NX_ERR_SIGNAL_FAILED;
+        if (errno != EEXIST) {
+            path[0] = '\0';
+            return NX_ERR_SIGNAL_FAILED;
+        }
+        /* A manager crash can leave an empty per-unit cgroup behind. Reuse only
+         * an empty directory: attaching to a stale cgroup that still contains
+         * processes would silently take ownership of strangers. */
+        if (!nx_cgroup_empty(path)) {
+            path[0] = '\0';
+            return NX_ERR_SIGNAL_FAILED;
+        }
     }
     return NX_STATUS_OK;
 }

@@ -35,13 +35,16 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
   再进入重启/失败判定。
 - **cgroup 归属（可选，带降级）**：cgroup v2 根（默认 `/sys/fs/cgroup`，可用 `NX_CGROUP_ROOT`
   覆盖）可写时为每个服务建 `nexora/<unit>` 并写入 `cgroup.procs`；停止/清理优先 `cgroup.kill`，
-  没有该文件则读 `cgroup.procs` 后逐 PID `SIGKILL`。cgroup 不可用或 attach 失败就销毁该 cgroup、
-  退回进程组语义。Manager 退出时销毁自己创建的 cgroup。
+  没有该文件则读 `cgroup.procs` 后逐 PID `SIGKILL`。Manager 崩溃留下的空同名 cgroup 会被复用，
+  非空同名 cgroup 则拒绝接管。cgroup 不可用或 attach 失败就销毁该 cgroup、退回进程组语义。
+  Manager 退出时销毁自己创建的 cgroup。
 - **重启限流**：`StartLimitIntervalSec`（默认 10s）× `StartLimitBurst`（默认 5 次）。窗口内
   达到 burst 即放弃重启、置 `FAILED` 且 `desired=STOPPED`；窗口滑过后计数归零。
   `StartLimitIntervalSec=0` 表示不做限流（会无限重启，慎用）。
 - **退出码分类**：`SuccessExitStatus=0 42 143`（最多 8 个，0 隐含成功），用于把约定的非零退出码视为干净退出，
   影响 `Restart=on-failure` 与状态转移。
+- **自动重启门禁**：自动重启仍按 `Requires` 检查依赖；依赖未运行时只等待，不消耗
+  `RestartSec`/启动配额；依赖被显式停止时取消该 Unit 的 Run 意图，不复活依赖者。
 - **依赖与并发**：同一波次中互不依赖的单元并行启动；`start`/`restart` 等待期间持续驱动整个管理器，
   不再阻塞其他单元推进。
 - **restart 连接语义**：对运行中的被依赖单元发起重启时，依赖它的单元按反向依赖一起停止，并等到该单元进入新一代后才重新启动。
@@ -68,7 +71,7 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 - **cgroup v2 不存在或不可写**：`cgroup=none`，所有服务走 `setpgid` 进程组；`KillMode` 照常生效。
 - **没有 `cgroup.kill`**：按 `cgroup.procs` 逐 PID `SIGKILL`，接受读/杀之间的竞态。
 - **notify 目录不可写**：改用抽象 Unix socket `@nx-notify-<pid>-<unit>`，`NOTIFY_SOCKET` 仍可用。
-- **没有 `SCM_CREDENTIALS`**：notify 接受无凭据的 `READY=1`，用 0600 与每 Unit 独立 socket 补偿。
+- **没有 `SCM_CREDENTIALS`**：notify 接受无凭据的 `READY=1`，用 0660（同组可写，便于 `User=` 服务回报）与每 Unit 独立 socket 补偿。
 - **没有 procfs `starttime`**：降级为仅 PID 校验，`proc=pid-only`，失去 PID 复用防护。
 - **没有 pidfd**：信号路径回退为 `starttime` 校验后 `kill(pid)`，校验与投递之间仍有一个理论上的
   PID 复用窗口；`pidfd=yes` 时先 open pidfd、再校验身份、最后 `pidfd_send_signal`，该窗口消失。
@@ -82,7 +85,8 @@ notify socket，`NX_NOTIFY_DIR` 指定 notify 目录（不可写则回落），`
 ## 未实现（不要当成可用）
 
 - 完整 PID 1 职责：作为 PID 1 运行时的会话/控制台初始化、全系统 reaper 接管与重启协调；
-  当前 Manager 收到 `SIGTERM` 会按停止流程停掉已加载的活动 Unit，但不做全系统进程广播。
+  当前 Manager 收到 `SIGTERM` 会按反向 `Requires` 分波停掉已加载的活动 Unit，但不做全系统
+  进程广播；关闭预算内未收尾时以退出码 `4` 报告不完整关闭。
 - cgroup 资源记账与限制（`MemoryMax`、CPU 权重、`AllowedCPUs`）；当前只做归属与整组终止，
   且 attach 与进程退出存在竞态（见下方已知限制）。
 - Socket / Timer / Path 等其它 Unit 类型；`Type=notify-reload`。
@@ -193,7 +197,7 @@ RestartSec=1s
 | | `KillMode` | `control-group`（默认，整组 TERM→KILL）/ `mixed`（主进程 TERM，主进程退出即整组 KILL，组消失才算停止）/ `process`（只处理主进程）/ `none`（不发信号，等进程自行退出） |
 | | `KillSignal` | `TERM`（默认）/ `INT` / `QUIT` / `HUP` / `KILL` / `USR1` / `USR2`，可带 `SIG` 前缀 |
 | | `Restart` | `none` / `on-failure` / `always` |
-| | `RestartSec` | `1..60s`，默认 `1s` |
+| | `RestartSec` | `0..3600s`，默认 `1s`；`0` 表示不等待 |
 | | `StartLimitBurst` | `1..50`，默认 `5` |
 | | `StartLimitIntervalSec` | `0..3600s`，默认 `10s`；`0` 关闭限流 |
 
@@ -245,7 +249,8 @@ name=demo state=RUNNING desired=RUNNING gen=3 type=simple policy=on-failure rest
 失败时额外带 `stage=`（`START` / `RUNTIME` / `STOP` / `CLEANUP`）。
 
 退出码：`0` 成功、`1` 失败、`2` 用法错误、`3` 超时或 is-active 非运行、`4` 权限拒绝、
-`5` 不支持。
+`5` 不支持。`nx-manager` 自身的退出码另有一套：`0` 干净退出、`1` 未实现、`2` 用法错误、
+`4` 关闭预算耗尽仍有 Unit 未收尾。
 
 ## IPC 协议
 

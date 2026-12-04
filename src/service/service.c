@@ -42,6 +42,16 @@ bool nx_service_invariant_holds(const nx_service *svc)
         return false;
     }
 
+    /* A failure record is a pair: no stage means no stale code from an older
+     * failure generation. */
+    if (svc->failure_stage == NX_FAILURE_NONE && svc->failure_code != 0) {
+        return false;
+    }
+
+    if (svc->start_after_cleanup && svc->restart_after_stop) {
+        return false;
+    }
+
     if ((svc->current == NX_SERVICE_STARTING || svc->current == NX_SERVICE_RUNNING) &&
         svc->desired != NX_DESIRED_RUNNING) {
         return false;
@@ -56,7 +66,8 @@ bool nx_service_invariant_holds(const nx_service *svc)
         return false;
     }
 
-    if (svc->restart_after_stop && svc->current != NX_SERVICE_STOPPING) {
+    if (svc->restart_after_stop &&
+        (svc->current != NX_SERVICE_STOPPING || svc->desired != NX_DESIRED_RUNNING)) {
         return false;
     }
 

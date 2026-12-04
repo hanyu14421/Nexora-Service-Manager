@@ -286,24 +286,16 @@ void nx_service_instance_cancel_start(nx_service_instance *instance)
     }
     nx_hook_cancel(instance);
     if (instance->has_process) {
+        /* Cancellation runs on the manager's IPC/event-loop thread. SIGKILL and
+         * one non-blocking reap attempt settle the common case; a child not yet
+         * collected stays owned and is finished by the cleanup progression
+         * rather than spinning here and delaying every other client. */
         nx_driver_cleanup_process(instance);
-        bool released = false;
-        for (int i = 0; i < 100 && !released; ++i) {
-            nx_reap_result reap = NX_REAP_RUNNING;
-            int32_t code = 0;
-            const nx_status status = nx_runtime_reap(&instance->process, &reap, &code);
-            released = nx_handle_released(status, reap, &instance->process);
-            if (!released) {
-                struct timespec pause = {0, 2 * 1000000L};
-                (void)nanosleep(&pause, nullptr);
-            }
-        }
-        /* Without a confirmed reap the handle stays owned; the cleanup
-         * progression, not this cancellation path, finishes it. */
-        if (released) {
+        nx_reap_result reap = NX_REAP_RUNNING;
+        int32_t code = 0;
+        const nx_status status = nx_runtime_reap(&instance->process, &reap, &code);
+        if (nx_handle_released(status, reap, &instance->process)) {
             instance->has_process = false;
-            /* Only drop the group when it is confirmed gone; a survivor keeps
-             * the pgid owned so cleanup can still collect it. */
             if (nx_driver_group_gone(instance)) {
                 instance->pgid = 0;
             }
@@ -589,8 +581,15 @@ bool nx_service_instance_stop_step(nx_service_instance *instance)
         if (instance->hook_active && !nx_driver_hook_poll(instance, &post, &pending_failure)) {
             if (pending_failure &&
                 nx_driver_now_ms() >= (int64_t)instance->job_deadline_ms + NX_DRIVER_KILL_GRACE_MS) {
-                return nx_stop_fail(instance,
-                                    post != NX_STATUS_OK ? post : NX_ERR_TIMEOUT);
+                /* ExecStopPost never decides whether the stop succeeded. If its
+                 * reap cannot be confirmed, record the outcome and close the
+                 * stop; the still-owned hook is collected by the cleanup path. */
+                fprintf(stderr,
+                        "nx-manager: ExecStopPost did not settle (%d); stop result unchanged\n",
+                        (int)post);
+                (void)fflush(stderr);
+                instance->job_code = (int32_t)(post != NX_STATUS_OK ? post : NX_ERR_TIMEOUT);
+                return nx_stop_complete(instance);
             }
             return false;
         }
@@ -619,13 +618,18 @@ bool nx_service_instance_poll_exit(nx_service_instance *instance,
     if (reap_status == NX_STATUS_OK && local_result == NX_REAP_RUNNING) {
         return false;
     }
-    if (reap_status != NX_STATUS_OK && reap_status != NX_ERR_NO_SUCH_PROCESS) {
+    if (reap_status != NX_STATUS_OK && reap_status != NX_ERR_NO_SUCH_PROCESS &&
+        reap_status != NX_ERR_STALE_INSTANCE) {
         return false;
     }
-    if (reap_status == NX_ERR_NO_SUCH_PROCESS && nx_runtime_is_alive(&instance->process)) {
+    if ((reap_status == NX_ERR_NO_SUCH_PROCESS || reap_status == NX_ERR_STALE_INSTANCE) &&
+        nx_runtime_is_alive(&instance->process)) {
         return false;
     }
-    if (reap_status == NX_ERR_NO_SUCH_PROCESS) {
+    if (reap_status == NX_ERR_NO_SUCH_PROCESS || reap_status == NX_ERR_STALE_INSTANCE) {
+        /* A stale identity means the PID now belongs to someone else; this
+         * handle can never observe the original child again. Treat it as gone
+         * instead of leaving the service stuck in a phantom RUNNING state. */
         local_result = NX_REAP_EXITED;
         local_code = 0;
     }

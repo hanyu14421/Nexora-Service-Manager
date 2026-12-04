@@ -278,10 +278,13 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
                 status = NX_ERR_UNSUPPORTED;
             }
         } else if (strcmp(line, "TimeoutStartSec") == 0) {
-            status = nx_service_file_parse_seconds_ms(value, 0, 3600 * 1000, &ready_ms, detail,
+            status = nx_service_file_parse_seconds_ms(value, 0, 60 * 1000, &ready_ms, detail,
                                          sizeof detail);
         } else if (strcmp(line, "TimeoutStopSec") == 0) {
-            status = nx_service_file_parse_seconds_ms(value, 0, 3600 * 1000, &stop_ms, detail,
+            /* The registry validator caps stop timeouts at 60s; reject larger
+             * values at parse time instead of accepting them and failing the
+             * whole unit later with a generic message. */
+            status = nx_service_file_parse_seconds_ms(value, 1, 60 * 1000, &stop_ms, detail,
                                          sizeof detail);
         } else if (strcmp(line, "KillSignal") == 0) {
             status = nx_service_file_parse_signal(value, &definition.kill_signal, detail, sizeof detail);

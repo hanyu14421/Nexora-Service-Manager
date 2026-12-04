@@ -558,6 +558,9 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
         case NX_IPC_OP_START:
             status = nx_manager_start_unit(control, unit);
             if (status == NX_STATUS_OK) {
+                /* Bounded synchronous probe: a start that is still STARTING
+                 * after this window must be reported as a timeout (exit 3),
+                 * even though nx-ctl keeps polling the final state. */
                 status = nx_manager_wait_start_closure(control, unit, 250);
             }
             action = "start";

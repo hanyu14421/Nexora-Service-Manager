@@ -95,10 +95,13 @@ static bool nx_parse_timeout(const char *token, int32_t *out)
         if (*p < '0' || *p > '9') {
             return false;
         }
-        value = value * 10 + (*p - '0');
-        if (value > NX_IPC_MAX_TIMEOUT_MS) {
+        const int digit = *p - '0';
+        /* Check before multiplying: a long token must fail as a value error,
+         * not overflow signed int on the way to the cap (UB). */
+        if (value > (NX_IPC_MAX_TIMEOUT_MS - digit) / 10) {
             return false;
         }
+        value = value * 10 + digit;
         digits++;
     }
     if (digits == 0) {
@@ -147,6 +150,13 @@ int nx_ipc_format_request(const nx_ipc_request *req, char *out, size_t cap)
         return -1;
     }
     if (!nx_field_framing_ok(req->unit, sizeof req->unit)) {
+        return -1;
+    }
+    /* Refuse invalid operations and out-of-range timeouts at the producer:
+     * letting "<invalid>" reach the server only turns a caller bug into a
+     * generic bad-request error. */
+    if (strcmp(nx_ipc_op_name(req->op), "<invalid>") == 0 ||
+        req->timeout_ms < 0 || req->timeout_ms > NX_IPC_MAX_TIMEOUT_MS) {
         return -1;
     }
     const char *unit = req->unit[0] != '\0' ? req->unit : "-";
