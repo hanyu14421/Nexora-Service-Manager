@@ -1,0 +1,9 @@
+[Unit]
+Description=Adversarial lifecycle barrier
+[Service]
+Type=simple
+ExecStartPre=/bin/sh @NX_TEST_ROOT@/units/gate.sh pre
+ExecStart=/bin/sleep 300
+ExecStartPost=/bin/sh @NX_TEST_ROOT@/units/gate.sh post
+TimeoutStartSec=5s
+TimeoutStopSec=2s
