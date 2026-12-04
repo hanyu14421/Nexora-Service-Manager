@@ -67,7 +67,8 @@ int nx_ipc_format_request(const nx_ipc_request *req, char *out, size_t cap);
 nx_ipc_code nx_ipc_parse_request(const char *line, size_t length, nx_ipc_request *out);
 
 int nx_ipc_format_response(const nx_ipc_response *resp, char *out, size_t cap);
-nx_ipc_code nx_ipc_parse_response(const char *line, size_t length, nx_ipc_response *out);
+[[nodiscard]] nx_ipc_code nx_ipc_parse_response(const char *line, size_t length,
+                                                nx_ipc_response *out);
 
 const char *nx_ipc_op_name(nx_ipc_op op);
 const char *nx_ipc_code_name(nx_ipc_code code);

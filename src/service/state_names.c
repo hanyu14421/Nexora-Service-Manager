@@ -1,6 +1,6 @@
-#include <nx/service.h>
+#include <stddef.h>
 
-#define NX_COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
+#include <nx/service.h>
 
 static const char *const nx_state_names[NX_SERVICE_STATE_COUNT] = {
     "STOPPED", "STARTING", "RUNNING", "STOPPING", "FAILED",
@@ -38,9 +38,17 @@ static const char *const nx_status_names[] = {
     "UNSUPPORTED",
 };
 
+static const size_t nx_status_name_count =
+    sizeof(nx_status_names) / sizeof(nx_status_names[0]);
+
+static_assert(sizeof(nx_state_names) / sizeof(nx_state_names[0]) == NX_SERVICE_STATE_COUNT);
+static_assert(sizeof(nx_desired_names) / sizeof(nx_desired_names[0]) == NX_DESIRED_COUNT);
+static_assert(sizeof(nx_stage_names) / sizeof(nx_stage_names[0]) == NX_FAILURE_STAGE_COUNT);
+static_assert(sizeof(nx_event_names) / sizeof(nx_event_names[0]) == NX_EVENT_COUNT);
+
 const char *nx_service_state_name(nx_service_state state)
 {
-    if ((int)state < 0 || (int)state >= NX_SERVICE_STATE_COUNT) {
+    if ((unsigned)state >= NX_SERVICE_STATE_COUNT) {
         return "<invalid>";
     }
     return nx_state_names[state];
@@ -48,7 +56,7 @@ const char *nx_service_state_name(nx_service_state state)
 
 const char *nx_service_desired_name(nx_desired_state state)
 {
-    if ((int)state < 0 || (int)state >= NX_DESIRED_COUNT) {
+    if ((unsigned)state >= NX_DESIRED_COUNT) {
         return "<invalid>";
     }
     return nx_desired_names[state];
@@ -56,7 +64,7 @@ const char *nx_service_desired_name(nx_desired_state state)
 
 const char *nx_service_failure_stage_name(nx_failure_stage stage)
 {
-    if ((int)stage < 0 || (int)stage >= NX_FAILURE_STAGE_COUNT) {
+    if ((unsigned)stage >= NX_FAILURE_STAGE_COUNT) {
         return "<invalid>";
     }
     return nx_stage_names[stage];
@@ -64,7 +72,7 @@ const char *nx_service_failure_stage_name(nx_failure_stage stage)
 
 const char *nx_service_event_name(nx_service_event event)
 {
-    if ((int)event < 0 || (int)event >= NX_EVENT_COUNT) {
+    if ((unsigned)event >= NX_EVENT_COUNT) {
         return "<invalid>";
     }
     return nx_event_names[event];
@@ -72,7 +80,7 @@ const char *nx_service_event_name(nx_service_event event)
 
 const char *nx_service_status_name(nx_status status)
 {
-    if ((int)status < 0 || (int)status >= NX_COUNT(nx_status_names)) {
+    if ((unsigned)status >= nx_status_name_count) {
         return "<invalid>";
     }
     return nx_status_names[status];
