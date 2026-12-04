@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstring>
 #include <optional>
 #include <string_view>
 
@@ -50,6 +51,27 @@ bool dependency_count_valid(int count)
     return count >= 0 && count <= NX_UNIT_DEPS_MAX;
 }
 
+bool names_terminated(const char names[][NX_UNIT_NAME_MAX], int count)
+{
+    for (int i = 0; i < count; ++i) {
+        if (std::memchr(names[i], '\0', NX_UNIT_NAME_MAX) == nullptr) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool definition_names_valid(const nx_unit_definition &definition)
+{
+    if (std::memchr(definition.name, '\0', NX_UNIT_NAME_MAX) == nullptr) {
+        return false;
+    }
+    return names_terminated(definition.requires_names, definition.requires_count) &&
+           names_terminated(definition.wants, definition.wants_count) &&
+           names_terminated(definition.before, definition.before_count) &&
+           names_terminated(definition.after, definition.after_count);
+}
+
 bool registry_shape_valid(const nx_unit_registry *registry)
 {
     if (registry->count > NX_UNIT_MAX) {
@@ -60,7 +82,8 @@ bool registry_shape_valid(const nx_unit_registry *registry)
         if (!dependency_count_valid(definition.requires_count) ||
             !dependency_count_valid(definition.wants_count) ||
             !dependency_count_valid(definition.before_count) ||
-            !dependency_count_valid(definition.after_count)) {
+            !dependency_count_valid(definition.after_count) ||
+            !definition_names_valid(definition)) {
             return false;
         }
     }
@@ -208,7 +231,7 @@ nx_status nx_graph_validate(const nx_unit_registry *registry, char *error, size_
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (!registry_shape_valid(registry)) {
-        return fail(error, error_cap, "Unit definition dependency count exceeds capacity");
+        return fail(error, error_cap, "Unit definition is malformed");
     }
     if (error != nullptr && error_cap > 0) {
         error[0] = '\0';
@@ -227,13 +250,14 @@ nx_status nx_graph_order_deps(const nx_unit_registry *registry, const nx_unit *u
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (!registry_shape_valid(registry)) {
-        return fail(error, error_cap, "Unit definition dependency count exceeds capacity");
+        return fail(error, error_cap, "Unit definition is malformed");
     }
     if (!dependency_count_valid(unit->definition.requires_count) ||
         !dependency_count_valid(unit->definition.wants_count) ||
         !dependency_count_valid(unit->definition.before_count) ||
-        !dependency_count_valid(unit->definition.after_count)) {
-        return fail(error, error_cap, "Unit definition dependency count exceeds capacity");
+        !dependency_count_valid(unit->definition.after_count) ||
+        !definition_names_valid(unit->definition)) {
+        return fail(error, error_cap, "Unit definition is malformed");
     }
     error[0] = '\0';
     *count = 0;
