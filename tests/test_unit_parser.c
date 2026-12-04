@@ -84,6 +84,7 @@ static void test_rejects(void)
         "[Service]\nExecStart=/bin/true\nKillSignal=SIGPOTATO\n",
         "[Service]\nType=simple\nType=exec\nExecStart=/bin/true\n",
         "[Service]\nExecStart=/bin/true\nExecStart=/bin/false\n",
+        "[Service]\\nExecStart=/bin/true\\nTimeoutStartSec=999999999999999999999999999999999999999999s\\n",
     };
     for (size_t i = 0; i < sizeof(bad_cases) / sizeof(bad_cases[0]); ++i) {
         char path[192];
