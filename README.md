@@ -59,7 +59,7 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 
 `nx-ctl capabilities` 给出启动时探测到的能力级别：`cgroup=full|partial|none`、
 `cgroup_attach`、`cgroup_kill`、`notify` 路径或 `abstract`、`proc=starttime|pid-only`、
-`peercred=yes|no`。Unit 状态行另有 `degraded=none|cgroup-off|cgroup-create|cgroup-attach`
+`pidfd=yes|no`、`peercred=yes|no`。Unit 状态行另有 `degraded=none|cgroup-off|cgroup-create|cgroup-attach`
 （notify 走抽象 socket 时看 `notify=@...`）。
 
 - **cgroup v2 不存在或不可写**：`cgroup=none`，所有服务走 `setpgid` 进程组；`KillMode` 照常生效。
@@ -67,11 +67,14 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 - **notify 目录不可写**：改用抽象 Unix socket `@nx-notify-<pid>-<unit>`，`NOTIFY_SOCKET` 仍可用。
 - **没有 `SCM_CREDENTIALS`**：notify 接受无凭据的 `READY=1`，用 0600 与每 Unit 独立 socket 补偿。
 - **没有 procfs `starttime`**：降级为仅 PID 校验，`proc=pid-only`，失去 PID 复用防护。
+- **没有 pidfd**：信号路径回退为 `starttime` 校验后 `kill(pid)`，校验与投递之间仍有一个理论上的
+  PID 复用窗口；`pidfd=yes` 时先 open pidfd、再校验身份、最后 `pidfd_send_signal`，该窗口消失。
 - **没有 `SO_PEERCRED`**：IPC 不降级，直接拒绝连接；无法确认对端身份时不允许提交管理请求。
 
 降级路径可以用环境变量强制复现，便于验证：`NX_NOTIFY_TRANSPORT=abstract` 强制抽象
 notify socket，`NX_NOTIFY_DIR` 指定 notify 目录（不可写则回落），`NX_PROC_IDENTITY=pid`
-强制只用 PID 校验。它们只改变对应能力的探测结果，不改变状态机。
+强制只用 PID 校验，`NX_PIDFD=off` 强制走 `starttime` + `kill(pid)` 的降级信号路径。
+它们只改变对应能力的探测结果，不改变状态机。
 
 ## 未实现（不要当成可用）
 

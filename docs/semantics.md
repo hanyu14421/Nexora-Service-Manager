@@ -133,6 +133,9 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 
 - 进程身份 = `pid + /proc/<pid>/stat starttime`，防 PID 复用。procfs 不可读时降级为
   仅 PID 校验（`capabilities` 显示 `proc=pid-only`），PID 复用窗口重新出现，只作为受限环境兜底。
+- 发信号时若内核支持 `pidfd`（`capabilities` 显示 `pidfd=yes`），先 `pidfd_open` 固定进程，
+  再校验 starttime，最后 `pidfd_send_signal`；校验与投递之间不再存在 PID 复用窗口。
+  内核不支持时回退为校验后 `kill(pid)`。
 - 非 forking 服务独立进程组，停止按组 TERM（`KillSignal`，默认 TERM）→ KILL；
   forking 收养进程只对单 PID 发信号，按 starttime 存活状态等待。
 - 可选 cgroup v2 归属（`NX_CGROUP_ROOT` 可覆盖），不能创建/attach 时回退进程组语义。
@@ -154,6 +157,7 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 | notify 目录 `/run/nx-notify`、`/tmp/nexora-notify` 都不可写 | 用 Linux 抽象 `AF_UNIX` 名字 `@nx-notify-<pid>-<unit>`，`NOTIFY_SOCKET` 仍可用，status 显示 `notify=@...` |
 | `SO_PASSCRED`/`SCM_CREDENTIALS`（notify 发送者校验） | `peercred=no` 时接受不带凭据的 `READY=1`；socket 权限 0600、每个 Unit 独立路径作为补偿 |
 | procfs `starttime` | 降级为仅 PID 存活/信号校验，`proc=pid-only`，不提供 PID 复用防护 |
+| `pidfd_open` / `pidfd_send_signal` | 信号路径回退为“校验 starttime 后 `kill(pid)`”，保留极小的 PID 复用窗口；`pidfd=yes` 时先 open pidfd 再校验，最后经 pidfd 投递 |
 | IPC `SO_PEERCRED` | **不降级**：拿不到对端 uid 就拒绝连接，socket 0600 不足以区分 root 与同 uid 进程 |
 
 cgroup 只做归属与整组终止，不做 `MemoryMax`/CPU 权重；没有 cgroup 时全部回退到
@@ -162,7 +166,7 @@ Unit 状态行的 `degraded=` 记录具体原因：`cgroup-off`（无 v2 或根�
 （建目录失败）、`cgroup-attach`（写 `cgroup.procs` 失败后已销毁 cgroup）。cgroup 的 attach
 发生在主进程真正出现之后，因此 `ExecStartPre` 阶段不会漏挂。
 
-可用 `NX_NOTIFY_TRANSPORT=abstract`、`NX_NOTIFY_DIR`、`NX_PROC_IDENTITY=pid` 强制走降级分支
+可用 `NX_NOTIFY_TRANSPORT=abstract`、`NX_NOTIFY_DIR`、`NX_PROC_IDENTITY=pid`、`NX_PIDFD=off` 强制走降级分支
 做验证；这些覆盖只改能力探测结果，不改状态机。
 
 ## 8. 失败、重试与限流

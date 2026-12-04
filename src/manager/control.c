@@ -331,12 +331,13 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
         const nx_capabilities *caps = nx_capabilities_get();
         char payload[NX_IPC_PAYLOAD_MAX];
         (void)snprintf(payload, sizeof payload,
-                       "cgroup=%s cgroup_attach=%s cgroup_kill=%s notify=%s proc=%s peercred=%s",
+                       "cgroup=%s cgroup_attach=%s cgroup_kill=%s notify=%s proc=%s pidfd=%s peercred=%s",
                        nx_capabilities_cgroup_level(),
                        caps->cgroup_v2 && caps->cgroup_writable ? "yes" : "no",
                        caps->cgroup_kill ? "yes" : "no",
                        caps->notify_dir != nullptr ? caps->notify_dir : "abstract",
                        caps->proc_starttime ? "starttime" : "pid-only",
+                       caps->pidfd ? "yes" : "no",
                        caps->peer_credentials ? "yes" : "no");
         return nx_ok(payload);
     }
