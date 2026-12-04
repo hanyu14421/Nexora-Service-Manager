@@ -32,7 +32,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-manager-arbitration` | Manager request arbitration, reconnect-generation gates, multi-dependent coordination, and dependency-failure convergence; intentionally white-box and complemented by the real-Manager black-box arbitration scenario |
 | `test-manager-wants-receipt` | A failed `Wants` dependency is reported once in `wants_failed` without blocking the consumer; a healthy optional dependency leaves the receipt empty |
 | `test-manager-generation-budget` | Atomic rejection when the root or a required dependent lacks the STOP/START generation budget; optional Wants exhaustion remains best-effort, and FAILED required dependencies converge through dependency-failure handling |
-| `test-manager-resource-ownership` | `reset-failed` and directory `daemon-reload` must preserve a Unit's ownership while an old Hook cannot yet be reaped; deterministic fake Runtime at the Manager boundary |
+| `test-manager-resource-ownership` | `reset-failed` and directory `daemon-reload` must preserve a Unit's Hook/process-group ownership; deterministic fake Runtime at the Manager boundary |
 
 The fake Runtime is linked into deterministic driver and Manager-contract executables. The real-process
 suite remains separate and verifies operating-system behavior that a fake cannot prove.
