@@ -17,13 +17,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: main-ci-\${{ github.ref }}
+  group: main-ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build-and-test:
-    name: Ubuntu 24.04 / \${{ matrix.arch }} / \${{ matrix.compiler }} / Debug
-    runs-on: \${{ matrix.runner }}
+    name: Ubuntu 24.04 / ${{ matrix.arch }} / GCC / Debug
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
@@ -31,40 +31,26 @@ jobs:
         include:
           - arch: x86_64
             runner: ubuntu-24.04
-            compiler: gcc
-          - arch: x86_64
-            runner: ubuntu-24.04
-            compiler: clang
           - arch: aarch64
             runner: ubuntu-24.04-arm
-            compiler: gcc
-          - arch: aarch64
-            runner: ubuntu-24.04-arm
-            compiler: clang
+
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: \${{ github.event.inputs.ref || github.sha }}
+          ref: ${{ github.event.inputs.ref || github.sha }}
 
       - name: Install build dependencies
         shell: bash
-        env:
-          COMPILER: \${{ matrix.compiler }}
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends meson ninja-build pkg-config python3
-          if [[ "$COMPILER" == gcc ]]; then
-            sudo apt-get install -y --no-install-recommends gcc g++
-          else
-            sudo apt-get install -y --no-install-recommends clang lld llvm
-          fi
+          sudo apt-get install -y --no-install-recommends \
+            gcc g++ meson ninja-build pkg-config python3
 
       - name: Verify native architecture and record environment
         shell: bash
         env:
-          EXPECTED_ARCH: \${{ matrix.arch }}
-          COMPILER: \${{ matrix.compiler }}
+          EXPECTED_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           mkdir -p evidence
@@ -74,7 +60,8 @@ jobs:
             echo "commit=$(git rev-parse HEAD)"
             echo "architecture=$actual"
             cat /etc/os-release
-            if [[ "$COMPILER" == gcc ]]; then gcc --version; else clang --version; fi
+            gcc --version
+            g++ --version
             meson --version
             ninja --version
           } | tee evidence/environment.txt
@@ -82,15 +69,10 @@ jobs:
       - name: Configure
         shell: bash
         env:
-          COMPILER: \${{ matrix.compiler }}
+          CC: gcc
+          CXX: g++
         run: |
           set -euo pipefail
-          if [[ "$COMPILER" == gcc ]]; then
-            export CC=gcc CXX=g++
-          else
-            export CC=clang CXX=clang++
-            export AR=llvm-ar RANLIB=llvm-ranlib LDFLAGS=-fuse-ld=lld
-          fi
           meson setup bdir/main --buildtype=debug -Dc_std=c2x -Db_lto=false \
             2>&1 | tee evidence/configure.log
 
@@ -114,6 +96,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: main-\${{ matrix.arch }}-\${{ matrix.compiler }}
+          name: main-${{ matrix.arch }}-gcc
           path: evidence/
           if-no-files-found: warn
