@@ -105,11 +105,11 @@ static void test_reload_cannot_replace_unreaped_timed_out_handle(void)
     NX_CHECK(nx_service_instance_reload_begin(&instance, &reload) == NX_STATUS_OK);
     const int old_hook_pid = instance.hook.pid;
 
-    for (unsigned i = 0; i < 150 && instance.job_stage != NX_JOB_IDLE; ++i) {
+    for (unsigned i = 0; i < 150 && nx_service_instance_job_pending(&instance); ++i) {
         (void)nx_service_instance_reload_step(&instance);
         pause_one_ms();
     }
-    NX_CHECK(instance.job_stage == NX_JOB_IDLE);
+    NX_CHECK(!nx_service_instance_job_pending(&instance));
     NX_CHECK(nx_operation_is_terminal(&instance.operation));
     NX_CHECK(instance.hook_active);
     NX_CHECK(instance.hook.pid == old_hook_pid);
