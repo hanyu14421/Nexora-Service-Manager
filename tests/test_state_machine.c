@@ -185,6 +185,7 @@ static bool same_service_state(const nx_service *left, const nx_service *right)
            left->failure_code == right->failure_code &&
            left->cleanup_pending == right->cleanup_pending &&
            left->restart_after_stop == right->restart_after_stop &&
+           left->start_after_cleanup == right->start_after_cleanup &&
            left->transition_count == right->transition_count;
 }
 
@@ -259,6 +260,52 @@ static void test_invalid_service_values_are_atomic(void)
     NX_CHECK(same_service_state(&svc, &invalid_state));
 }
 
+static void test_deferred_start_after_cleanup(void)
+{
+    nx_service svc;
+    nx_service_init(&svc);
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_START_REQUESTED, 0) == NX_STATUS_OK);
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_START_FAILED, 19) == NX_STATUS_OK);
+    NX_CHECK(svc.current == NX_SERVICE_FAILED);
+    NX_CHECK(svc.cleanup_pending);
+
+    /* A START while cleanup is in flight is recorded, not rejected. */
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_START_REQUESTED, 0) == NX_STATUS_OK);
+    NX_CHECK(svc.current == NX_SERVICE_FAILED);
+    NX_CHECK(svc.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(svc.start_after_cleanup);
+    NX_CHECK(svc.cleanup_pending);
+    NX_CHECK(nx_service_invariant_holds(&svc));
+
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_CLEANUP_COMPLETED, 0) == NX_STATUS_OK);
+    NX_CHECK(!svc.cleanup_pending);
+    NX_CHECK(svc.current == NX_SERVICE_FAILED);
+    NX_CHECK(svc.start_after_cleanup);
+
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_RESET_REQUESTED, 0) == NX_STATUS_OK);
+    NX_CHECK(svc.current == NX_SERVICE_STOPPED);
+    NX_CHECK(!svc.start_after_cleanup);
+    NX_CHECK(nx_service_invariant_holds(&svc));
+
+    /* STOP cancels the queued start but preserves FAILED until cleanup. */
+    nx_service_init(&svc);
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_START_REQUESTED, 0) == NX_STATUS_OK);
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_START_FAILED, 29) == NX_STATUS_OK);
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_START_REQUESTED, 0) == NX_STATUS_OK);
+    NX_CHECK(svc.start_after_cleanup);
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_STOP_REQUESTED, 0) == NX_STATUS_OK);
+    NX_CHECK(svc.current == NX_SERVICE_FAILED);
+    NX_CHECK(svc.desired == NX_DESIRED_STOPPED);
+    NX_CHECK(!svc.start_after_cleanup);
+
+    /* The same request with no cleanup debt is not silently accepted. */
+    nx_service_init(&svc);
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_START_REQUESTED, 0) == NX_STATUS_OK);
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_START_FAILED, 37) == NX_STATUS_OK);
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_CLEANUP_COMPLETED, 0) == NX_STATUS_OK);
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_START_REQUESTED, 0) == NX_ERR_ILLEGAL_TRANSITION);
+}
+
 static void test_complete_transition_matrix(void)
 {
     static const int expected[NX_SERVICE_STATE_COUNT][NX_EVENT_COUNT] = {
@@ -279,7 +326,7 @@ static void test_complete_transition_matrix(void)
             -1, NX_SERVICE_STOPPED, NX_SERVICE_FAILED, -1, -1, -1, -1,
         },
         {
-            -1, -1, -1, -1, -1, -1, -1, -1, -1,
+            -1, NX_SERVICE_FAILED, -1, -1, -1, -1, -1, -1, -1,
             NX_SERVICE_FAILED, NX_SERVICE_STARTING, NX_SERVICE_STOPPED, -1,
         },
     };
@@ -320,6 +367,7 @@ int main(void)
     test_failed_invariants();
     test_names();
     test_cleanup_guards_are_atomic();
+    test_deferred_start_after_cleanup();
     test_invalid_service_values_are_atomic();
     test_complete_transition_matrix();
     return nx_test_result();

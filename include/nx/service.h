@@ -73,6 +73,10 @@ typedef struct {
     int32_t failure_code;
     bool cleanup_pending;
     bool restart_after_stop;
+    /* A START request accepted while FAILED cleanup is still in flight. The
+     * intent is owned by the state machine so a later STOP can cancel it and
+     * inspect can report it without reading scheduler-private flags. */
+    bool start_after_cleanup;
     uint64_t transition_count;
 } nx_service;
 

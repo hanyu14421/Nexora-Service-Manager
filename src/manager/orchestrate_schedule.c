@@ -294,7 +294,9 @@ static void nx_schedule_starts(nx_manager_control *control)
             unit->start_intent = false;
             break;
         case NX_SERVICE_FAILED:
-            unit->start_intent = false;
+            if (!unit->service.start_after_cleanup) {
+                unit->start_intent = false;
+            }
             break;
         case NX_SERVICE_STOPPING:
             break;

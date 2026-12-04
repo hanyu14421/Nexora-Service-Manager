@@ -5,6 +5,7 @@
 typedef enum {
     NX_GUARD_NONE = 0,
     NX_GUARD_NO_CLEANUP_PENDING,
+    NX_GUARD_CLEANUP_PENDING,
 } nx_guard;
 
 typedef struct {
@@ -39,15 +40,38 @@ static const nx_rule nx_rules[] = {
     {NX_SERVICE_STOPPING, NX_EVENT_CLEANUP_FAILED, NX_SERVICE_FAILED, NX_GUARD_NONE},
 
     {NX_SERVICE_FAILED, NX_EVENT_CLEANUP_COMPLETED, NX_SERVICE_FAILED, NX_GUARD_NONE},
+    {NX_SERVICE_FAILED, NX_EVENT_START_REQUESTED, NX_SERVICE_FAILED, NX_GUARD_CLEANUP_PENDING},
+    {NX_SERVICE_FAILED, NX_EVENT_STOP_REQUESTED, NX_SERVICE_FAILED, NX_GUARD_NONE},
     {NX_SERVICE_FAILED, NX_EVENT_RETRY_REQUESTED, NX_SERVICE_STARTING, NX_GUARD_NO_CLEANUP_PENDING},
     {NX_SERVICE_FAILED, NX_EVENT_RESET_REQUESTED, NX_SERVICE_STOPPED, NX_GUARD_NO_CLEANUP_PENDING},
 };
 
-static const nx_rule *nx_find_rule(nx_service_state from, nx_service_event event)
+static bool nx_guard_holds(nx_guard guard, const nx_service *svc)
 {
+    switch (guard) {
+    case NX_GUARD_NO_CLEANUP_PENDING:
+        return !svc->cleanup_pending;
+    case NX_GUARD_CLEANUP_PENDING:
+        return svc->cleanup_pending;
+    case NX_GUARD_NONE:
+    default:
+        return true;
+    }
+}
+
+static const nx_rule *nx_find_rule(nx_service_state from, nx_service_event event,
+                                   const nx_service *svc, bool *cleanup_guard_blocked)
+{
+    *cleanup_guard_blocked = false;
     for (size_t i = 0; i < sizeof(nx_rules) / sizeof(nx_rules[0]); ++i) {
-        if (nx_rules[i].from == from && nx_rules[i].event == event) {
+        if (nx_rules[i].from != from || nx_rules[i].event != event) {
+            continue;
+        }
+        if (nx_guard_holds(nx_rules[i].guard, svc)) {
             return &nx_rules[i];
+        }
+        if (nx_rules[i].guard == NX_GUARD_NO_CLEANUP_PENDING) {
+            *cleanup_guard_blocked = true;
         }
     }
     return nullptr;
@@ -83,17 +107,22 @@ static void nx_apply_side_effects(nx_service *svc, const nx_rule *rule,
         if (rule->from == NX_SERVICE_STOPPING) {
             svc->restart_after_stop = true;
         }
+        if (rule->from == NX_SERVICE_FAILED) {
+            svc->start_after_cleanup = true;
+        }
     }
 
     if (event == NX_EVENT_STOP_REQUESTED) {
         svc->desired = NX_DESIRED_STOPPED;
         svc->restart_after_stop = false;
+        svc->start_after_cleanup = false;
     }
 
     if (event == NX_EVENT_STOP_COMPLETED) {
         svc->cleanup_pending = false;
         svc->failure_stage = NX_FAILURE_NONE;
         svc->failure_code = 0;
+        svc->start_after_cleanup = false;
     }
 
     if (event == NX_EVENT_CLEANUP_COMPLETED) {
@@ -105,6 +134,7 @@ static void nx_apply_side_effects(nx_service *svc, const nx_rule *rule,
         svc->failure_stage = NX_FAILURE_NONE;
         svc->failure_code = 0;
         svc->restart_after_stop = false;
+        svc->start_after_cleanup = false;
     }
 
     if (event == NX_EVENT_RESET_REQUESTED) {
@@ -112,6 +142,7 @@ static void nx_apply_side_effects(nx_service *svc, const nx_rule *rule,
         svc->failure_stage = NX_FAILURE_NONE;
         svc->failure_code = 0;
         svc->restart_after_stop = false;
+        svc->start_after_cleanup = false;
     }
 
     if (nx_event_is_failure(event)) {
@@ -135,12 +166,10 @@ nx_status nx_service_apply(nx_service *svc, nx_service_event event, int32_t erro
         return NX_ERR_INVALID_ARGUMENT;
     }
 
-    const nx_rule *rule = nx_find_rule(svc->current, event);
+    bool cleanup_guard_blocked = false;
+    const nx_rule *rule = nx_find_rule(svc->current, event, svc, &cleanup_guard_blocked);
     if (rule == nullptr) {
-        return NX_ERR_ILLEGAL_TRANSITION;
-    }
-    if (rule->guard == NX_GUARD_NO_CLEANUP_PENDING && svc->cleanup_pending) {
-        return NX_ERR_CLEANUP_PENDING;
+        return cleanup_guard_blocked ? NX_ERR_CLEANUP_PENDING : NX_ERR_ILLEGAL_TRANSITION;
     }
 
     svc->current = rule->to;

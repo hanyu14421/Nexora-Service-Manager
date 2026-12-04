@@ -32,13 +32,16 @@
 | STOPPING | STOP_COMPLETED | STOPPED | — |
 | STOPPING | CLEANUP_FAILED | FAILED | — |
 | FAILED | CLEANUP_COMPLETED | FAILED（只清 `cleanup_pending`） | — |
+| FAILED | START_REQUESTED | FAILED（置 `start_after_cleanup`） | `cleanup_pending` |
+| FAILED | STOP_REQUESTED | FAILED（取消排队 START） | — |
 | FAILED | RETRY_REQUESTED | STARTING | 无清理待办 |
 | FAILED | RESET_REQUESTED | STOPPED | 无清理待办 |
 
 表外组合一律 `NX_ERR_ILLEGAL_TRANSITION`，不静默兜底、不“看起来成功”。
 
 副作用：START 置 `desired=RUNNING`；STOP 置 `desired=STOPPED`；从 STOPPING 收到的 START
-只记录重启意图；STOP_COMPLETED 清失败信息与 `cleanup_pending`；失败事件写
+只记录重启意图；从 FAILED 收到、且清理尚未完成的 START 只记录 `start_after_cleanup` 排队意图；
+STOP_COMPLETED 清失败信息与 `cleanup_pending`；失败事件写
 `failure_stage`/`failure_code` 并置 `cleanup_pending`。
 
 ## 3. 操作仲裁
@@ -60,8 +63,11 @@
   - `STOPPING` + `START`：只登记期望状态，等本次停止真正完成后再启动。
   - `STOPPING` + `RESTART`：合并为一次"停完再起"，不报错、也不打断清理。
   - `RUNNING` + `START`：幂等，不重置代次、不重启进程。
-  - `FAILED` + `START`/`RESTART`：视为显式重试，前提是旧实例资源已释放；时间窗限流照常生效，
-    但人工重试不消耗、也不受 `StartLimitBurst` 的自动重启配额约束（见 §8）。
+  - `FAILED` + `START`/`RESTART`：视为显式重试。清理未完成时不再立即返回
+  `NX_ERR_CLEANUP_PENDING`，而是把 `desired` 置为 `RUNNING` 并记录 `start_after_cleanup`，
+  由监督循环在清理屏障满足后直接启动；该请求不消耗自动重启配额，也不受 `Restart=` 策略阻挡。
+  同一期间收到 STOP 会清除排队意图并把 `desired` 写回 `STOPPED`，失败态与清理债务保留。
+  无清理待办时仍走 `RESET → START`，且仍受时间窗约束（见 §8）。
 - 请求落入状态机：START/RESTART 在 Unit 已处于 `RUNNING/STARTING/STOPPING` 时，先把
   `desired=RUNNING`（`STOPPING` 还需置 `restart_after_stop`）写进状态机，再登记调度意图；
   `STOPPING` 上收到 STOP 则写回 `desired=STOPPED` 并取消排队中的 restart；`RUNNING`/`STARTING`
@@ -145,7 +151,8 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
   forking 收养进程只对单 PID 发信号，按 starttime 存活状态等待。
 - 可选 cgroup v2 归属（`NX_CGROUP_ROOT` 可覆盖），不能创建/attach 时回退进程组语义。
 - 清理屏障：`has_process=false`、进程组消失、cgroup 为空，三者同时成立才允许
-  `CLEANUP_COMPLETED`；否则 `cleanup_pending` 阻止重新 START。
+  `CLEANUP_COMPLETED`；否则 `cleanup_pending` 阻止真正进入 `STARTING`。此时 START 仍可被
+  记录为 `start_after_cleanup` 排队意图，但不会启动进程或推进代次。
 - 停止成功后关闭 notify fd 并 unlink socket 路径；Manager 退出时销毁自建 cgroup。
 - 运行期退出由事件循环对具体 pid 做 `waitpid`（主进程、钩子、forking 收养者分别回收），
   不使用全局 `waitpid(-1)`，避免抢走异步钩子的退出状态。
@@ -177,8 +184,8 @@ Unit 状态行的 `degraded=` 记录具体原因：`cgroup-off`（无 v2 或根�
 ## 8. 失败、重试与限流
 
 - 失败阶段：`START / RUNTIME / DEPENDENCY / STOP_CLEANUP`；`FAILED` 保留阶段、错误码与代次。
-- `FAILED` 不会被 START/STOP 静默覆盖；`reset-failed` 与 RESTART 的 RETRY 路径必须先满足
-  “无进程、无清理待办”。
+- `FAILED` 不会被 START/STOP 静默覆盖；清理未完成时的 START 只排队、不改写失败信息，
+  `reset-failed` 与 RESTART 的 RETRY 路径仍必须先满足“无进程、无清理待办”。
 - 重启策略：`none / on-failure / always` + `RestartSec`。干净退出（exit 0）在 `always` 下不记
   `FAILED`，而是回 `STOPPED` 且保持 `desired=RUNNING`，由重启调度重新拉起；非 `always` 时干净退出
   按 inactive 处理并清空重启意图。非零退出或信号退出记 `FAILED/RUNTIME`。
@@ -220,7 +227,7 @@ Unit 状态行的 `degraded=` 记录具体原因：`cgroup-off`（无 v2 或根�
 
 - `nx-ctl status/show`：一行事实（含派生视图、`reload=`、`degraded=`）。
 - `nx-ctl inspect UNIT`：状态、期望态、代次、操作/相位、类型、策略、重启预算、
-  pid/pgid、清理标志、失败阶段/码、cgroup/notify 路径、派生视图。
+  pid/pgid、清理标志、`queued=start|-`、失败阶段/码、cgroup/notify 路径、派生视图。
 - `nx-ctl capabilities`：cgroup 级别、attach/kill、notify 传输、proc 身份、peercred 探测。
 - `nx-ctl failures`：列出全部 `FAILED` Unit 及阶段/码/代次。
 - `nx-ctl try-restart UNIT`：仅 RUNNING 时重启，否则幂等空操作。
