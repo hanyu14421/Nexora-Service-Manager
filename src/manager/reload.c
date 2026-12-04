@@ -14,9 +14,17 @@ static bool nx_unit_job_active(const nx_unit *unit)
     return !nx_operation_is_terminal(&unit->instance.operation);
 }
 
+static bool nx_unit_group_gone(const nx_unit *unit)
+{
+    return unit->instance.pgid <= 0 ||
+           !nx_runtime_group_alive(unit->instance.pgid);
+}
+
 static bool nx_unit_removable(const nx_unit *unit)
 {
-    return !nx_unit_job_active(unit) && !unit->instance.has_process && !unit->service.cleanup_pending &&
+    return !nx_unit_job_active(unit) && !unit->instance.has_process &&
+           !unit->instance.hook_active && nx_unit_group_gone(unit) &&
+           !unit->service.cleanup_pending &&
            unit->service.current == NX_SERVICE_STOPPED && unit->notify_fd < 0;
 }
 
@@ -33,7 +41,8 @@ nx_status nx_manager_reset_failed(nx_manager_control *control, nx_unit *unit)
     }
 
     (void)nx_manager_cleanup_if_idle(unit);
-    if (unit->instance.has_process || unit->service.cleanup_pending) {
+    if (unit->instance.has_process || unit->instance.hook_active ||
+        !nx_unit_group_gone(unit) || unit->service.cleanup_pending) {
         return NX_ERR_CLEANUP_PENDING;
     }
     if (unit->service.current != NX_SERVICE_FAILED) {
