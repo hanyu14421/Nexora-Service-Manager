@@ -183,4 +183,4 @@ manual dispatch remains available as an additional trigger.
 - Hook ownership tests keep an unconfirmed ExecStartPost or timed-out ExecReload handle exclusive; a later ExecStop/ExecReload must not replace the still-owned handle.
 - Manager control initialization is exercised from nonzero-filled storage, including the no-unit-source daemon-reload path.
 - Duration parsing receives a decimal integer far beyond the representable range; sanitizer builds should catch arithmetic overflow.
-- Graph validation and dependency ordering receive unterminated fixed-width unit/dependency names, with dependency-order output required to remain unchanged on rejection.
+- Graph dependency ordering receives unterminated fixed-width unit/dependency names, with dependency-order output required to remain unchanged on rejection; registry insertion separately rejects an unterminated unit name.
