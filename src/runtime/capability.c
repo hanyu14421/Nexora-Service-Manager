@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #include <nx/capability.h>
@@ -23,6 +24,26 @@ static bool nx_path_readable(const char *path)
 static bool nx_dir_writable(const char *path)
 {
     return access(path, W_OK | X_OK) == 0;
+}
+
+static bool nx_probe_pidfd(void)
+{
+#ifdef SYS_pidfd_open
+    const int fd = (int)syscall(SYS_pidfd_open, getpid(), 0);
+    if (fd < 0) {
+        return false;
+    }
+#ifdef SYS_pidfd_send_signal
+    const bool usable =
+        syscall(SYS_pidfd_send_signal, fd, 0, NULL, 0) == 0;
+#else
+    const bool usable = false;
+#endif
+    (void)close(fd);
+    return usable;
+#else
+    return false;
+#endif
 }
 
 static bool nx_probe_peer_credentials(void)
@@ -101,6 +122,8 @@ const nx_capabilities *nx_capabilities_get(void)
     const char *identity = getenv("NX_PROC_IDENTITY");
     nx_caps.proc_starttime = nx_path_readable("/proc/self/stat") &&
                              !(identity != nullptr && strcmp(identity, "pid") == 0);
+    const char *pidfd = getenv("NX_PIDFD");
+    nx_caps.pidfd = !(pidfd != nullptr && strcmp(pidfd, "off") == 0) && nx_probe_pidfd();
     nx_caps.peer_credentials = nx_probe_peer_credentials();
     nx_caps.notify_dir = nx_probe_notify_dir();
     nx_caps.notify_abstract = !nx_caps.notify_dir;

@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -188,6 +189,24 @@ static bool nx_pid_alive(int pid)
     return errno == EPERM;
 }
 
+static nx_status nx_check_starttime(const nx_process_handle *handle,
+                                      bool *process_missing)
+{
+    *process_missing = false;
+    if (!nx_capabilities_get()->proc_starttime) {
+        return NX_STATUS_OK;
+    }
+    if (handle->start_ticks == 0) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    uint64_t current = 0;
+    if (!nx_read_start_ticks(handle->pid, &current)) {
+        *process_missing = true;
+        return NX_STATUS_OK;
+    }
+    return current == handle->start_ticks ? NX_STATUS_OK : NX_ERR_STALE_INSTANCE;
+}
+
 bool nx_runtime_is_alive(const nx_process_handle *handle)
 {
     if (handle == nullptr || handle->pid <= 0) {
@@ -208,23 +227,47 @@ bool nx_runtime_is_alive(const nx_process_handle *handle)
 
 nx_status nx_runtime_signal(const nx_process_handle *handle, int sig)
 {
-    if (handle == nullptr || handle->pid <= 0) {
+    if (handle == nullptr || handle->pid <= 0 || sig < 0) {
         return NX_ERR_INVALID_ARGUMENT;
     }
-    if (nx_capabilities_get()->proc_starttime) {
-        if (handle->start_ticks == 0) {
-            return NX_ERR_INVALID_ARGUMENT;
-        }
-        uint64_t current = 0;
-        if (!nx_read_start_ticks(handle->pid, &current)) {
+
+    const nx_capabilities *caps = nx_capabilities_get();
+    int pidfd = -1;
+#ifdef SYS_pidfd_open
+    if (caps->pidfd) {
+        pidfd = (int)syscall(SYS_pidfd_open, handle->pid, 0);
+        if (pidfd < 0 && errno == ESRCH) {
             return NX_ERR_NO_SUCH_PROCESS;
         }
-        if (current != handle->start_ticks) {
-            return NX_ERR_STALE_INSTANCE;
+        /* ENOSYS / any other failure falls back to the starttime check and
+         * kill(pid), preserving the degraded contract. */
+    }
+#endif
+
+    bool process_missing = false;
+    nx_status status = nx_check_starttime(handle, &process_missing);
+    if (status != NX_STATUS_OK || process_missing) {
+        if (pidfd >= 0) {
+            (void)close(pidfd);
         }
+        return process_missing ? NX_ERR_NO_SUCH_PROCESS : status;
     }
 
-    if (kill(handle->pid, sig) != 0) {
+    int sent;
+#ifdef SYS_pidfd_send_signal
+    if (pidfd >= 0) {
+        sent = (int)syscall(SYS_pidfd_send_signal, pidfd, sig, NULL, 0);
+        (void)close(pidfd);
+    } else {
+        sent = kill(handle->pid, sig);
+    }
+#else
+    if (pidfd >= 0) {
+        (void)close(pidfd);
+    }
+    sent = kill(handle->pid, sig);
+#endif
+    if (sent != 0) {
         return errno == ESRCH ? NX_ERR_NO_SUCH_PROCESS : NX_ERR_SIGNAL_FAILED;
     }
     return NX_STATUS_OK;
@@ -280,17 +323,13 @@ nx_status nx_runtime_reap(const nx_process_handle *handle, nx_reap_result *resul
     if (handle->pid <= 0) {
         return NX_ERR_INVALID_ARGUMENT;
     }
-    if (nx_capabilities_get()->proc_starttime) {
-        if (handle->start_ticks == 0) {
-            return NX_ERR_INVALID_ARGUMENT;
-        }
-        uint64_t current = 0;
-        if (!nx_read_start_ticks(handle->pid, &current)) {
-            return NX_ERR_NO_SUCH_PROCESS;
-        }
-        if (current != handle->start_ticks) {
-            return NX_ERR_STALE_INSTANCE;
-        }
+    bool process_missing = false;
+    const nx_status identity = nx_check_starttime(handle, &process_missing);
+    if (identity != NX_STATUS_OK) {
+        return identity;
+    }
+    if (process_missing) {
+        return NX_ERR_NO_SUCH_PROCESS;
     }
 
     int status = 0;
