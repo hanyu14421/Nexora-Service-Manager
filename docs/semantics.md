@@ -9,8 +9,10 @@
 - **主状态（Current State）**：`STOPPED / STARTING / RUNNING / STOPPING / FAILED`，
   由状态机唯一持有，任何时刻只有一个值。
 - **期望状态（Desired State）**：`STOPPED / RUNNING`，表达调度意图，不等于事实。
-- **操作（Operation）与相位（Phase）**：`START / STOP / RESTART / RELOAD / NONE` 与
-  `VALIDATE … STOP_COMPLETE`。相位只描述当前操作进度，不参与主状态判定。
+- **操作（Operation）与相位（Phase）**：控制面请求是 `START / STOP / RESTART / RELOAD`，
+  内部实际执行的 operation kind 只有 `START / STOP / RELOAD`（`RESTART` 拆成 STOP 子操作后
+  再执行 START 子操作，`NX_OP_KIND_RESTART` 不会被 `nx_operation_begin` 接受）；相位从
+  `VALIDATE … STOP_COMPLETE`，只描述当前操作进度，不参与主状态判定。
 
 对外展示的 `active= / sub= / result=` 是派生视图，不是第二套状态。派生规则见第 6 节。
 
@@ -27,7 +29,7 @@
 | RUNNING | START_REQUESTED | RUNNING（幂等） | — |
 | RUNNING | STOP_REQUESTED | STOPPING | — |
 | RUNNING | RUNTIME_EXIT | FAILED | — |
-| RUNNING | CLEAN_EXIT（exit 0 且 `Restart=always`） | STOPPED（`desired` 保持 RUNNING） | — |
+| RUNNING | CLEAN_EXIT（exit 0 或命中 `SuccessExitStatus`） | STOPPED；`Restart=always` 保持 `desired=RUNNING`，其它策略随即用 STOP_REQUESTED 清 Run 意图 | — |
 | STOPPING | START_REQUESTED | STOPPING，置 `restart_after_stop` | — |
 | STOPPING | STOP_REQUESTED | STOPPING（幂等） | — |
 | STOPPING | STOP_COMPLETED | STOPPED | — |
@@ -53,16 +55,19 @@ STOP_COMPLETED 清失败信息与 `cleanup_pending`；失败事件写
 `nx_service_invariant_holds` 通过后才整体发布；失败返回错误码，原状态一个字段都不改。不变量
 额外要求“无失败阶段则 `failure_code==0`”“`start_after_cleanup` 与 `restart_after_stop`
 不可同时为真”，以及 `STOPPING + desired=RUNNING` 必须同时置有 `restart_after_stop`：
-停止中的运行期望只能来自一次排队的 START/RESTART，不能是一个无来源的半状态。
+停止中的运行期望只能来自一次排队的 START/RESTART，不能是一个无来源的半状态。反过来，
+`start_after_cleanup` 只允许出现在 `FAILED + desired=RUNNING`，`restart_after_stop` 只允许
+出现在 `STOPPING + desired=RUNNING`；这两个排队标记不能漂到别的状态。
 
 ## 3. 操作仲裁
 
 - 同一 Unit 同一时刻只有一个操作在跑（`operation` 非终态），由 Manager 串行推进，不存在并发交错。
   `START` 还要求主状态为 `STOPPED`，且没有未回收的钩子、主进程句柄、存活进程组或未终态作业；
   资源债务未清时返回 `NX_ERR_CLEANUP_PENDING`，不会覆盖旧句柄或复用旧进程组。
-- 每次操作 `generation+1`；钩子结果带代次校验。启动进程或钩子句柄若属于其它代次，不会被当作
+- START/STOP 每次开启新操作时 `generation+1`；RELOAD 复用当前代次（它不改变主进程身份）。
+  钩子结果带代次校验。启动进程或钩子句柄若属于其它代次，不会被当作
   当前 START/RELOAD 的完成证据，而是以 `NX_ERR_STALE_GENERATION` 失败并交给清理回收。计数值到达
-  `UINT64_MAX` 时拒绝开启新操作（不会回绕到 0 让旧代次重新匹配）。
+  `UINT64_MAX` 时拒绝开启新 START/STOP 操作（不会回绕到 0 让旧代次重新匹配）。
 - 复合请求按完整预算预检：`RUNNING/STARTING` 的 `restart` 需要 STOP 和 START 两个代次，
   `STOPPING` 的排队 restart 需要后续 START 一个代次，`STOPPED/FAILED` 的 start 需要一个代次。
   预算不足时在任何 intent、`desired`、依赖者状态或重连标记变更之前返回
@@ -71,8 +76,10 @@ STOP_COMPLETED 清失败信息与 `cleanup_pending`；失败事件写
   不把已完成的操作改写成 `FAILED`。因此 `ExecStartPost` 仍在 `WAIT_READY` 内执行：
   `START_COMPLETE` 只在主进程与全部 post 钩子成功后才推进，post 钩子失败仍能合法地把操作
   标为 `FAILED`，不会出现“服务 FAILED、操作却已完成”的配对。取消一次尚未完成的 START
-  （例如 STOPPED 上残留的 START job）只做一次 `SIGKILL` + 非阻塞 `reap` 尝试；未确认回收的
-  子进程继续由实例持有，交给 cleanup 分步完成，取消路径本身不阻塞 Manager 事件循环。
+  （例如 STOPPED 上残留的 START job）时，主进程和钩子都只做一次 `SIGKILL` + 非阻塞 `reap`
+  尝试；未确认回收的子进程继续由实例持有，交给 cleanup 分步完成，取消路径本身不阻塞 Manager
+  事件循环。停止路径会为旧钩子保留一个很短的同步回收窗口，避免在 `ExecStop` 启动时与旧钩子
+  争抢同一个句柄。
 - 重复 START/RUNNING、重复 STOP/STOPPING 是幂等；冲突请求（STARTING 收到 STOP、
   STOPPING 收到 START/RESTART）按第 2 节表处理，不新开第二个操作。
 - 仲裁细则（P38 固化，集成测试锁定）：
@@ -182,13 +189,15 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
   仍返回 `NX_ERR_STALE_INSTANCE`（供需要区分身份的场景使用），但 Manager 的退出检测把
   stale 视为“原进程已消失”，释放句柄，不会让服务永远停在幽灵 `RUNNING`；信号路径仍以
   `NX_ERR_STALE_INSTANCE` 拒绝触碰复用后的陌生进程。
-- 非 forking 服务独立进程组，停止按组 TERM（`KillSignal`，默认 TERM）→ KILL；
-  forking 收养进程只对单 PID 发信号，按 starttime 存活状态等待。
+- 非 forking 服务默认使用独立进程组，停止按组 TERM（`KillSignal`，默认 TERM）→ KILL；
+  `KillMode=process/none` 例外，见 §5。forking 收养进程只对单 PID 发信号，按 starttime 存活
+  状态等待。
 - 可选 cgroup v2 归属（`NX_CGROUP_ROOT` 可覆盖），不能创建/attach 时回退进程组语义。
 - 清理屏障：`has_process=false`、进程组消失、cgroup 为空，三者同时成立才允许
   `CLEANUP_COMPLETED`；否则 `cleanup_pending` 阻止真正进入 `STARTING`。此时 START 仍可被
   记录为 `start_after_cleanup` 排队意图，但不会启动进程或推进代次。
-- 停止成功后关闭 notify fd 并 unlink socket 路径；Manager 退出时销毁自建 cgroup。
+- 停止成功或进入 `FAILED` 且没有在途作业后，监督循环关闭 notify fd 并 unlink socket 路径；
+  下一次 start 会重新创建。Manager 退出时销毁自建 cgroup。
 - Manager 收到 `SIGTERM/SIGINT` 后进入关闭流程：先取消所有排队中的 start/restart 意图，
   再按反向 `Requires` 分波停止——只有没有任何 `RUNNING/STARTING/STOPPING` 依赖者时，
   被依赖 Unit 才会收到 STOP，因此依赖者不会比依赖活得更久。超过 65s 关闭预算后，
@@ -229,9 +238,10 @@ Unit 状态行的 `degraded=` 记录具体原因：`cgroup-off`（无 v2 或根�
 - 失败阶段：`START / RUNTIME / DEPENDENCY / STOP_CLEANUP`；`FAILED` 保留阶段、错误码与代次。
 - `FAILED` 不会被 START/STOP 静默覆盖；清理未完成时的 START 只排队、不改写失败信息，
   `reset-failed` 与 RESTART 的 RETRY 路径仍必须先满足“无进程、无清理待办”。
-- 重启策略：`none / on-failure / always` + `RestartSec`。干净退出（exit 0）在 `always` 下不记
-  `FAILED`，而是回 `STOPPED` 且保持 `desired=RUNNING`，由重启调度重新拉起；非 `always` 时干净退出
-  按 inactive 处理并清空重启意图。非零退出或信号退出记 `FAILED/RUNTIME`。
+- 重启策略：`none / on-failure / always` + `RestartSec`。干净退出（exit 0 或命中
+  `SuccessExitStatus`）在 `always` 下不记 `FAILED`，而是回 `STOPPED` 且保持 `desired=RUNNING`，
+  由重启调度重新拉起；非 `always` 时干净退出按 inactive 处理并清空重启意图。非零退出或信号
+  退出记 `FAILED/RUNTIME`。
 - 自动重启同样受 `Requires` 约束：依赖未运行时不推进 `RestartSec`、不消耗启动配额；
   依赖被显式停止时通过 `STOP_REQUESTED` 取消本 Unit 的 `desired=RUNNING`，不会在依赖
   停掉后把依赖者重新拉起。依赖失败则保持等待，待其恢复后仍可自动重启。
@@ -256,8 +266,11 @@ Unit 状态行的 `degraded=` 记录具体原因：`cgroup-off`（无 v2 或根�
 
 `daemon-reload` 先把来源解析到临时注册表并整批校验依赖，再合并；失败整批拒绝。
 同名只换定义，目录来源支持增删，运行中 Unit 不允许改 `Type`，操作中 Unit 不允许替换。
-删除或替换一个 Unit 前必须确认它没有未回收的钩子、主进程句柄或存活进程组；`reset-failed`
-也只清除没有这些资源债务的 FAILED，否则返回 `NX_ERR_CLEANUP_PENDING` 并保持失败记录不变。
+删除一个 Unit 前必须确认它没有未回收的钩子、主进程句柄、存活进程组或打开的 notify
+socket；替换定义只要求没有在途操作。`reset-failed` 要求没有未回收的钩子、主进程句柄、存活
+进程组或 `cleanup_pending`，否则返回 `NX_ERR_CLEANUP_PENDING` 并保持失败记录不变；已打开的
+notify socket 会在 reset 成功后关闭。`reset-failed` 同时清空排队中的 start/stop/restart
+意图，不会在清除失败记录后把 Unit 偷偷拉起或停掉。
 替换定义只影响后续操作（下一次 ExecStart、后续 ExecStop/TimeoutStopSec），不重启当前实例。
 
 ## 10. 明确不做（当前版本）

@@ -28,6 +28,7 @@ uint64_t nx_orch_now_ms(void);
 void nx_orch_cgroup_release(nx_unit *unit, const char *reason);
 void nx_orch_cgroup_track(nx_unit *unit);
 nx_status nx_orch_collect_resources(nx_unit *unit);
+void nx_orch_notify_release_idle(nx_unit *unit);
 nx_status nx_orch_begin_start(nx_unit *unit);
 nx_status nx_orch_begin_stop(nx_unit *unit);
 bool nx_orch_generation_budget_at_least(const nx_unit *unit, uint64_t needed);

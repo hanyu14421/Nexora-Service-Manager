@@ -439,6 +439,7 @@ void nx_manager_tick(nx_manager_control *control)
     }
     for (unsigned i = 0; i < control->registry.count; ++i) {
         nx_unit_supervise(&control->registry, &control->registry.units[i], now);
+        nx_orch_notify_release_idle(&control->registry.units[i]);
     }
     nx_orch_run_jobs(control);
 }

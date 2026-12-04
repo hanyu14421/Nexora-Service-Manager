@@ -115,6 +115,7 @@ nx_status nx_manager_cleanup_if_idle(nx_unit *unit)
     }
     if (!unit->service.cleanup_pending &&
         !nx_service_instance_owns_resources(&unit->instance)) {
+        nx_orch_notify_release_idle(unit);
         return NX_STATUS_OK;
     }
     const nx_status collect = nx_orch_collect_resources(unit);
@@ -124,9 +125,35 @@ nx_status nx_manager_cleanup_if_idle(nx_unit *unit)
     if (!unit->service.cleanup_pending) {
         /* Ownership is gone and the service never recorded a cleanup debt:
          * nothing left to reconcile. */
+        nx_orch_notify_release_idle(unit);
         return NX_STATUS_OK;
     }
-    return nx_service_apply(&unit->service, NX_EVENT_CLEANUP_COMPLETED, 0);
+    const nx_status cleared = nx_service_apply(&unit->service, NX_EVENT_CLEANUP_COMPLETED, 0);
+    if (cleared == NX_STATUS_OK) {
+        nx_orch_notify_release_idle(unit);
+    }
+    return cleared;
+}
+
+void nx_orch_notify_release_idle(nx_unit *unit)
+{
+    if (unit == nullptr || unit->notify_fd < 0) {
+        return;
+    }
+    if (unit->service.current != NX_SERVICE_STOPPED &&
+        unit->service.current != NX_SERVICE_FAILED) {
+        return;
+    }
+    if (!nx_operation_is_terminal(&unit->instance.operation) ||
+        nx_service_instance_job_pending(&unit->instance)) {
+        return;
+    }
+    /* The service is no longer active and no lifecycle job is running. Close
+     * the notify socket now; a later start re-creates it. Keeping it open made
+     * a stopped notify Unit non-removable across daemon-reload. */
+    nx_notify_close(unit->notify_fd, unit->notify_path);
+    unit->notify_fd = -1;
+    unit->notify_path[0] = '\0';
 }
 
 static nx_status nx_notify_ensure(nx_unit *unit)

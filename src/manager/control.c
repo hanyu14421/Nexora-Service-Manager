@@ -113,6 +113,9 @@ static const char *nx_sub_view(const nx_unit *unit)
 {
     switch (unit->service.current) {
     case NX_SERVICE_STARTING:
+        if (nx_service_instance_start_post_active(&unit->instance)) {
+            return "start-post";
+        }
         switch (unit->instance.operation.phase) {
         case NX_PHASE_EXEC_START:
             return "start";

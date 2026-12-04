@@ -14,6 +14,8 @@ typedef enum {
     NX_OP_KIND_NONE = 0,
     NX_OP_KIND_START,
     NX_OP_KIND_STOP,
+    /* Control-plane intent only. nx_operation_begin() rejects RESTART because
+     * the scheduler implements it as a STOP operation followed by START. */
     NX_OP_KIND_RESTART,
     NX_OP_KIND_RELOAD
 } nx_operation_kind;

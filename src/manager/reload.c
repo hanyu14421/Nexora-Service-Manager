@@ -9,6 +9,8 @@
 #include <nx/service.h>
 #include <nx/unit.h>
 
+#include "orchestrate_internal.h"
+
 static bool nx_unit_job_active(const nx_unit *unit)
 {
     return !nx_operation_is_terminal(&unit->instance.operation);
@@ -58,7 +60,17 @@ nx_status nx_manager_reset_failed(nx_manager_control *control, nx_unit *unit)
         unit->cgroup_path[0] = '\0';
         unit->cgroup_attached = false;
     }
-    return nx_service_apply(&unit->service, NX_EVENT_RESET_REQUESTED, 0);
+    const nx_status reset = nx_service_apply(&unit->service, NX_EVENT_RESET_REQUESTED, 0);
+    if (reset == NX_STATUS_OK) {
+        /* reset-failed clears queued intent as well as the failure record; a
+         * leftover start/restart intent would otherwise start the unit again
+         * without a new explicit request. */
+        unit->start_intent = false;
+        unit->restart_intent = false;
+        unit->stop_intent = false;
+        nx_orch_notify_release_idle(unit);
+    }
+    return reset;
 }
 
 nx_status nx_manager_daemon_reload(nx_manager_control *control, char *summary, size_t summary_cap,
@@ -94,6 +106,10 @@ nx_status nx_manager_daemon_reload(nx_manager_control *control, char *summary, s
             if (nx_unit_find(&staging, unit->definition.name) != nullptr) {
                 continue;
             }
+            /* A stopped notify Unit may still hold its socket because the
+             * supervision tick has not run since STOP_COMPLETE. Close an idle
+             * socket before deciding removability, then re-check the Unit. */
+            nx_orch_notify_release_idle(unit);
             if (!nx_unit_removable(unit)) {
                 (void)snprintf(error, error_cap,
                                "cannot remove unit %s: not stopped or resources pending",

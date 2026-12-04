@@ -90,6 +90,10 @@ bool nx_service_instance_start_step(nx_service_instance *instance);
 void nx_service_instance_cancel_start(nx_service_instance *instance);
 bool nx_service_instance_job_pending(const nx_service_instance *instance);
 
+/* True while an accepted START is executing its ExecStartPost hook. The
+ * derived `sub=` view uses this to distinguish start-post from start-pre. */
+bool nx_service_instance_start_post_active(const nx_service_instance *instance);
+
 nx_status nx_service_instance_stop_begin(nx_service_instance *instance,
                                          const nx_stop_params *params);
 bool nx_service_instance_stop_step(nx_service_instance *instance);

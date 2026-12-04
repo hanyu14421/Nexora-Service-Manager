@@ -439,6 +439,7 @@ static void nx_step_jobs(nx_manager_control *control)
         nx_orch_cgroup_track(unit);
         if (nx_operation_is_terminal(&instance->operation) &&
             !nx_service_instance_job_pending(instance)) {
+            nx_orch_notify_release_idle(unit);
             if (unit->service.current == NX_SERVICE_FAILED) {
                 (void)nx_manager_cleanup_if_idle(unit);
             }

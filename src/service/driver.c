@@ -178,7 +178,7 @@ bool nx_driver_hook_poll(nx_service_instance *instance, nx_status *result,
     return true;
 }
 
-static void nx_hook_cancel(nx_service_instance *instance);
+static void nx_hook_cancel(nx_service_instance *instance, bool wait);
 void nx_driver_cleanup_process(nx_service_instance *instance);
 
 /* Mark the start operation failed as soon as the hook deadline passes, while the
@@ -219,6 +219,13 @@ bool nx_driver_hook_failure_finished(nx_service_instance *instance)
 bool nx_service_instance_job_pending(const nx_service_instance *instance)
 {
     return instance != nullptr && instance->job_stage != NX_JOB_IDLE;
+}
+
+bool nx_service_instance_start_post_active(const nx_service_instance *instance)
+{
+    return instance != nullptr && instance->service != nullptr &&
+           instance->service->current == NX_SERVICE_STARTING &&
+           instance->job_stage == NX_JS_POST_HOOK;
 }
 
 nx_status nx_service_instance_hook_cleanup_step(nx_service_instance *instance)
@@ -312,7 +319,7 @@ void nx_service_instance_cancel_start(nx_service_instance *instance)
         nx_operation_is_terminal(&instance->operation)) {
         return;
     }
-    nx_hook_cancel(instance);
+    nx_hook_cancel(instance, false);
     if (instance->has_process) {
         /* Cancellation runs on the manager's IPC/event-loop thread. SIGKILL and
          * one non-blocking reap attempt settle the common case; a child not yet
@@ -334,13 +341,18 @@ void nx_service_instance_cancel_start(nx_service_instance *instance)
     instance->job_status = NX_ERR_ILLEGAL_TRANSITION;
 }
 
-static void nx_hook_cancel(nx_service_instance *instance)
+static void nx_hook_cancel(nx_service_instance *instance, bool wait)
 {
     if (!instance->hook_active) {
         return;
     }
     (void)nx_runtime_signal(&instance->hook, SIGKILL);
-    for (int i = 0; i < 20; ++i) {
+    /* A stop that is about to start ExecStop must not race an old hook, so it
+     * gets a short bounded reap window. A mere start cancellation runs on the
+     * IPC/event-loop thread and only makes one non-blocking attempt; an
+     * unconfirmed handle stays owned and is finished by cleanup. */
+    const int attempts = wait ? 20 : 1;
+    for (int i = 0; i < attempts; ++i) {
         nx_reap_result reap = NX_REAP_RUNNING;
         int32_t code = 0;
         const nx_status status = nx_runtime_reap(&instance->hook, &reap, &code);
@@ -348,8 +360,10 @@ static void nx_hook_cancel(nx_service_instance *instance)
             instance->hook_active = false;
             return;
         }
-        struct timespec pause = {0, 2 * 1000000L};
-        (void)nanosleep(&pause, nullptr);
+        if (wait) {
+            struct timespec pause = {0, 2 * 1000000L};
+            (void)nanosleep(&pause, nullptr);
+        }
     }
     /* Unconfirmed: keep the handle so a later poll can still collect it. */
 }
@@ -462,12 +476,14 @@ nx_status nx_service_instance_stop_begin(nx_service_instance *instance,
     }
     const bool request_recorded = state == NX_SERVICE_STOPPING;
 
-    nx_hook_cancel(instance);
+    /* Allocate the operation before touching the cancel path: a rejected
+     * generation must leave the existing hook and operation untouched. */
     nx_status status = nx_operation_begin(&instance->operation, NX_OP_KIND_STOP,
                                           &instance->generation_counter);
     if (status != NX_STATUS_OK) {
         return status;
     }
+    nx_hook_cancel(instance, true);
     instance->stop_params = *params;
     if (!request_recorded) {
         status = nx_driver_raise(instance, NX_EVENT_STOP_REQUESTED, 0);
