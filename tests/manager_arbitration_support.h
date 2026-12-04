@@ -49,6 +49,13 @@ static inline void ma_require_unit(nx_unit *unit, const char *dependency)
                    sizeof unit->definition.requires_names[0], "%s", dependency);
 }
 
+static inline void ma_want_unit(nx_unit *unit, const char *dependency)
+{
+    unit->definition.wants_count = 1;
+    (void)snprintf(unit->definition.wants[0],
+                   sizeof unit->definition.wants[0], "%s", dependency);
+}
+
 static inline void ma_require_units(nx_unit *unit, const char *first, const char *second)
 {
     unit->definition.requires_count = second != nullptr ? 2 : 1;

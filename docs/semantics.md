@@ -98,7 +98,9 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 当前采用**强包含模型**，而不是 Dinit 式激活引用计数：
 
 - 启动：先按 `Requires ∪ Wants` 闭包 + `After` 拓扑顺序启动依赖；`Requires` 失败即整体失败，
-  `Wants` 失败只记录不阻断。`Requires` 环在加载期整批拒绝，`After` 环在启动期拒绝。
+  `Wants` 失败只记录不阻断。被启动 Unit 在闭包内观测到 `FAILED` 的可选依赖后，会在
+  `status`/`inspect` 的 `wants_failed=` 字段按名称列出（逗号分隔）；该回执属于本次启动闭包，
+  新的 START/RESTART 会清空，可选依赖随后被 reset 也不会自动抹掉已记录的历史。`Requires` 环在加载期整批拒绝，`After` 环在启动期拒绝。
 - 停止：按反向 `Requires` 先停依赖者，再停被依赖者。也就是说“依赖者不能比依赖活得久”。
 - 停止信号按 `KillMode`：
   - `control-group`（默认）：整组 TERM→KILL，等组消失才算停止完成。

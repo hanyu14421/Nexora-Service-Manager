@@ -30,6 +30,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-service-driver-deterministic` | Driver state progression using a controllable fake Runtime, immediate child exit, duplicate start rejection, cancellation, stop-post hook failure isolation, and hook-timeout reap ownership |
 | `test-service-driver-contracts` | Reload argument rejection and atomicity; a null Service pointer must be rejected without dereference, operation mutation, or process creation; a forking-start readiness timeout must retain process ownership through termination and reap |
 | `test-manager-arbitration` | Manager request arbitration, reconnect-generation gates, multi-dependent coordination, and dependency-failure convergence; intentionally white-box and complemented by the real-Manager black-box arbitration scenario |
+| `test-manager-wants-receipt` | A failed `Wants` dependency is reported once in `wants_failed` without blocking the consumer; a healthy optional dependency leaves the receipt empty |
 | `test-manager-generation-budget` | Atomic rejection when the root or a required dependent lacks the STOP/START generation budget; optional Wants exhaustion remains best-effort, and FAILED required dependencies converge through dependency-failure handling |
 
 The fake Runtime is linked only into the deterministic driver test executable. The real-process
@@ -43,7 +44,7 @@ root. Scenario fixtures and assertions live together:
 
 | Scenario | Coverage |
 |---|---|
-| `dependency-order` | Requires ordering, multiple dependent stop closure, and a failed Wants dependency that must not block the consumer |
+| `dependency-order` | Requires ordering, multiple dependent stop closure, and a failed Wants dependency that must not block the consumer and must be reported in `wants_failed` |
 | `failure-recovery` | Runtime startup failure, FAILED reporting, and reset-failed |
 | `reload-atomicity` | Invalid-batch rejection, preservation of the old registry, and refusal to remove a running Unit |
 | `enable-disable` | Boot enablement marker creation and removal |

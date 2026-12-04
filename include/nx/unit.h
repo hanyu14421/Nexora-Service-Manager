@@ -101,6 +101,10 @@ typedef struct {
      * actually reached a new generation. */
     char reconnect_after[NX_UNIT_NAME_MAX];
     uint64_t reconnect_generation;
+    /* Names of Wants dependencies that failed for the current start closure.
+     * Best-effort dependencies never block the start, but the degradation is
+     * reported through `status`/`inspect` instead of remaining stderr-only. */
+    char wants_failed[NX_UNIT_DEPS_MAX * (NX_UNIT_NAME_MAX + 1)];
     unsigned auto_restarts;
     uint64_t restart_at_ms;
     uint64_t run_since_ms;

@@ -29,6 +29,8 @@ bool nx_orch_dep_active(const nx_unit *unit)
 
 nx_status nx_orch_mark_start_closure(nx_manager_control *control, nx_unit *unit)
 {
+    /* A new start closure gets a fresh optional-dependency receipt. */
+    unit->wants_failed[0] = '\0';
     const char *ordered[NX_GRAPH_MAX_DEPS];
     bool required[NX_GRAPH_MAX_DEPS];
     unsigned count = 0;
@@ -61,6 +63,60 @@ nx_status nx_orch_mark_start_closure(nx_manager_control *control, nx_unit *unit)
 /* A request accepted while the unit is up or stopping must be reflected in the
  * state machine's desired state immediately; the scheduling intents alone are
  * an implementation detail and must not be the only record of the request. */
+static bool nx_wants_receipt_contains(const nx_unit *unit, const char *name)
+{
+    const size_t len = strlen(name);
+    const char *cursor = unit->wants_failed;
+    while (*cursor != '\0') {
+        const char *end = strchr(cursor, ',');
+        const size_t part = end != nullptr ? (size_t)(end - cursor) : strlen(cursor);
+        if (part == len && memcmp(cursor, name, len) == 0) {
+            return true;
+        }
+        if (end == nullptr) {
+            break;
+        }
+        cursor = end + 1;
+    }
+    return false;
+}
+
+static void nx_wants_receipt_add(nx_unit *unit, const char *name)
+{
+    if (nx_wants_receipt_contains(unit, name)) {
+        return;
+    }
+    const size_t used = strlen(unit->wants_failed);
+    const size_t len = strlen(name);
+    const size_t sep = used == 0 ? 0 : 1;
+    if (used + sep + len >= sizeof unit->wants_failed) {
+        return;
+    }
+    if (sep != 0) {
+        unit->wants_failed[used] = ',';
+    }
+    memcpy(unit->wants_failed + used + sep, name, len + 1);
+}
+
+void nx_orch_refresh_wants_receipts(nx_manager_control *control)
+{
+    for (unsigned i = 0; i < control->registry.count; ++i) {
+        nx_unit *unit = &control->registry.units[i];
+        if (unit->service.current != NX_SERVICE_STARTING &&
+            unit->service.current != NX_SERVICE_RUNNING &&
+            unit->service.current != NX_SERVICE_STOPPING) {
+            continue;
+        }
+        for (int w = 0; w < unit->definition.wants_count; ++w) {
+            const nx_unit *dep =
+                nx_unit_find(&control->registry, unit->definition.wants[w]);
+            if (dep != nullptr && dep->service.current == NX_SERVICE_FAILED) {
+                nx_wants_receipt_add(unit, dep->definition.name);
+            }
+        }
+    }
+}
+
 nx_status nx_orch_note_start_request(nx_unit *unit)
 {
     if (unit->service.current == NX_SERVICE_STOPPED ||
@@ -402,5 +458,6 @@ void nx_orch_run_jobs(nx_manager_control *control)
     nx_schedule_starts(control);
     nx_schedule_stops(control);
     nx_step_jobs(control);
+    nx_orch_refresh_wants_receipts(control);
 }
 
