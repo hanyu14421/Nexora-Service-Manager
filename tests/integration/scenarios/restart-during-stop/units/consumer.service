@@ -1,0 +1,7 @@
+[Unit]
+Description=Dependent stopped by the provider's explicit stop
+Requires=provider
+After=provider
+[Service]
+Type=simple
+ExecStart=/bin/sleep 300

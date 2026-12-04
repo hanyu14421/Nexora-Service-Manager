@@ -136,9 +136,11 @@ permissions as mandatory. Stop-plan depth-overflow atomicity is tested white-box
 required pre-state is unreachable through the real Manager. The signal path now prefers
 `pidfd_open` + identity validation + `pidfd_send_signal` and keeps the `starttime` + `kill(pid)`
 fallback as an explicit degraded contract; delayed old-generation Manager/OS races remain open.
-A RESTART request received while the root is already STOPPING still needs an explicit
-dependent-closure policy/test. The branch's own CI is the authority for build and
-runtime verification; no test is claimed green until its latest branch run confirms it.
+The `restart-during-stop` scenario pins the dependent-closure policy for a RESTART that arrives
+while the root is already `STOPPING`: the queued start targets only the root, and dependents
+stopped by the earlier explicit STOP stay `STOPPED` until they are started explicitly. The branch's
+own CI is the authority for build and runtime verification; no test is claimed green until its
+latest branch run confirms it.
 
 ## Execution
 

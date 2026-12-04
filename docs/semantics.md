@@ -57,7 +57,9 @@
 - 仲裁细则（P38 固化，集成测试锁定）：
   - `STARTING` + `STOP`：受控取消，已创建的资源走停止与清理，完成前不报 `STOPPED`。
   - `STOPPING` + `START`：只登记期望状态，等本次停止真正完成后再启动。
-  - `STOPPING` + `RESTART`：合并为一次"停完再起"，不报错、也不打断清理。
+  - `STOPPING` + `RESTART`：合并为一次"停完再起"，不报错、也不打断清理。排队的是该根 Unit
+    自身；此前那次显式 STOP 已经停下的依赖者不会因迟到的 RESTART 重新拉起，需要恢复整组时
+    必须再显式 START/RESTART 各依赖者。
   - `RUNNING` + `START`：幂等，不重置代次、不重启进程。
   - `FAILED` + `START`/`RESTART`：视为显式重试，前提是旧实例资源已释放；时间窗限流照常生效，
     但人工重试不消耗、也不受 `StartLimitBurst` 的自动重启配额约束（见 §8）。

@@ -1,0 +1,7 @@
+[Unit]
+Description=Restart provider stopped by an earlier explicit stop
+[Service]
+Type=simple
+ExecStart=/bin/sleep 300
+ExecStop=/bin/sh @NX_TEST_ROOT@/units/provider-stop-gate.sh
+TimeoutStopSec=5s
