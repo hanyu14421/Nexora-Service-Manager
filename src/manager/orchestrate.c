@@ -670,7 +670,8 @@ static nx_status nx_preflight_start_closure(nx_manager_control *control, nx_unit
             return NX_ERR_INVALID_ARGUMENT;
         }
         if ((dependency->service.current == NX_SERVICE_STOPPED ||
-             dependency->service.current == NX_SERVICE_STOPPING) &&
+             dependency->service.current == NX_SERVICE_STOPPING ||
+             dependency->service.current == NX_SERVICE_FAILED) &&
             !nx_generation_budget_at_least(dependency, 1)) {
             return NX_ERR_ILLEGAL_TRANSITION;
         }

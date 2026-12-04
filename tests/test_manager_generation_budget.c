@@ -270,6 +270,39 @@ static void test_restart_preflights_queued_start_of_stopping_dependent(void)
     NX_CHECK(!dependent->stop_intent && !dependent->start_intent);
 }
 
+/* FAILED dependencies also get a START after reset-failed, so exhaustion must
+ * be rejected before the consumer publishes desired=RUNNING. */
+static void test_start_preflights_exhausted_failed_dependency_budget(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "dependency");
+    add_unit(&control, "consumer");
+    nx_unit *dependency = unit_of(&control, "dependency");
+    nx_unit *consumer = unit_of(&control, "consumer");
+    require_unit(consumer, "dependency");
+
+    dependency->service.current = NX_SERVICE_FAILED;
+    dependency->service.desired = NX_DESIRED_STOPPED;
+    dependency->service.failure_stage = NX_FAILURE_DEPENDENCY;
+    dependency->instance.generation_counter = UINT64_MAX;
+    consumer->service.current = NX_SERVICE_STOPPED;
+    consumer->service.desired = NX_DESIRED_STOPPED;
+
+    NX_CHECK(nx_manager_start_unit(&control, consumer) == NX_ERR_ILLEGAL_TRANSITION);
+    NX_CHECK(dependency->service.current == NX_SERVICE_FAILED);
+    NX_CHECK(dependency->service.desired == NX_DESIRED_STOPPED);
+    NX_CHECK(dependency->instance.generation_counter == UINT64_MAX);
+    NX_CHECK(dependency->instance.operation.kind == NX_OP_KIND_NONE);
+    NX_CHECK(!dependency->start_intent && !dependency->stop_intent &&
+             !dependency->restart_intent);
+    NX_CHECK(consumer->service.current == NX_SERVICE_STOPPED);
+    NX_CHECK(consumer->service.desired == NX_DESIRED_STOPPED);
+    NX_CHECK(consumer->instance.generation_counter == 0);
+    NX_CHECK(!consumer->start_intent && !consumer->stop_intent &&
+             !consumer->restart_intent);
+}
+
 int main(void)
 {
     test_restart_with_only_one_generation_left_fails_atomically();
@@ -279,5 +312,6 @@ int main(void)
     test_stop_preflights_exhausted_dependent_budget();
     test_start_preflights_exhausted_dependency_budget();
     test_restart_preflights_queued_start_of_stopping_dependent();
+    test_start_preflights_exhausted_failed_dependency_budget();
     return nx_test_result();
 }
