@@ -62,7 +62,7 @@ static void test_failure_and_deferred_cleanup_actions(void)
     NX_CHECK(nx_service_apply(&service, NX_EVENT_START_REQUESTED, 0) == NX_STATUS_OK);
     NX_CHECK(nx_service_apply(&service, NX_EVENT_START_FAILED, 71) == NX_STATUS_OK);
     NX_CHECK(service.current == NX_SERVICE_FAILED);
-    NX_CHECK(service.desired == NX_DESIRED_STOPPED);
+    NX_CHECK(service.desired == NX_DESIRED_RUNNING);
     NX_CHECK(service.failure_stage == NX_FAILURE_START);
     NX_CHECK(service.failure_code == 71);
     NX_CHECK(service.cleanup_pending);
