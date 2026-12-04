@@ -592,12 +592,47 @@ static void test_server_argument_validation(void)
              NX_IPC_ERR_BAD_REQUEST);
 }
 
+
+static void test_server_reclaims_stale_socket_inode(void)
+{
+    char root[] = "/tmp/nx-ipc-stale-socket-XXXXXX";
+    NX_CHECK(mkdtemp(root) != nullptr);
+
+    char path[128];
+    (void)snprintf(path, sizeof path, "%s/control.sock", root);
+    const int stale = socket(AF_UNIX, SOCK_STREAM, 0);
+    NX_CHECK(stale >= 0);
+    if (stale >= 0) {
+        struct sockaddr_un addr;
+        memset(&addr, 0, sizeof addr);
+        addr.sun_family = AF_UNIX;
+        (void)snprintf(addr.sun_path, sizeof addr.sun_path, "%s", path);
+        NX_CHECK(bind(stale, (const struct sockaddr *)&addr, sizeof addr) == 0);
+        (void)close(stale);
+    }
+
+    struct stat st;
+    NX_CHECK(lstat(path, &st) == 0);
+    NX_CHECK(S_ISSOCK(st.st_mode));
+
+    nx_ipc_server server = {.fd = -1};
+    NX_CHECK(nx_ipc_server_open(&server, path) == NX_IPC_OK);
+    NX_CHECK(server.fd >= 0);
+    NX_CHECK(lstat(path, &st) == 0);
+    NX_CHECK(S_ISSOCK(st.st_mode));
+
+    nx_ipc_server_close(&server);
+    NX_CHECK(access(path, F_OK) != 0);
+    NX_CHECK(rmdir(root) == 0);
+}
+
 int main(void)
 {
     test_server_client_roundtrip();
     test_server_handles_multiple_clients_in_one_poll();
     test_slow_client_does_not_block_ready_client();
     test_server_does_not_replace_existing_socket();
+    test_server_reclaims_stale_socket_inode();
     test_server_rejects_malformed_frame();
     test_server_ignores_disconnected_partial_frame();
     test_server_rejects_multiple_frames_on_one_connection();
