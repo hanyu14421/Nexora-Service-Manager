@@ -566,9 +566,12 @@ static void test_notify_timeout_closes_job_and_fails_start(void)
 
     const struct timespec pause = {0, 10 * 1000000L};
     (void)nanosleep(&pause, nullptr);
-    NX_CHECK(nx_service_instance_start_step(&instance));
+    /* Timeout first fails the operation and schedules process cleanup. The
+     * next step reaps the signalled child and closes the job. */
+    NX_CHECK(!nx_service_instance_start_step(&instance));
     NX_CHECK(service.current == NX_SERVICE_FAILED);
     NX_CHECK(service.failure_stage == NX_FAILURE_START);
+    NX_CHECK(nx_service_instance_start_step(&instance));
     NX_CHECK(instance.job_status == NX_ERR_TIMEOUT);
     NX_CHECK(!nx_service_instance_job_pending(&instance));
     NX_CHECK(nx_operation_is_terminal(&instance.operation));
