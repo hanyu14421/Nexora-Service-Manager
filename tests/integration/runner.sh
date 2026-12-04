@@ -109,7 +109,17 @@ run_scenario() (
     echo "scenario $(basename "${SCENARIO}"): ok"
 )
 
+failures=0
 for scenario in "${SCENARIOS}"/*; do
     [ -d "${scenario}" ] || continue
-    run_scenario "${scenario}"
+    if run_scenario "${scenario}"; then
+        :
+    else
+        failures=$((failures + 1))
+    fi
 done
+
+if [ "${failures}" -ne 0 ]; then
+    echo "${failures} integration scenario(s) failed" >&2
+    exit 1
+fi
