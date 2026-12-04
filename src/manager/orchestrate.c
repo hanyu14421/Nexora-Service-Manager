@@ -663,15 +663,21 @@ static nx_status nx_preflight_start_closure(nx_manager_control *control, nx_unit
     if (status != NX_STATUS_OK) {
         return status;
     }
-    (void)required;
     for (unsigned i = 0; i < count; ++i) {
+        /* Wants are best-effort: their inability to start must not reject the
+         * consumer. FAILED dependencies are not reset or restarted by
+         * nx_schedule_starts(); required consumers converge through the
+         * dependency-failure path instead. Only required dependencies that
+         * can actually receive a START need a reserved generation here. */
+        if (!required[i]) {
+            continue;
+        }
         nx_unit *dependency = nx_unit_find(&control->registry, ordered[i]);
         if (dependency == nullptr) {
             return NX_ERR_INVALID_ARGUMENT;
         }
         if ((dependency->service.current == NX_SERVICE_STOPPED ||
-             dependency->service.current == NX_SERVICE_STOPPING ||
-             dependency->service.current == NX_SERVICE_FAILED) &&
+             dependency->service.current == NX_SERVICE_STOPPING) &&
             !nx_generation_budget_at_least(dependency, 1)) {
             return NX_ERR_ILLEGAL_TRANSITION;
         }
