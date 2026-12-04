@@ -1,10 +1,14 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <stdbool.h>
+#include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <nx/cgroup.h>
@@ -151,6 +155,75 @@ static void test_kill_once_fallback_and_membership_read_failure(void)
     NX_CHECK(rmdir(root) == 0);
 }
 
+
+static void test_kill_once_enumerates_more_than_sixty_four_members(void)
+{
+    enum { MEMBER_COUNT = 70 };
+    char root[] = "/tmp/nx-cgroup-many-XXXXXX";
+    NX_CHECK(mkdtemp(root) != nullptr);
+    NX_CHECK(setenv("NX_CGROUP_ROOT", root, 1) == 0);
+
+    char path[256] = {0};
+    NX_CHECK(nx_cgroup_create("many", path, sizeof path) == NX_STATUS_OK);
+    char procs[320];
+    (void)snprintf(procs, sizeof procs, "%s/cgroup.procs", path);
+
+    pid_t children[MEMBER_COUNT] = {0};
+    size_t started = 0;
+    for (; started < MEMBER_COUNT; ++started) {
+        const pid_t child = fork();
+        NX_CHECK(child > 0);
+        if (child < 0) {
+            break;
+        }
+        if (child == 0) {
+            for (;;) {
+                (void)pause();
+            }
+        }
+        children[started] = child;
+    }
+
+    NX_CHECK(started == MEMBER_COUNT);
+    if (started == MEMBER_COUNT) {
+        FILE *file = fopen(procs, "w");
+        NX_CHECK(file != nullptr);
+        if (file != nullptr) {
+            for (size_t i = 0; i < MEMBER_COUNT; ++i) {
+                (void)fprintf(file, "%ld\n", (long)children[i]);
+            }
+            NX_CHECK(fclose(file) == 0);
+            NX_CHECK(nx_cgroup_kill_once(path) == NX_STATUS_OK);
+        }
+    }
+
+    /* Always reap every child, including after an assertion failure. */
+    for (size_t i = 0; i < started; ++i) {
+        (void)kill(children[i], SIGKILL);
+    }
+    for (size_t i = 0; i < started; ++i) {
+        int status = 0;
+        pid_t waited;
+        do {
+            waited = waitpid(children[i], &status, 0);
+        } while (waited < 0 && errno == EINTR);
+        NX_CHECK(waited == children[i]);
+        if (waited == children[i]) {
+            NX_CHECK(WIFSIGNALED(status));
+            NX_CHECK(WTERMSIG(status) == SIGKILL);
+        }
+    }
+
+    if (access(procs, F_OK) == 0) {
+        NX_CHECK(unlink(procs) == 0);
+    }
+    NX_CHECK(nx_cgroup_destroy(path) == NX_STATUS_OK);
+    char base[256];
+    (void)snprintf(base, sizeof base, "%s/nexora", root);
+    NX_CHECK(rmdir(base) == 0);
+    NX_CHECK(rmdir(root) == 0);
+}
+
 static void test_cgroup_names_cannot_escape_the_managed_root(void)
 {
     char root[] = "/tmp/nx-cgroup-path-XXXXXX";
@@ -253,6 +326,7 @@ int main(void)
     test_create_attach_empty_and_destroy();
     test_kill_fallback_on_empty_group();
     test_kill_once_fallback_and_membership_read_failure();
+    test_kill_once_enumerates_more_than_sixty_four_members();
     test_invalid_arguments();
     test_preexisting_cgroup_is_not_claimed_or_removed();
     test_cgroup_names_cannot_escape_the_managed_root();
