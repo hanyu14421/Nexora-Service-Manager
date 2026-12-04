@@ -273,7 +273,7 @@ This suite borrows testing *techniques*, not implementation assumptions:
 
 The new `start-post-cancel` scenario specifically exercises STOP while a real
 `ExecStartPost` owns the Hook handle. It verifies that STOP settles the prior operation,
-the old Hook process is gone before STOP returns, and the next START uses a newer generation.
+the old Hook process is gone when STOPPED is published, and the next START uses a newer generation.
 This narrows (but does not eliminate) the Manager/OS generation-interleaving gap: it does not
 inject an arbitrary delayed completion after a newer generation has already been accepted.
 
