@@ -131,10 +131,111 @@ static void test_stop_at_exhaustion_is_rejected_atomically(void)
     NX_CHECK(!svc->restart_intent);
 }
 
+
+static void require_unit(nx_unit *dependent, const char *dependency)
+{
+    (void)snprintf(dependent->definition.requires_names[0],
+                   sizeof dependent->definition.requires_names[0], "%s", dependency);
+    dependent->definition.requires_count = 1;
+}
+
+static void test_restart_preflights_dependent_two_generation_budget(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "origin");
+    add_unit(&control, "dependent");
+    nx_unit *origin = unit_of(&control, "origin");
+    nx_unit *dependent = unit_of(&control, "dependent");
+    require_unit(dependent, "origin");
+    origin->service.current = NX_SERVICE_RUNNING;
+    origin->service.desired = NX_DESIRED_RUNNING;
+    origin->instance.generation_counter = 20;
+    dependent->service.current = NX_SERVICE_RUNNING;
+    dependent->service.desired = NX_DESIRED_RUNNING;
+    dependent->instance.generation_counter = UINT64_MAX - 1;
+
+    NX_CHECK(nx_manager_restart_unit(&control, origin) == NX_ERR_ILLEGAL_TRANSITION);
+    NX_CHECK(origin->service.current == NX_SERVICE_RUNNING);
+    NX_CHECK(origin->service.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(origin->instance.generation_counter == 20);
+    NX_CHECK(origin->instance.operation.kind == NX_OP_KIND_NONE);
+    NX_CHECK(!origin->restart_intent && !origin->stop_intent && !origin->start_intent);
+    NX_CHECK(dependent->service.current == NX_SERVICE_RUNNING);
+    NX_CHECK(dependent->service.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(dependent->instance.generation_counter == UINT64_MAX - 1);
+    NX_CHECK(dependent->instance.operation.kind == NX_OP_KIND_NONE);
+    NX_CHECK(!dependent->restart_intent && !dependent->stop_intent &&
+             !dependent->start_intent);
+    NX_CHECK(dependent->reconnect_after[0] == '\\0');
+    NX_CHECK(dependent->reconnect_generation == 0);
+}
+
+static void test_stop_preflights_exhausted_dependent_budget(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "origin");
+    add_unit(&control, "dependent");
+    nx_unit *origin = unit_of(&control, "origin");
+    nx_unit *dependent = unit_of(&control, "dependent");
+    require_unit(dependent, "origin");
+    origin->service.current = NX_SERVICE_RUNNING;
+    origin->service.desired = NX_DESIRED_RUNNING;
+    origin->instance.generation_counter = 20;
+    dependent->service.current = NX_SERVICE_RUNNING;
+    dependent->service.desired = NX_DESIRED_RUNNING;
+    dependent->instance.generation_counter = UINT64_MAX;
+
+    NX_CHECK(nx_manager_stop_unit(&control, origin) == NX_ERR_ILLEGAL_TRANSITION);
+    NX_CHECK(origin->service.current == NX_SERVICE_RUNNING);
+    NX_CHECK(origin->service.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(origin->instance.generation_counter == 20);
+    NX_CHECK(origin->instance.operation.kind == NX_OP_KIND_NONE);
+    NX_CHECK(!origin->stop_intent && !origin->start_intent && !origin->restart_intent);
+    NX_CHECK(dependent->service.current == NX_SERVICE_RUNNING);
+    NX_CHECK(dependent->service.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(dependent->instance.generation_counter == UINT64_MAX);
+    NX_CHECK(dependent->instance.operation.kind == NX_OP_KIND_NONE);
+    NX_CHECK(!dependent->stop_intent && !dependent->start_intent &&
+             !dependent->restart_intent);
+}
+
+static void test_start_preflights_exhausted_dependency_budget(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "dependency");
+    add_unit(&control, "consumer");
+    nx_unit *dependency = unit_of(&control, "dependency");
+    nx_unit *consumer = unit_of(&control, "consumer");
+    require_unit(consumer, "dependency");
+    dependency->service.current = NX_SERVICE_STOPPED;
+    dependency->service.desired = NX_DESIRED_STOPPED;
+    dependency->instance.generation_counter = UINT64_MAX;
+    consumer->service.current = NX_SERVICE_STOPPED;
+    consumer->service.desired = NX_DESIRED_STOPPED;
+
+    NX_CHECK(nx_manager_start_unit(&control, consumer) == NX_ERR_ILLEGAL_TRANSITION);
+    NX_CHECK(dependency->service.current == NX_SERVICE_STOPPED);
+    NX_CHECK(dependency->service.desired == NX_DESIRED_STOPPED);
+    NX_CHECK(dependency->instance.generation_counter == UINT64_MAX);
+    NX_CHECK(!dependency->start_intent && !dependency->stop_intent &&
+             !dependency->restart_intent);
+    NX_CHECK(consumer->service.current == NX_SERVICE_STOPPED);
+    NX_CHECK(consumer->service.desired == NX_DESIRED_STOPPED);
+    NX_CHECK(consumer->instance.generation_counter == 0);
+    NX_CHECK(!consumer->start_intent && !consumer->stop_intent &&
+             !consumer->restart_intent);
+}
+
 int main(void)
 {
     test_restart_with_only_one_generation_left_fails_atomically();
     test_start_at_exhaustion_is_rejected_atomically();
     test_stop_at_exhaustion_is_rejected_atomically();
+    test_restart_preflights_dependent_two_generation_budget();
+    test_stop_preflights_exhausted_dependent_budget();
+    test_start_preflights_exhausted_dependency_budget();
     return nx_test_result();
 }
