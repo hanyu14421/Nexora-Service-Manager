@@ -31,6 +31,15 @@ run_scenario() (
                 cleanup_status=1
             fi
         fi
+        if [ -f "${ROOT}/expect-manager-stop-order" ] &&
+           { [ ! -f "${ROOT}/dependent-stop-ran" ] ||
+             [ ! -f "${ROOT}/base-stop-ran" ]; }; then
+            echo "Manager shutdown violated reverse Requires stop ordering" >&2
+            if [ -f "${ROOT}/manager.log" ]; then
+                cat "${ROOT}/manager.log" >&2
+            fi
+            cleanup_status=1
+        fi
         if [ -f "${ROOT}/expect-manager-stop" ] &&
            [ ! -f "${ROOT}/manager-stop-ran" ]; then
             echo "Manager shutdown did not execute the active Unit's stop path" >&2
