@@ -54,6 +54,7 @@ root. Scenario fixtures and assertions live together:
 | `manager-shutdown` | SIGTERM shutdown must stop active Units and run their stop hooks |
 | `start-wait-contract` | A start request still in STARTING at its synchronous wait deadline must report timeout, not success; the Unit can then finish starting and be stopped normally |
 | `blackbox-arbitration` | Real Manager + nx-ctl + OS processes: STARTING cancellation, STOPPING last-request-wins, queued restart, shared-dependency reconnect, explicit cancellation of one parked dependent without disturbing its sibling, and a later failed Requires entry not masked by an earlier STARTING dependency |
+| `stop-closure-atomicity` | A real Manager starts a valid 10-Unit Requires chain, then rejects a stop whose dependent closure exceeds the Manager traversal limit; every Unit must remain RUNNING with desired=RUNNING |
 
 The original `integration.sh` remains as a broad end-to-end regression test while the scenario
 suite grows. New scenarios must not depend on state left by another scenario.
@@ -114,7 +115,7 @@ must remain in the suite and the branch CI must execute it.
 | IPC listener/client descriptors require nonblocking and close-on-exec flags | After successful setup, listener and accepted client descriptors must have O_NONBLOCK and FD_CLOEXEC | Real Unix-socket server test plus fcntl failure injection | Fixed: successful postconditions and failure cleanup are both tested |
 | IPC descriptor setup ignores fcntl errors | Listener creation must fail and close the socket if required flags cannot be installed; accepted clients must be closed and excluded from pending work if setup fails | Real Unix-socket server test with linker-wrapped fcntl | Closed on this branch; both listener failure and accepted-client non-admission are injected and asserted |
 | Process starttime check followed by kill(pid) | Identity validation and signaling must not target a reused PID; prefer pidfd where supported and explicitly test the fallback contract | Real process test + capability-gated kernel test | Open audit item; not claimed fixed |
-| Recursive stop-closure mutation can fail after partially marking dependents | Any closure validation failure must leave all Unit intents and reconnect metadata unchanged | Manager deterministic test with a graph that passes registry validation but fails closure planning, if such a public-valid graph exists | Open audit item pending call-path proof |
+| Recursive stop-closure mutation can fail after partially marking dependents | A graph-valid 10-Unit Requires chain exceeds the Manager's depth-8 stop-closure limit; rejected STOP must leave every Unit RUNNING with desired=RUNNING | Real Manager black-box integration scenario `stop-closure-atomicity` | Fixed: full closure is planned before publishing desired state or dependent intents; regression added |
 
 The IPC parser's numeric timeout overflow suspicion was rechecked and withdrawn: the parser
 returns as soon as the accumulated value exceeds the 60,000 ms bound, well before a long
@@ -127,8 +128,9 @@ This branch adds regression tests for the one-generation-remaining restart bound
 truncation and trailing frames, request-parser failure atomicity, real-socket multi-frame rejection, and injected listener/client
 fcntl plus socket chmod failures. Production now treats descriptor flags and restrictive socket
 permissions as mandatory, closing/unlinking partially initialized resources on failure. pidfd/PID-
-reuse protection, recursive stop-closure atomicity, and delayed old-generation Manager/OS races
-remain open. The branch's own CI is the authority for build and
+reuse protection and delayed old-generation Manager/OS races remain open. Recursive stop-closure
+atomicity now has a graph-valid black-box regression and a plan-before-commit implementation; its
+branch CI result is pending. The branch's own CI is the authority for build and
 runtime verification; no test is claimed green until its latest branch run confirms it.
 
 ## Execution
