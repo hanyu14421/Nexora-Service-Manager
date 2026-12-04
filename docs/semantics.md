@@ -68,6 +68,8 @@
   `nx_service_instance_stop_begin` 因此接受 `STOPPING` 起始状态，并识别“请求已记录”而不再重复发
   `STOP_REQUESTED`。`inspect` 看到的 `current/desired` 是请求发生时刻的契约，而不是等操作真正开始后
   才补写。
+- `STOPPING` 上收到 RESTART：只把该 Unit 自己的 START 排到本次停止之后；先前显式 STOP
+  已经停下的依赖者不会被“复活”，也不会被改写为 restart 重连事务。需要它们回来时必须显式启动。
 - `STOPPED` 上的 STOP：对 `Restart=always` 的干净退出（`STOPPED` + `desired=RUNNING`）是有效请求，
   状态保持 `STOPPED` 但把 `desired` 写回 `STOPPED`，从而取消后续自动重启；对本来已 `desired=STOPPED`
   的 Unit 是幂等。

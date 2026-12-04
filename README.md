@@ -42,7 +42,8 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
   影响 `Restart=on-failure` 与状态转移。
 - **依赖与并发**：同一波次中互不依赖的单元并行启动；`start`/`restart` 等待期间持续驱动整个管理器，
   不再阻塞其他单元推进。
-- **restart 连接语义**：重启被依赖单元时，依赖它的单元按反向依赖一起停止，并等到该单元进入新一代后才重新启动。
+- **restart 连接语义**：对运行中的被依赖单元发起重启时，依赖它的单元按反向依赖一起停止，并等到该单元进入新一代后才重新启动。
+  若该单元已经在一次独立 STOP 中处于 `STOPPING`，迟到的 RESTART 只排该单元自己，先前 STOP 已经停下的依赖者不会自动复活。
 - **环境**：`Environment=KEY=VALUE ...`（最多 32 条）与 `EnvironmentFile=`（最多 4 个，按出现顺序加载、后者覆盖同名键），仅对服务主进程生效。
 - **时长语义**：`TimeoutStartSec` / `TimeoutStopSec` / `RestartSec` / `StartLimitIntervalSec`
   接受小数与 `s` 后缀（`0.5`、`2.25s`），`0` 表示"不额外等待/用默认"，内部按毫秒保存。

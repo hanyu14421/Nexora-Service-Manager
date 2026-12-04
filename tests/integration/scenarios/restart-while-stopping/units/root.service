@@ -1,0 +1,7 @@
+[Unit]
+Description=Late restart root
+[Service]
+Type=simple
+ExecStart=/bin/sleep 30
+ExecStop=/bin/sleep 1
+TimeoutStopSec=5

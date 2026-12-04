@@ -28,6 +28,34 @@ static void test_restart_during_stopping_records_desired(void)
     NX_CHECK(!unit->start_intent);
 }
 
+static void test_late_restart_while_stopping_does_not_resurrect_dependents(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    ma_add_unit(&control, "origin");
+    ma_add_unit(&control, "dependent");
+    nx_unit *origin = ma_unit_of(&control, "origin");
+    nx_unit *dependent = ma_unit_of(&control, "dependent");
+    ma_require_unit(dependent, "origin");
+
+    origin->service.current = NX_SERVICE_STOPPING;
+    origin->service.desired = NX_DESIRED_STOPPED;
+    origin->instance.generation_counter = 4;
+    /* The previous explicit STOP already brought the dependent down. */
+    dependent->service.current = NX_SERVICE_STOPPED;
+    dependent->service.desired = NX_DESIRED_STOPPED;
+
+    NX_CHECK(nx_manager_restart_unit(&control, origin) == NX_STATUS_OK);
+    NX_CHECK(origin->service.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(origin->restart_intent);
+    NX_CHECK(!origin->start_intent);
+    NX_CHECK(dependent->service.current == NX_SERVICE_STOPPED);
+    NX_CHECK(dependent->service.desired == NX_DESIRED_STOPPED);
+    NX_CHECK(!dependent->start_intent);
+    NX_CHECK(!dependent->restart_intent);
+    NX_CHECK(dependent->reconnect_after[0] == '\0');
+}
+
 static void test_explicit_stop_cancels_queued_restart(void)
 {
     nx_manager_control control;
@@ -239,6 +267,7 @@ int main(void)
 {
     test_restart_during_stopping_records_desired();
     test_explicit_stop_cancels_queued_restart();
+    test_late_restart_while_stopping_does_not_resurrect_dependents();
     test_start_during_stopping_records_desired();
     test_stop_running_records_desired_immediately();
     test_stop_begin_accepts_recorded_request();
