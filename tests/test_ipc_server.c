@@ -24,6 +24,7 @@ static int fail_next_fcntl_command = -1;
 static bool fail_next_chmod;
 
 int __real_fcntl(int fd, int command, ...);
+int __wrap_fcntl(int fd, int command, ...);
 int __wrap_fcntl(int fd, int command, ...)
 {
     if (command == fail_next_fcntl_command) {
@@ -43,6 +44,7 @@ int __wrap_fcntl(int fd, int command, ...)
 }
 
 int __real_chmod(const char *path, mode_t mode);
+int __wrap_chmod(const char *path, mode_t mode);
 int __wrap_chmod(const char *path, mode_t mode)
 {
     if (fail_next_chmod) {
