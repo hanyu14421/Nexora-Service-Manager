@@ -124,10 +124,10 @@ static void nx_apply_side_effects(nx_service *svc, const nx_rule *rule,
 
 nx_status nx_service_apply(nx_service *svc, nx_service_event event, int32_t error_code)
 {
-    if (svc == nullptr || (int)event < 0 || (int)event >= NX_EVENT_COUNT) {
+    if (svc == nullptr || (unsigned)event >= NX_EVENT_COUNT) {
         return NX_ERR_INVALID_ARGUMENT;
     }
-    if ((int)svc->current < 0 || (int)svc->current >= NX_SERVICE_STATE_COUNT) {
+    if ((unsigned)svc->current >= NX_SERVICE_STATE_COUNT) {
         return NX_ERR_INVALID_ARGUMENT;
     }
 

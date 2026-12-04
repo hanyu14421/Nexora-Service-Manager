@@ -23,13 +23,13 @@ bool nx_service_invariant_holds(const nx_service *svc)
     if (svc == nullptr) {
         return false;
     }
-    if ((int)svc->current < 0 || (int)svc->current >= NX_SERVICE_STATE_COUNT) {
+    if ((unsigned)svc->current >= NX_SERVICE_STATE_COUNT) {
         return false;
     }
-    if ((int)svc->desired < 0 || (int)svc->desired >= NX_DESIRED_COUNT) {
+    if ((unsigned)svc->desired >= NX_DESIRED_COUNT) {
         return false;
     }
-    if ((int)svc->failure_stage < 0 || (int)svc->failure_stage >= NX_FAILURE_STAGE_COUNT) {
+    if ((unsigned)svc->failure_stage >= NX_FAILURE_STAGE_COUNT) {
         return false;
     }
 
