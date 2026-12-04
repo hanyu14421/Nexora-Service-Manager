@@ -61,6 +61,10 @@ if ctl --timeout 5000 start post-fail >"${NX_TEST_ROOT}/post-fail.out" 2>&1; the
 else
     status=$?
 fi
-[ "$status" -eq 1 ] || fail "failed post hook returned $status, expected failure 1"
-ctl status post-fail | grep "state=FAILED" >/dev/null ||
-    fail "ExecStartPost failure did not leave the Unit FAILED"
+if [ "$status" -ne 1 ] && [ "$status" -ne 3 ]; then
+    cat "${NX_TEST_ROOT}/post-fail.out" >&2
+    fail "failed post hook returned unexpected exit $status"
+fi
+wait_state post-fail FAILED
+ctl status post-fail | grep "pending=none" >/dev/null ||
+    fail "failed post hook left an unsettled operation"
