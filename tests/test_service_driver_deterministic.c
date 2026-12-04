@@ -529,6 +529,52 @@ static void test_stale_reload_hook_generation_is_fenced(void)
     NX_CHECK(nx_service_invariant_holds(&service));
 }
 
+
+static void test_start_post_hook_success_commits_only_after_hook(void)
+{
+    nx_service service;
+    nx_service_instance instance;
+    init_instance(&service, &instance);
+
+    nx_start_params start = start_params(NX_SVC_TYPE_SIMPLE);
+    start.exec_start_post = &hook_command;
+    NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
+    NX_CHECK(service.current == NX_SERVICE_STARTING);
+    NX_CHECK(instance.operation.phase != NX_PHASE_START_COMPLETE);
+
+    /* The next spawn is the post hook. Until it exits successfully, neither
+     * the service nor its operation may publish successful completion. */
+    nx_fake_runtime_next_spawn_exit(0, 0);
+    NX_CHECK(drive_start(&instance));
+    NX_CHECK(service.current == NX_SERVICE_RUNNING);
+    NX_CHECK(instance.operation.phase == NX_PHASE_START_COMPLETE);
+    NX_CHECK(nx_operation_is_terminal(&instance.operation));
+    NX_CHECK(!instance.hook_active);
+    NX_CHECK(nx_service_invariant_holds(&service));
+}
+
+static void test_notify_timeout_closes_job_and_fails_start(void)
+{
+    nx_service service;
+    nx_service_instance instance;
+    init_instance(&service, &instance);
+
+    nx_start_params start = start_params(NX_SVC_TYPE_NOTIFY);
+    start.ready_timeout_ms = 1;
+    NX_CHECK(nx_service_instance_start_begin(&instance, &start) == NX_STATUS_OK);
+    NX_CHECK(service.current == NX_SERVICE_STARTING);
+
+    const struct timespec pause = {0, 10 * 1000000L};
+    (void)nanosleep(&pause, nullptr);
+    NX_CHECK(nx_service_instance_start_step(&instance));
+    NX_CHECK(service.current == NX_SERVICE_FAILED);
+    NX_CHECK(service.failure_stage == NX_FAILURE_START);
+    NX_CHECK(instance.job_status == NX_ERR_TIMEOUT);
+    NX_CHECK(!nx_service_instance_job_pending(&instance));
+    NX_CHECK(nx_operation_is_terminal(&instance.operation));
+    NX_CHECK(nx_service_invariant_holds(&service));
+}
+
 int main(void)
 {
     test_simple_start_stop_is_deterministic();
@@ -543,6 +589,8 @@ int main(void)
     test_start_pre_hook_failure_is_reported();
     test_start_pre_hook_spawn_failure_is_reported();
     test_start_post_hook_failure_cleans_main_process();
+    test_start_post_hook_success_commits_only_after_hook();
+    test_notify_timeout_closes_job_and_fails_start();
     test_notify_readiness_requires_expected_pid();
     test_stop_hook_failure_does_not_skip_cleanup();
     test_reload_does_not_advance_generation();
