@@ -62,9 +62,14 @@ ctl status gated | grep 'state=STARTING' >/dev/null || fail "post-hook barrier d
 # P3: concurrent independent IPC requests must complete while a real hook
 # remains blocked. The hook is released only after all probes have returned.
 i=1
+pids=
 while [ "$i" -le 16 ]; do
-    ctl --timeout 1000 ping >/dev/null || fail "concurrent IPC ping $i failed"
+    (ctl --timeout 1000 ping >/dev/null) &
+    pids="$pids $!"
     i=$((i + 1))
+done
+for pid in $pids; do
+    wait "$pid" || fail "concurrent IPC ping failed"
 done
 release_all
 wait "$client" || :
