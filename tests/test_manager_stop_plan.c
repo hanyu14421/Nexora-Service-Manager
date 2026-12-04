@@ -34,7 +34,7 @@ static void add_unit(nx_manager_control *control, const char *name)
 
 static void require_unit(nx_unit *dependent, const char *dependency)
 {
-    NX_CHECK(dependent->definition.requires_count < 8);
+    NX_CHECK(dependent->definition.requires_count < NX_UNIT_DEPS_MAX);
     (void)snprintf(dependent->definition.requires_names[0],
                    sizeof dependent->definition.requires_names[0], "%s", dependency);
     dependent->definition.requires_count = 1;
@@ -50,6 +50,14 @@ static void test_over_depth_closure_is_rejected_atomically(void)
     enum { DEPTH = 10 };
     char names[DEPTH][16];
     nx_unit *units[DEPTH];
+    nx_service service_before[DEPTH];
+    nx_operation operation_before[DEPTH];
+    uint64_t generation_before[DEPTH];
+    bool start_before[DEPTH];
+    bool stop_before[DEPTH];
+    bool restart_before[DEPTH];
+    char reconnect_before[DEPTH][NX_UNIT_NAME_MAX];
+    uint64_t reconnect_generation_before[DEPTH];
     for (unsigned i = 0; i < DEPTH; ++i) {
         (void)snprintf(names[i], sizeof names[i], "depth-%02u", i);
         add_unit(&control, names[i]);
@@ -62,31 +70,44 @@ static void test_over_depth_closure_is_rejected_atomically(void)
     for (unsigned i = 1; i < DEPTH; ++i) {
         require_unit(units[i], names[i - 1]);
     }
+    for (unsigned i = 0; i < DEPTH; ++i) {
+        service_before[i] = units[i]->service;
+        operation_before[i] = units[i]->instance.operation;
+        generation_before[i] = units[i]->instance.generation_counter;
+        start_before[i] = units[i]->start_intent;
+        stop_before[i] = units[i]->stop_intent;
+        restart_before[i] = units[i]->restart_intent;
+        (void)snprintf(reconnect_before[i], sizeof reconnect_before[i], "%s",
+                       units[i]->reconnect_after);
+        reconnect_generation_before[i] = units[i]->reconnect_generation;
+    }
 
     NX_CHECK(nx_manager_stop_unit(&control, units[0]) == NX_ERR_ILLEGAL_TRANSITION);
     for (unsigned i = 0; i < DEPTH; ++i) {
-        NX_CHECK(units[i]->service.current == NX_SERVICE_RUNNING);
-        NX_CHECK(units[i]->service.desired == NX_DESIRED_RUNNING);
-        NX_CHECK(units[i]->instance.generation_counter == 7);
-        NX_CHECK(units[i]->instance.operation.kind == NX_OP_KIND_NONE);
-        NX_CHECK(!units[i]->stop_intent);
-        NX_CHECK(!units[i]->start_intent);
-        NX_CHECK(!units[i]->restart_intent);
-        NX_CHECK(units[i]->reconnect_after[0] == '\0');
-        NX_CHECK(units[i]->reconnect_generation == 0);
+        NX_CHECK(memcmp(&units[i]->service, &service_before[i],
+                        sizeof service_before[i]) == 0);
+        NX_CHECK(memcmp(&units[i]->instance.operation, &operation_before[i],
+                        sizeof operation_before[i]) == 0);
+        NX_CHECK(units[i]->instance.generation_counter == generation_before[i]);
+        NX_CHECK(units[i]->start_intent == start_before[i]);
+        NX_CHECK(units[i]->stop_intent == stop_before[i]);
+        NX_CHECK(units[i]->restart_intent == restart_before[i]);
+        NX_CHECK(strcmp(units[i]->reconnect_after, reconnect_before[i]) == 0);
+        NX_CHECK(units[i]->reconnect_generation == reconnect_generation_before[i]);
     }
 
     NX_CHECK(nx_manager_restart_unit(&control, units[0]) == NX_ERR_ILLEGAL_TRANSITION);
     for (unsigned i = 0; i < DEPTH; ++i) {
-        NX_CHECK(units[i]->service.current == NX_SERVICE_RUNNING);
-        NX_CHECK(units[i]->service.desired == NX_DESIRED_RUNNING);
-        NX_CHECK(units[i]->instance.generation_counter == 7);
-        NX_CHECK(units[i]->instance.operation.kind == NX_OP_KIND_NONE);
-        NX_CHECK(!units[i]->stop_intent);
-        NX_CHECK(!units[i]->start_intent);
-        NX_CHECK(!units[i]->restart_intent);
-        NX_CHECK(units[i]->reconnect_after[0] == '\0');
-        NX_CHECK(units[i]->reconnect_generation == 0);
+        NX_CHECK(memcmp(&units[i]->service, &service_before[i],
+                        sizeof service_before[i]) == 0);
+        NX_CHECK(memcmp(&units[i]->instance.operation, &operation_before[i],
+                        sizeof operation_before[i]) == 0);
+        NX_CHECK(units[i]->instance.generation_counter == generation_before[i]);
+        NX_CHECK(units[i]->start_intent == start_before[i]);
+        NX_CHECK(units[i]->stop_intent == stop_before[i]);
+        NX_CHECK(units[i]->restart_intent == restart_before[i]);
+        NX_CHECK(strcmp(units[i]->reconnect_after, reconnect_before[i]) == 0);
+        NX_CHECK(units[i]->reconnect_generation == reconnect_generation_before[i]);
     }
 }
 
