@@ -25,6 +25,7 @@ generation() {
 ctl ping >/dev/null
 test -n "$(ctl version)"
 ctl capabilities | grep "cgroup" >/dev/null
+ctl capabilities | grep "pidfd=" >/dev/null
 ctl start demo
 expect_state RUNNING
 ctl list | grep "demo" >/dev/null
