@@ -73,7 +73,7 @@ failing optional child and a consumer that remains RUNNING.
   atomically rather than return a truncated dependency set; registry operations must validate
   public fixed-size structures before traversing or mutating them; and start must not report
   success while it remains STARTING at the end of its wait deadline.
-- Keep each source file below the project limit of 650 lines. Graph adversarial capacity tests live in a separate executable so boundary coverage does not inflate the main graph test file.
+- Keep each test translation unit below the project limit of 650 lines. Production source modularity is tracked separately; do not pretend a pre-existing oversized production file is covered by this test-file limit. Graph adversarial capacity tests live in a separate executable so boundary coverage does not inflate the main graph test file.
 - Fuzzing is intentionally deferred until the planned product features are implemented.
 
 ## Known validation gaps
