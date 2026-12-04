@@ -15,6 +15,7 @@ void nx_service_init(nx_service *svc)
     svc->failure_code = 0;
     svc->cleanup_pending = false;
     svc->restart_after_stop = false;
+    svc->start_after_cleanup = false;
     svc->transition_count = 0;
 }
 
@@ -47,6 +48,11 @@ bool nx_service_invariant_holds(const nx_service *svc)
     }
 
     if (svc->current != NX_SERVICE_FAILED && svc->cleanup_pending) {
+        return false;
+    }
+
+    if (svc->start_after_cleanup &&
+        (svc->current != NX_SERVICE_FAILED || svc->desired != NX_DESIRED_RUNNING)) {
         return false;
     }
 

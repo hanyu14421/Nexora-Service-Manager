@@ -13,8 +13,9 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 
 ## 已实现
 
-- **五态生命周期**：`STOPPED / STARTING / RUNNING / STOPPING / FAILED`，18 条显式转换规则，
-  非法转换一律拒绝并保留现场（不做"看起来成功"的兜底）。
+- **五态生命周期**：`STOPPED / STARTING / RUNNING / STOPPING / FAILED`，20 条显式转换规则，
+  非法转换一律拒绝并保留现场（不做"看起来成功"的兜底）。`FAILED` 清理未完成时 START
+  会记录为 `start_after_cleanup` 排队意图，清理屏障满足后立即启动；STOP 可撤销该意图。
 - **Service 类型**：`Type=simple / exec / oneshot / forking / notify`。
 - **Exec 钩子**：`ExecStartPre`（最多 4 条，按文件顺序串行，全部成功才启动主进程）、
   `ExecStartPost`、`ExecStop`、`ExecStopPost`、`ExecReload`
@@ -305,8 +306,9 @@ docs/build.md 构建细节
 | `FAILED` | 启动/运行/清理失败，保留失败阶段与错误码，需清理后重试 |
 
 关键规则：`STARTING + STOP` → `STOPPING` 并在停止后执行重启意图；`STOPPING + START` →
-继续停止并置 `restart_after_stop`；失败置 `cleanup_pending`，未清理完成不允许重新进入
-`STARTING`；`FAILED` 不会被普通事件覆盖，只能经 `CLEANUP_COMPLETED` → `RESET` 清除。
+继续停止并置 `restart_after_stop`；失败置 `cleanup_pending`，未清理完成时 START 只置
+`start_after_cleanup` 排队，不进入 `STARTING`，清理完成后由监督循环直接启动，STOP 可撤销；
+`FAILED` 不会被普通事件覆盖，只能经 `CLEANUP_COMPLETED` → `RESET` 清除。
 
 ## License
 

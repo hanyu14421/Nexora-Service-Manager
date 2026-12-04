@@ -29,6 +29,21 @@ void nx_unit_supervise(nx_unit *unit, uint64_t now_ms)
         unit->restart_at_ms = 0;
         return;
     }
+    if (unit->service.start_after_cleanup) {
+        /* An explicit START queued behind failed cleanup is not an automatic
+         * restart: once the barrier clears, reset the failed record and hand
+         * the request back to the normal scheduler. That path still validates
+         * Requires and generation budget; no Restart= delay or automatic
+         * restart budget is consumed. */
+        if (nx_manager_cleanup_if_idle(unit) != NX_STATUS_OK) {
+            return;
+        }
+        if (nx_service_apply(&unit->service, NX_EVENT_RESET_REQUESTED, 0) != NX_STATUS_OK) {
+            return;
+        }
+        unit->start_intent = true;
+        return;
+    }
     const bool resumable = unit->service.current == NX_SERVICE_FAILED ||
                            (unit->service.current == NX_SERVICE_STOPPED &&
                             unit->service.desired == NX_DESIRED_RUNNING);

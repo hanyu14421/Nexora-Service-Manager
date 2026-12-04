@@ -441,7 +441,7 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
         (void)snprintf(payload, sizeof payload,
                        "name=%s state=%s desired=%s gen=%llu op=%s phase=%s type=%s "
                        "policy=%s restarts=%u/%d pid=%d pgid=%d hasproc=%d "
-                       "cleanup=%d stage=%s code=%d cgroup=%s notify=%s active=%s sub=%s "
+                       "cleanup=%d queued=%s stage=%s code=%d cgroup=%s notify=%s active=%s sub=%s "
                        "result=%s reload=%s degraded=%s wants_failed=%s",
                        unit->definition.name, nx_service_state_name(unit->service.current),
                        nx_service_desired_name(unit->service.desired),
@@ -454,6 +454,7 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
                        unit->instance.has_process ? (int)unit->instance.process.pid : 0,
                        unit->instance.pgid, unit->instance.has_process ? 1 : 0,
                        unit->service.cleanup_pending ? 1 : 0,
+                       unit->service.start_after_cleanup ? "start" : "-",
                        nx_service_failure_stage_name(unit->service.failure_stage),
                        (int)unit->service.failure_code,
                        unit->cgroup_path[0] != '\0' ? unit->cgroup_path : "-",

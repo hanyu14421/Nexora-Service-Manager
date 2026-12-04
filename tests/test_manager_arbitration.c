@@ -6,8 +6,24 @@
 
 #include <nx/instance.h>
 #include <nx/control.h>
+#include <nx/runtime.h>
 
 #include "manager_arbitration_support.h"
+#include "support/fake_runtime.h"
+
+static void ma_attach_unreaped_process(nx_unit *unit)
+{
+    nx_fake_runtime_reset();
+    nx_fake_runtime_hold_reap_after_signal(true);
+    const char *const argv[] = {"fake-service", nullptr};
+    const nx_spawn_config config = {.argv = argv, .new_process_group = true};
+    nx_process_handle handle;
+    int32_t child_errno = 0;
+    NX_CHECK(nx_runtime_spawn(&config, 1, &handle, &child_errno) == NX_STATUS_OK);
+    unit->instance.process = handle;
+    unit->instance.has_process = true;
+    unit->instance.pgid = handle.pid;
+}
 
 static void test_restart_during_stopping_records_desired(void)
 {
@@ -138,7 +154,7 @@ static void test_duplicate_start_keeps_generation(void)
     NX_CHECK(unit->instance.generation_counter == 7);
 }
 
-static void test_failed_start_waits_for_cleanup(void)
+static void test_failed_start_queues_until_cleanup(void)
 {
     nx_manager_control control;
     nx_manager_control_init(&control);
@@ -146,10 +162,51 @@ static void test_failed_start_waits_for_cleanup(void)
     nx_unit *unit = ma_unit_of(&control, "fail");
 
     unit->service.current = NX_SERVICE_FAILED;
+    unit->service.desired = NX_DESIRED_RUNNING;
+    unit->service.failure_stage = NX_FAILURE_START;
+    unit->service.failure_code = 7;
     unit->service.cleanup_pending = true;
-    unit->instance.has_process = true;
-    NX_CHECK(nx_manager_start_unit(&control, unit) == NX_ERR_CLEANUP_PENDING);
+    ma_attach_unreaped_process(unit);
+
+    NX_CHECK(nx_manager_start_unit(&control, unit) == NX_STATUS_OK);
     NX_CHECK(unit->service.current == NX_SERVICE_FAILED);
+    NX_CHECK(unit->service.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(unit->service.start_after_cleanup);
+    NX_CHECK(unit->start_intent);
+
+    /* STOP cancels the queued start, and still preserves the cleanup debt. */
+    NX_CHECK(nx_manager_stop_unit(&control, unit) == NX_STATUS_OK);
+    NX_CHECK(unit->service.current == NX_SERVICE_FAILED);
+    NX_CHECK(unit->service.desired == NX_DESIRED_STOPPED);
+    NX_CHECK(!unit->service.start_after_cleanup);
+    NX_CHECK(!unit->start_intent);
+}
+
+static void test_failed_start_runs_after_cleanup_completes(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    ma_add_unit(&control, "recover");
+    nx_unit *unit = ma_unit_of(&control, "recover");
+
+    nx_fake_runtime_reset();
+    unit->service.current = NX_SERVICE_FAILED;
+    unit->service.desired = NX_DESIRED_RUNNING;
+    unit->service.failure_stage = NX_FAILURE_START;
+    unit->service.failure_code = 9;
+    unit->service.cleanup_pending = true;
+    unit->definition.restart_policy = NX_RESTART_NONE;
+
+    NX_CHECK(nx_manager_start_unit(&control, unit) == NX_STATUS_OK);
+    NX_CHECK(unit->service.start_after_cleanup);
+    const uint64_t generation = unit->instance.generation_counter;
+
+    nx_manager_tick(&control);
+    NX_CHECK(!unit->service.start_after_cleanup);
+    NX_CHECK(unit->instance.generation_counter == generation + 1);
+    NX_CHECK(unit->instance.operation.kind == NX_OP_KIND_START);
+    NX_CHECK(unit->service.current == NX_SERVICE_STARTING ||
+             unit->service.current == NX_SERVICE_RUNNING);
 }
 
 static void test_stop_cancels_clean_exit_autorestart(void)
@@ -272,7 +329,8 @@ int main(void)
     test_stop_running_records_desired_immediately();
     test_stop_begin_accepts_recorded_request();
     test_duplicate_start_keeps_generation();
-    test_failed_start_waits_for_cleanup();
+    test_failed_start_queues_until_cleanup();
+    test_failed_start_runs_after_cleanup_completes();
     test_stop_cancels_clean_exit_autorestart();
     test_stop_start_stop_sequence_is_last_request_wins();
     test_repeated_stop_while_stopping_is_idempotent();

@@ -307,9 +307,27 @@ nx_status nx_manager_start_unit(nx_manager_control *control, nx_unit *unit)
         return budget;
     }
     if (unit->service.current == NX_SERVICE_FAILED) {
-        /* Explicit start on a failed unit is a retry request: it is accepted
-         * only after the failed instance released every resource, and it still
-         * goes through the start-limit budget. */
+        /* Explicit start on a failed unit is a retry request. If cleanup is
+         * still running, keep the request instead of rejecting it: the state
+         * machine records start_after_cleanup and the supervisor starts the
+         * unit as soon as the cleanup barrier is satisfied. A later STOP can
+         * cancel the queued intent. */
+        if (unit->service.cleanup_pending) {
+            const nx_status deferred =
+                nx_service_apply(&unit->service, NX_EVENT_START_REQUESTED, 0);
+            if (deferred != NX_STATUS_OK) {
+                return deferred;
+            }
+            unit->start_intent = true;
+            unit->stop_intent = false;
+            unit->restart_intent = false;
+            const nx_status closure = nx_orch_mark_start_closure(control, unit);
+            if (closure != NX_STATUS_OK) {
+                return closure;
+            }
+            nx_orch_run_jobs(control);
+            return NX_STATUS_OK;
+        }
         const nx_status reset = nx_manager_reset_failed(control, unit);
         if (reset != NX_STATUS_OK) {
             return reset;
@@ -464,6 +482,16 @@ nx_status nx_manager_stop_unit(nx_manager_control *control, nx_unit *unit)
         if (noted != NX_STATUS_OK) {
             return noted;
         }
+    }
+    if (unit->service.current == NX_SERVICE_FAILED) {
+        /* STOP also cancels a START queued behind failed cleanup. The failed
+         * state itself is preserved until cleanup completes and is reset by
+         * the normal stop path, never by clearing flags alone. */
+        const nx_status noted = nx_service_apply(&unit->service, NX_EVENT_STOP_REQUESTED, 0);
+        if (noted != NX_STATUS_OK) {
+            return noted;
+        }
+        unit->start_intent = false;
     }
     nx_orch_apply_stop_plan(&plan, false);
     nx_orch_run_jobs(control);
