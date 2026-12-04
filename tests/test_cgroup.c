@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <nx/cgroup.h>
@@ -184,6 +185,7 @@ static void test_kill_once_enumerates_more_than_sixty_four_members(void)
         children[started] = child;
     }
 
+    bool sweep_ok = false;
     NX_CHECK(started == MEMBER_COUNT);
     if (started == MEMBER_COUNT) {
         FILE *file = fopen(procs, "w");
@@ -193,22 +195,34 @@ static void test_kill_once_enumerates_more_than_sixty_four_members(void)
                 (void)fprintf(file, "%ld\n", (long)children[i]);
             }
             NX_CHECK(fclose(file) == 0);
-            NX_CHECK(nx_cgroup_kill_once(path) == NX_STATUS_OK);
+            const nx_status swept = nx_cgroup_kill_once(path);
+            NX_CHECK(swept == NX_STATUS_OK);
+            sweep_ok = swept == NX_STATUS_OK;
         }
     }
 
-    /* Always reap every child, including after an assertion failure. */
-    for (size_t i = 0; i < started; ++i) {
-        (void)kill(children[i], SIGKILL);
-    }
+    /* A successful sweep must have killed every listed process, not just the
+     * first fixed-size batch. Bound observation and reap any leaked child. */
     for (size_t i = 0; i < started; ++i) {
         int status = 0;
-        pid_t waited;
-        do {
-            waited = waitpid(children[i], &status, 0);
-        } while (waited < 0 && errno == EINTR);
+        pid_t waited = 0;
+        for (unsigned attempt = 0; attempt < 100; ++attempt) {
+            waited = waitpid(children[i], &status, WNOHANG);
+            if (waited != 0) {
+                break;
+            }
+            const struct timespec pause = {0, 10 * 1000000L};
+            (void)nanosleep(&pause, nullptr);
+        }
+        if (waited == 0) {
+            NX_CHECK(false);
+            (void)kill(children[i], SIGKILL);
+            do {
+                waited = waitpid(children[i], &status, 0);
+            } while (waited < 0 && errno == EINTR);
+        }
         NX_CHECK(waited == children[i]);
-        if (waited == children[i]) {
+        if (waited == children[i] && sweep_ok) {
             NX_CHECK(WIFSIGNALED(status));
             NX_CHECK(WTERMSIG(status) == SIGKILL);
         }
