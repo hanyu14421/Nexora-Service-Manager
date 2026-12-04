@@ -167,7 +167,7 @@ static void test_restart_preflights_dependent_two_generation_budget(void)
     NX_CHECK(dependent->instance.operation.kind == NX_OP_KIND_NONE);
     NX_CHECK(!dependent->restart_intent && !dependent->stop_intent &&
              !dependent->start_intent);
-    NX_CHECK(dependent->reconnect_after[0] == '\\0');
+    NX_CHECK(dependent->reconnect_after[0] == '\0');
     NX_CHECK(dependent->reconnect_generation == 0);
 }
 
