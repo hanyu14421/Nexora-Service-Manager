@@ -1,0 +1,7 @@
+[Unit]
+Description=Dependent stopped by the earlier root stop
+Requires=root
+After=root
+[Service]
+Type=simple
+ExecStart=/bin/sleep 30
