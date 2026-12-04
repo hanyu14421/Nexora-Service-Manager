@@ -34,19 +34,6 @@ generation() {
     ctl inspect gated | sed -n 's/.*gen=\([0-9][0-9]*\).*/\1/p'
 }
 
-wait_pid_gone() {
-    pid=$1
-    i=0
-    while [ "$i" -lt 160 ]; do
-        if ! kill -0 "$pid" 2>/dev/null; then
-            return 0
-        fi
-        i=$((i + 1))
-        sleep 0.025
-    done
-    fail "cancelled ExecStartPost process $pid is still alive"
-}
-
 # The first ExecStartPost is a real, blocked child. A client timeout does not
 # cancel the Manager operation; an explicit STOP must cancel and reap that
 # hook, settle the old START generation, and prevent it from publishing RUNNING.
@@ -64,7 +51,9 @@ old_hook_pid=$(cat "${NX_TEST_ROOT}/post.pid")
 
 ctl stop gated
 wait_state STOPPED
-wait_pid_gone "$old_hook_pid"
+if kill -0 "$old_hook_pid" 2>/dev/null; then
+    fail "STOPPED was published while the old ExecStartPost process was still alive"
+fi
 
 stopped_generation=$(generation)
 [ -n "$stopped_generation" ] || fail "could not read the settled STOP generation"
