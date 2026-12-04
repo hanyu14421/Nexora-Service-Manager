@@ -44,7 +44,8 @@
 ## 3. 操作仲裁
 
 - 同一 Unit 同一时刻只有一个操作在跑（`operation` 非终态），由 Manager 串行推进，不存在并发交错。
-- 每次操作 `generation+1`；退出、清理、钩子结果都带代次校验，旧代次只被丢弃。计数值到达
+- 每次操作 `generation+1`；钩子结果带代次校验。启动进程或钩子句柄若属于其它代次，不会被当作
+  当前 START/RELOAD 的完成证据，而是以 `NX_ERR_STALE_GENERATION` 失败并交给清理回收。计数值到达
   `UINT64_MAX` 时拒绝开启新操作（不会回绕到 0 让旧代次重新匹配）。
 - 复合请求按完整预算预检：`RUNNING/STARTING` 的 `restart` 需要 STOP 和 START 两个代次，
   `STOPPING` 的排队 restart 需要后续 START 一个代次，`STOPPED/FAILED` 的 start 需要一个代次。
