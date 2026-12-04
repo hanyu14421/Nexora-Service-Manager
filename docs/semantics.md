@@ -58,6 +58,8 @@ STOP_COMPLETED 清失败信息与 `cleanup_pending`；失败事件写
 ## 3. 操作仲裁
 
 - 同一 Unit 同一时刻只有一个操作在跑（`operation` 非终态），由 Manager 串行推进，不存在并发交错。
+  `START` 还要求主状态为 `STOPPED`，且没有未回收的钩子、主进程句柄、存活进程组或未终态作业；
+  资源债务未清时返回 `NX_ERR_CLEANUP_PENDING`，不会覆盖旧句柄或复用旧进程组。
 - 每次操作 `generation+1`；钩子结果带代次校验。启动进程或钩子句柄若属于其它代次，不会被当作
   当前 START/RELOAD 的完成证据，而是以 `NX_ERR_STALE_GENERATION` 失败并交给清理回收。计数值到达
   `UINT64_MAX` 时拒绝开启新操作（不会回绕到 0 让旧代次重新匹配）。
@@ -142,7 +144,9 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
     与组回收在清理步进中完成，不在 IPC/事件循环线程里 `sleep`。因此独立客户端在组清理期间仍可被服务。
   - `process`：TERM/KILL 都只针对主进程，刻意保留的子进程不属于本 Unit 的清理责任。
   - `none`：不发任何信号；只有进程在 `TimeoutStopSec` 内自行退出才算 `STOPPED`，否则停止超时进入
-    `FAILED(STOP_CLEANUP)`，Manager 不会替它决定生死。
+    `FAILED(STOP_CLEANUP)`，Manager 不会替它决定生死。后续清理步进同样遵守这条边界：不补发
+    `SIGKILL`，保留主进程句柄等待自行退出；资源一直未回收时 Manager 关停以未清债务退出，而不是
+    静默杀掉进程。
 - `User`/`Group` 在加载期解析为数字身份并拒绝未知账号；root 下先 `initgroups` 再 `setgid`、`setuid`，
   非 root 仅允许切换到当前身份，否则子进程 exec 前失败并回报 `START_FAILED`。
 - 显式启动依赖不会因为启动者停止而自动停止；但停止被依赖者会先停所有未停止的依赖者。
@@ -234,7 +238,9 @@ Unit 状态行的 `degraded=` 记录具体原因：`cgroup-off`（无 v2 或根�
 - 限流：`StartLimitBurst`（默认 5）在 `StartLimitIntervalSec`（默认 10s）内用完即放弃，
   该 burst 计数只统计自动重启；显式 START/RESTART 不增加 `auto_restarts`，但仍受时间窗约束。
   两个键均定义在 `[Service]` 段。
-  置 `FAILED`、`desired=STOPPED`；窗口滑过计数归零；`0` 表示不限流（会无限重启）。
+  达到上限后不再自动拉起：经 `STOP_REQUESTED` 清 `desired` 并取消排队的 START/restart 意图，
+  已有失败记录保持 `FAILED`（含 `STOP_CLEANUP` 债务），`Restart=always` 的干净退出则停在
+  `STOPPED`；窗口滑过计数归零；`0` 表示不限流（会无限重启）。
 - `reset-failed` 清失败、计数、窗口与重启意图，不改变代次（它不是一次生命周期操作）。
 
 ## 9. ExecReload 与配置重载

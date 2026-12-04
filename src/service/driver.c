@@ -244,6 +244,16 @@ bool nx_service_instance_owns_resources(const nx_service_instance *instance)
            (instance->has_process || instance->hook_active || instance->pgid > 0);
 }
 
+/* KillMode=none means the stop timeout must not turn into a Manager-issued
+ * signal. Keep the handle owned so a later exit is still reaped, but never
+ * escalate to SIGKILL behind the policy's back. */
+static bool nx_cleanup_respects_no_signals(const nx_service_instance *instance)
+{
+    return instance->service != nullptr &&
+           instance->service->failure_stage == NX_FAILURE_STOP_CLEANUP &&
+           instance->stop_params.kill_mode == NX_KILL_NONE;
+}
+
 /* Collect every resource the instance still owns, escalating to SIGKILL.
  * Returns NX_STATUS_OK only when nothing is owned any more; while a child or
  * a process group remains unconfirmed the caller must call again. */
@@ -253,6 +263,7 @@ nx_status nx_service_instance_cleanup_step(nx_service_instance *instance)
         return NX_ERR_INVALID_ARGUMENT;
     }
     bool owned = false;
+    const bool no_signals = nx_cleanup_respects_no_signals(instance);
 
     if (instance->hook_active) {
         (void)nx_runtime_signal(&instance->hook, SIGKILL);
@@ -264,10 +275,12 @@ nx_status nx_service_instance_cleanup_step(nx_service_instance *instance)
     }
 
     if (instance->has_process) {
-        if (instance->pgid > 0) {
-            (void)nx_runtime_kill_group(instance->pgid, SIGKILL);
-        } else {
-            (void)nx_runtime_signal(&instance->process, SIGKILL);
+        if (!no_signals) {
+            if (instance->pgid > 0) {
+                (void)nx_runtime_kill_group(instance->pgid, SIGKILL);
+            } else {
+                (void)nx_runtime_signal(&instance->process, SIGKILL);
+            }
         }
         nx_driver_poll_main(instance);
         owned = owned || instance->has_process;

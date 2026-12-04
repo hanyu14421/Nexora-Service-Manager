@@ -139,7 +139,14 @@ void nx_unit_supervise(nx_unit_registry *registry, nx_unit *unit, uint64_t now_m
     }
     if (unit->definition.start_limit_interval_ms > 0 &&
         unit->auto_restarts >= (unsigned)unit->definition.start_limit_burst) {
-        unit->service.desired = NX_DESIRED_STOPPED;
+        /* The start limit removes the Run intent through the state machine.
+         * Directly writing desired would leave start_after_cleanup (or a
+         * queued restart marker) orphaned and could violate the invariant. */
+        if (nx_service_apply(&unit->service, NX_EVENT_STOP_REQUESTED, 0) != NX_STATUS_OK) {
+            fprintf(stderr, "nx-manager: %s: start limit could not clear desired state\n",
+                    unit->definition.name);
+            (void)fflush(stderr);
+        }
         unit->restart_at_ms = 0;
         fprintf(stderr, "nx-manager: %s: start limit reached after %u restarts (stage=%s)\n",
                 unit->definition.name, unit->auto_restarts,

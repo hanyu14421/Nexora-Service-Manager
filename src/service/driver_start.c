@@ -169,6 +169,16 @@ nx_status nx_service_instance_start_begin(nx_service_instance *instance,
     if (instance->service->current != NX_SERVICE_STOPPED) {
         return NX_ERR_ILLEGAL_TRANSITION;
     }
+    if (instance->has_process || instance->hook_active ||
+        (instance->pgid > 0 && nx_runtime_group_alive(instance->pgid))) {
+        /* A new start must not overwrite a process or hook handle that the
+         * cleanup progression still owns. */
+        return NX_ERR_CLEANUP_PENDING;
+    }
+    if (nx_service_instance_job_pending(instance) ||
+        !nx_operation_is_terminal(&instance->operation)) {
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
     if (params->exec_start->argv[0] == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
