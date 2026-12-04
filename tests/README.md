@@ -28,6 +28,8 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-notify` | Real Unix datagram socket, sender identity, exact READY field boundaries, multiline readiness, permissions, and cleanup |
 | `test-service-driver` | Real-process start/stop, TERM-to-KILL process-group escalation, hooks, oneshot, reload, and cancellation |
 | `test-service-driver-deterministic` | Driver state progression using a controllable fake Runtime, immediate child exit, duplicate start rejection, cancellation, start-post success/failure commit ordering, notify timeout failure plus cleanup, stop-post hook failure isolation, hook-timeout reap ownership, and stale START/STOP/RELOAD job-generation fencing |
+| `test-service-stale-recovery` | Second-edge settlement after a stale START/STOP/RELOAD job is fenced; verifies operation terminality, failure classification, process/Hook ownership retention, cleanup/reap, and stale-result reset on a fresh generation |
+| `test-transition-actions` | Public state-machine action contracts for START, STOP, queued restart, deferred cleanup start, STOP completion, cleanup completion, retry, reset, clean exit, and failure-stage mapping |
 | `test-service-driver-contracts` | Reload argument rejection and atomicity; a null Service pointer must be rejected without dereference, operation mutation, or process creation; a forking-start readiness timeout must retain process ownership through termination and reap |
 | `test-manager-arbitration` | Manager request arbitration, reconnect-generation gates, multi-dependent coordination, and dependency-failure convergence; intentionally white-box and complemented by the real-Manager black-box arbitration scenario |
 | `test-manager-wants-receipt` | A failed `Wants` dependency is reported once in `wants_failed` without blocking the consumer; a healthy optional dependency leaves the receipt empty |
@@ -225,3 +227,23 @@ independent ping exceeded its 150 ms client deadline while the Manager synchrono
 the exited process group. The resource-ownership executable also compiled and exposed six failed
 contract assertions across reset-failed and daemon-reload. These are production defects to fix in
 a separate production-code change; this PR intentionally remains test-only.
+
+
+## Current-main lifecycle contract expansion (`769f3cac`)
+
+The test-only branch adds two focused executables:
+
+- `service-stale-recovery` verifies the **second step** after a stale job is fenced. It checks that START and STOP settle as failures without losing process ownership, that the cleanup path reaps the retained process, and that stale RELOAD fails while its Hook remains owned until explicit cleanup. A subsequent START also proves that binding a fresh generation clears the stale result.
+- `transition-actions` asserts the externally visible state/intent/failure effects of every currently reachable action family. It deliberately tests public Service behavior rather than copying the private transition table.
+
+The existing stale-generation tests remain in place as first-edge fencing tests. They are not substitutes for the new settlement tests.
+
+### Open static-audit findings carried forward
+
+These are deliberately recorded as **open**, not represented as fixed by test additions:
+
+1. `nx_orch_now_ms()` ignores `clock_gettime()` failure and can read an uninitialized `timespec`. A deterministic regression needs a clock wrapper or injected clock seam; no such seam currently exists.
+2. `nx_orch_cgroup_release()` ignores kill/destroy outcomes and clears `cgroup_path` unconditionally; `nx_cgroup_destroy()` also discards `rmdir()` failure. The current public API cannot assert that Manager-owned path-retention contract. This needs a production API/ownership correction before a reliable regression can be written.
+3. `nx_read_pids()` stops at the caller's fixed capacity without reporting truncation. The 64-entry fallback in `nx_cgroup_kill_once()` can therefore miss additional members when `cgroup.kill` is unavailable. A regression should be added together with a complete enumeration or explicit overflow contract; merely asserting that the first 64 signals were attempted would bless incomplete cleanup.
+
+No production source or public header is changed in this branch. These tests are added but are **not claimed to compile or pass** until the branch CI runs.
