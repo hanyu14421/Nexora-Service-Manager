@@ -229,6 +229,47 @@ static void test_start_preflights_exhausted_dependency_budget(void)
              !consumer->restart_intent);
 }
 
+
+static void test_restart_preflights_queued_start_of_stopping_dependent(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "origin");
+    add_unit(&control, "dependent");
+    nx_unit *origin = unit_of(&control, "origin");
+    nx_unit *dependent = unit_of(&control, "dependent");
+    require_unit(dependent, "origin");
+
+    origin->service.current = NX_SERVICE_RUNNING;
+    origin->service.desired = NX_DESIRED_RUNNING;
+    origin->instance.generation_counter = 20;
+    dependent->service.current = NX_SERVICE_STOPPING;
+    dependent->service.desired = NX_DESIRED_STOPPED;
+    NX_CHECK(nx_service_apply(&dependent->service, NX_EVENT_START_REQUESTED, 0) ==
+             NX_STATUS_OK);
+    dependent->restart_intent = true;
+    dependent->instance.operation.kind = NX_OP_KIND_STOP;
+    dependent->instance.operation.phase = NX_PHASE_WAIT_EXIT;
+    dependent->instance.operation.generation = UINT64_MAX;
+    dependent->instance.generation_counter = UINT64_MAX;
+
+    NX_CHECK(nx_manager_restart_unit(&control, origin) == NX_ERR_ILLEGAL_TRANSITION);
+    NX_CHECK(origin->service.current == NX_SERVICE_RUNNING);
+    NX_CHECK(origin->service.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(origin->instance.generation_counter == 20);
+    NX_CHECK(origin->instance.operation.kind == NX_OP_KIND_NONE);
+    NX_CHECK(!origin->restart_intent && !origin->stop_intent && !origin->start_intent);
+    NX_CHECK(dependent->service.current == NX_SERVICE_STOPPING);
+    NX_CHECK(dependent->service.desired == NX_DESIRED_RUNNING);
+    NX_CHECK(dependent->service.restart_after_stop);
+    NX_CHECK(dependent->instance.generation_counter == UINT64_MAX);
+    NX_CHECK(dependent->instance.operation.kind == NX_OP_KIND_STOP);
+    NX_CHECK(dependent->instance.operation.phase == NX_PHASE_WAIT_EXIT);
+    NX_CHECK(dependent->instance.operation.generation == UINT64_MAX);
+    NX_CHECK(dependent->restart_intent);
+    NX_CHECK(!dependent->stop_intent && !dependent->start_intent);
+}
+
 int main(void)
 {
     test_restart_with_only_one_generation_left_fails_atomically();
@@ -237,5 +278,6 @@ int main(void)
     test_restart_preflights_dependent_two_generation_budget();
     test_stop_preflights_exhausted_dependent_budget();
     test_start_preflights_exhausted_dependency_budget();
+    test_restart_preflights_queued_start_of_stopping_dependent();
     return nx_test_result();
 }
