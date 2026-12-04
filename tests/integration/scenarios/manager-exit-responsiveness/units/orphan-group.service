@@ -1,0 +1,5 @@
+[Service]
+Type=simple
+ExecStart=/bin/sh @NX_TEST_ROOT@/units/orphan-group.sh
+KillMode=control-group
+TimeoutStopSec=1s
