@@ -299,7 +299,7 @@ nx_ipc_code nx_ipc_parse_response(const char *line, size_t length, nx_ipc_respon
             return NX_IPC_ERR_PROTOCOL;
         }
         out->code = NX_IPC_OK;
-        (void)strcpy(out->payload, payload);
+        (void)memcpy(out->payload, payload, used + 1);
         out->message[0] = '\0';
         return NX_IPC_OK;
     }
@@ -330,7 +330,7 @@ nx_ipc_code nx_ipc_parse_response(const char *line, size_t length, nx_ipc_respon
     }
 
     out->code = (nx_ipc_code)code;
-    (void)strcpy(out->message, message);
+    (void)memcpy(out->message, message, used + 1);
     out->payload[0] = '\0';
     return NX_IPC_OK;
 }
