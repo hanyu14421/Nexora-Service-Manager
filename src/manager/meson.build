@@ -3,6 +3,8 @@ nx_manager = executable(
   'main.c',
   'control.c',
   'orchestrate.c',
+  'orchestrate_schedule.c',
+  'supervise.c',
   'reload.c',
   'boot.c',
   link_language: 'cpp',

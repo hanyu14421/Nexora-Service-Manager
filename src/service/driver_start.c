@@ -1,0 +1,445 @@
+#define _GNU_SOURCE
+#define _POSIX_C_SOURCE 200809L
+
+#include <signal.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <time.h>
+
+#include <nx/instance.h>
+#include <nx/operation.h>
+#include <nx/runtime.h>
+
+#include "driver_internal.h"
+
+
+static nx_status nx_launch_start(nx_service_instance *instance)
+{
+    nx_status status = nx_driver_step(instance, NX_PHASE_EXEC_START);
+    if (status != NX_STATUS_OK) {
+        return nx_driver_operation_finish(instance, status, 0);
+    }
+
+    int32_t child_errno = 0;
+    status = nx_runtime_spawn(instance->start_params.exec_start,
+                              instance->operation.generation, &instance->process, &child_errno);
+    if (status != NX_STATUS_OK) {
+        (void)nx_operation_fail(&instance->operation);
+        (void)nx_service_apply(instance->service, NX_EVENT_START_FAILED, child_errno);
+        return nx_driver_operation_finish(instance, status, child_errno);
+    }
+    instance->has_process = true;
+    const nx_service_type type = instance->start_params.type;
+    instance->kill_mode = type == NX_SVC_TYPE_FORKING ? NX_KILL_PROCESS
+                                                      : instance->start_params.kill_mode;
+    instance->pgid = instance->kill_mode == NX_KILL_CONTROL_GROUP ||
+                            instance->kill_mode == NX_KILL_MIXED
+                        ? instance->process.pid
+                        : 0;
+
+    status = nx_driver_step(instance, NX_PHASE_WAIT_READY);
+    if (status != NX_STATUS_OK) {
+        return nx_driver_operation_finish(instance, status, 0);
+    }
+
+    const int ready_ms = instance->start_params.ready_timeout_ms > 0
+                             ? instance->start_params.ready_timeout_ms
+                             : NX_DRIVER_DEFAULT_EXEC_TIMEOUT_MS;
+    instance->job_deadline_ms = (uint64_t)nx_driver_now_ms() + (uint64_t)ready_ms;
+    switch (type) {
+    case NX_SVC_TYPE_NOTIFY:
+        instance->job_stage = NX_JS_NOTIFY_WAIT;
+        break;
+    case NX_SVC_TYPE_FORKING:
+        instance->job_stage = NX_JS_FORK_CHILD;
+        break;
+    case NX_SVC_TYPE_ONESHOT:
+        instance->job_stage = NX_JS_ONESHOT_WAIT;
+        break;
+    case NX_SVC_TYPE_SIMPLE:
+    case NX_SVC_TYPE_EXEC:
+    default:
+        if (instance->start_params.ready_timeout_ms <= 0) {
+            instance->job_deadline_ms =
+                (uint64_t)nx_driver_now_ms() + NX_DRIVER_MIN_READY_PROBE_MS;
+        }
+        instance->job_stage = NX_JS_SIMPLE_WAIT;
+        break;
+    }
+    return NX_STATUS_OK;
+}
+
+static bool nx_start_fail(nx_service_instance *instance, nx_service_event event, int32_t code,
+                          nx_status status)
+{
+    (void)nx_operation_fail(&instance->operation);
+    if (instance->service->current == NX_SERVICE_RUNNING) {
+        event = NX_EVENT_RUNTIME_EXIT;
+    }
+    (void)nx_service_apply(instance->service, event, code);
+    if (instance->has_process) {
+        (void)nx_runtime_kill_group(instance->pgid, SIGTERM);
+        if (instance->pgid <= 0) {
+            (void)nx_runtime_signal(&instance->process, SIGTERM);
+        }
+        instance->job_deadline_ms = (uint64_t)nx_driver_now_ms() + NX_DRIVER_TERM_GRACE_MS;
+        instance->job_stage = NX_JS_CLEANUP;
+        instance->job_status = status;
+        instance->job_code = code;
+        return false;
+    }
+    instance->job_status = status;
+    instance->job_code = code;
+    instance->job_stage = NX_JOB_IDLE;
+    return true;
+}
+
+static bool nx_start_complete_ok(nx_service_instance *instance)
+{
+    if (instance->start_params.type == NX_SVC_TYPE_ONESHOT &&
+        !instance->start_params.remain_after_exit) {
+        nx_status begin = nx_operation_begin(&instance->operation, NX_OP_KIND_STOP,
+                                             &instance->generation_counter);
+        if (begin == NX_STATUS_OK) {
+            begin = nx_driver_raise(instance, NX_EVENT_STOP_REQUESTED, 0);
+        }
+        if (begin == NX_STATUS_OK) {
+            begin = nx_driver_step(instance, NX_PHASE_EXEC_STOP);
+        }
+        /* A finished oneshot says nothing about the group it leaves behind;
+         * keep the pgid while the group is alive so the stop path can collect it. */
+        if (nx_driver_group_gone(instance)) {
+            instance->pgid = 0;
+        }
+        instance->job_status = begin;
+        if (begin != NX_STATUS_OK) {
+            instance->job_stage = NX_JOB_IDLE;
+            return true;
+        }
+        instance->job_stage = NX_JS_ONESHOT_STOP;
+        return false;
+    }
+    instance->job_status = NX_STATUS_OK;
+    instance->job_stage = NX_JOB_IDLE;
+    return true;
+}
+
+static bool nx_start_ready(nx_service_instance *instance)
+{
+    if (nx_driver_step(instance, NX_PHASE_START_COMPLETE) != NX_STATUS_OK) {
+        /* The phase bookkeeping refused the completion; treating the service as
+         * started would hide that. */
+        return nx_start_fail(instance, NX_EVENT_START_FAILED, 0,
+                             NX_ERR_ILLEGAL_PHASE);
+    }
+    if (instance->start_params.exec_start_post != nullptr) {
+        if (nx_driver_hook_begin(instance, instance->start_params.exec_start_post,
+                          instance->start_params.ready_timeout_ms, NX_JS_POST_HOOK) !=
+            NX_STATUS_OK) {
+            return nx_start_fail(instance, NX_EVENT_START_FAILED, instance->job_code,
+                                 NX_ERR_EXEC_FAILED);
+        }
+        return false;
+    }
+    if (nx_driver_raise(instance, NX_EVENT_READY_CONFIRMED, 0) != NX_STATUS_OK) {
+        return nx_start_fail(instance, NX_EVENT_START_FAILED, 0, NX_ERR_ILLEGAL_TRANSITION);
+    }
+    return nx_start_complete_ok(instance);
+}
+
+nx_status nx_service_instance_start_begin(nx_service_instance *instance,
+                                          const nx_start_params *params)
+{
+    if (instance == nullptr || instance->service == nullptr || params == nullptr ||
+        params->exec_start == nullptr) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (instance->service->current != NX_SERVICE_STOPPED) {
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
+    if (params->exec_start->argv[0] == nullptr) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (params->type == NX_SVC_TYPE_FORKING &&
+        (params->pid_file == nullptr || params->pid_file[0] == '\0')) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+
+    nx_status status = nx_operation_begin(&instance->operation, NX_OP_KIND_START,
+                                          &instance->generation_counter);
+    if (status != NX_STATUS_OK) {
+        return status;
+    }
+    instance->start_params = *params;
+    status = nx_driver_step(instance, NX_PHASE_WAIT_DEPS);
+    if (status != NX_STATUS_OK) {
+        return nx_driver_operation_finish(instance, status, 0);
+    }
+    status = nx_driver_step(instance, NX_PHASE_PREPARE);
+    if (status != NX_STATUS_OK) {
+        return nx_driver_operation_finish(instance, status, 0);
+    }
+    status = nx_driver_raise(instance, NX_EVENT_START_REQUESTED, 0);
+    if (status != NX_STATUS_OK) {
+        return nx_driver_operation_finish(instance, status, 0);
+    }
+
+    if (params->exec_start_pre != nullptr) {
+        status = nx_driver_hook_begin(instance, params->exec_start_pre, params->ready_timeout_ms,
+                               NX_JS_PRE_HOOK);
+        if (status != NX_STATUS_OK) {
+            (void)nx_operation_fail(&instance->operation);
+            (void)nx_service_apply(instance->service, NX_EVENT_START_FAILED, instance->job_code);
+            return nx_driver_operation_finish(instance, status, instance->job_code);
+        }
+        return NX_STATUS_OK;
+    }
+    return nx_launch_start(instance);
+}
+
+bool nx_service_instance_start_step(nx_service_instance *instance)
+{
+    if (instance == nullptr || instance->service == nullptr) {
+        return true;
+    }
+    if (instance->job_stage == NX_JS_ONESHOT_STOP) {
+        return nx_service_instance_stop_step(instance);
+    }
+    if (instance->operation.kind != NX_OP_KIND_START) {
+        return true;
+    }
+    if (instance->service->current == NX_SERVICE_STOPPING) {
+        instance->job_stage = NX_JOB_IDLE;
+        return true;
+    }
+
+    switch (instance->job_stage) {
+    case NX_JS_PRE_HOOK: {
+        nx_status hook = NX_STATUS_OK;
+        bool pending_failure = false;
+        if (!nx_driver_hook_poll(instance, &hook, &pending_failure)) {
+            if (pending_failure) {
+                nx_driver_hook_report_failure(instance, hook);
+                /* The failure is recorded; if the reap still cannot be confirmed
+                 * past the deadline the job closes and leaves the handle owned so
+                 * the cleanup progression, not this stage, finishes it. */
+                if (nx_driver_now_ms() >= (int64_t)instance->job_deadline_ms +
+                                       NX_DRIVER_KILL_GRACE_MS) {
+                    instance->job_stage = NX_JOB_IDLE;
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (hook != NX_STATUS_OK) {
+            if (nx_driver_hook_failure_finished(instance)) {
+                return true;
+            }
+            return nx_start_fail(instance, NX_EVENT_START_FAILED, instance->job_code, hook);
+        }
+        return nx_launch_start(instance) == NX_STATUS_OK
+                   ? false
+                   : instance->job_stage == NX_JOB_IDLE;
+    }
+    case NX_JS_SIMPLE_WAIT:
+        /* A zombie is still visible in /proc, so "is alive" must mean "reaped
+         * recently and still running", not "has not been collected". */
+        nx_driver_poll_main(instance);
+        if (!nx_driver_alive(instance)) {
+            nx_driver_poll_main(instance);
+            return nx_start_fail(instance, NX_EVENT_START_FAILED, instance->job_code,
+                                 NX_ERR_NO_SUCH_PROCESS);
+        }
+        if (nx_driver_now_ms() >= (int64_t)instance->job_deadline_ms) {
+            return nx_start_ready(instance);
+        }
+        return false;
+    case NX_JS_NOTIFY_WAIT:
+        if (nx_notify_poll_ready(instance->start_params.notify_fd, instance->process.pid)) {
+            return nx_start_ready(instance);
+        }
+        if (!nx_driver_alive(instance)) {
+            nx_driver_poll_main(instance);
+            return nx_start_fail(instance, NX_EVENT_START_FAILED, instance->job_code,
+                                 NX_ERR_NO_SUCH_PROCESS);
+        }
+        if (nx_driver_now_ms() >= (int64_t)instance->job_deadline_ms) {
+            nx_driver_cleanup_process(instance);
+            instance->job_deadline_ms = (uint64_t)nx_driver_now_ms() + NX_DRIVER_KILL_GRACE_MS;
+            instance->job_stage = NX_JS_CLEANUP;
+            instance->job_status = NX_ERR_TIMEOUT;
+            return false;
+        }
+        return false;
+    case NX_JS_FORK_CHILD: {
+        nx_reap_result reap = NX_REAP_RUNNING;
+        int32_t code = 0;
+        const nx_status status = nx_runtime_reap(&instance->process, &reap, &code);
+        if (status == NX_STATUS_OK && reap == NX_REAP_RUNNING) {
+            if (nx_driver_now_ms() >= (int64_t)instance->job_deadline_ms) {
+                /* Keep the handle so nx_start_fail() terminates the launcher and
+                 * enters NX_JS_CLEANUP; dropping it here orphans the process. */
+                return nx_start_fail(instance, NX_EVENT_START_TIMEOUT, 0, NX_ERR_TIMEOUT);
+            }
+            return false;
+        }
+        instance->has_process = false;
+        if (status != NX_STATUS_OK || reap != NX_REAP_EXITED || code != 0) {
+            return nx_start_fail(instance, NX_EVENT_START_FAILED, code, NX_ERR_EXEC_FAILED);
+        }
+        instance->job_deadline_ms = (uint64_t)nx_driver_now_ms() + NX_DRIVER_PIDFILE_GRACE_MS;
+        instance->job_stage = NX_JS_FORK_PIDFILE;
+        return false;
+    }
+    case NX_JS_FORK_PIDFILE: {
+        int daemon_pid = 0;
+        if (nx_runtime_read_pidfile(instance->start_params.pid_file, &daemon_pid) ==
+            NX_STATUS_OK) {
+            const nx_status status = nx_runtime_adopt(daemon_pid,
+                                                      instance->operation.generation,
+                                                      &instance->process);
+            if (status != NX_STATUS_OK) {
+                return nx_start_fail(instance, NX_EVENT_START_FAILED, (int32_t)status, status);
+            }
+            instance->has_process = true;
+            instance->pgid = 0;
+            return nx_start_ready(instance);
+        }
+        if (nx_driver_now_ms() >= (int64_t)instance->job_deadline_ms) {
+            return nx_start_fail(instance, NX_EVENT_START_FAILED,
+                                 (int32_t)NX_ERR_INVALID_ARGUMENT, NX_ERR_INVALID_ARGUMENT);
+        }
+        return false;
+    }
+    case NX_JS_ONESHOT_WAIT: {
+        nx_reap_result reap = NX_REAP_RUNNING;
+        int32_t code = 0;
+        const nx_status status = nx_runtime_reap(&instance->process, &reap, &code);
+        if (status == NX_STATUS_OK && reap == NX_REAP_RUNNING) {
+            if (nx_driver_now_ms() >= (int64_t)instance->job_deadline_ms) {
+                /* Terminate through the shared cleanup stage: SIGTERM now,
+                 * SIGKILL after the grace period, and the handle is cleared only
+                 * once nx_driver_poll_main() has actually collected the child. Dropping
+                 * the handle here would leave an unreaped child behind. */
+                return nx_start_fail(instance, NX_EVENT_START_TIMEOUT, 0, NX_ERR_TIMEOUT);
+            }
+            return false;
+        }
+        instance->has_process = false;
+        if (status != NX_STATUS_OK || reap != NX_REAP_EXITED || code != 0) {
+            return nx_start_fail(instance, NX_EVENT_START_FAILED, code, NX_ERR_EXEC_FAILED);
+        }
+        return nx_start_ready(instance);
+    }
+    case NX_JS_POST_HOOK: {
+        nx_status hook = NX_STATUS_OK;
+        bool pending_failure = false;
+        if (!nx_driver_hook_poll(instance, &hook, &pending_failure)) {
+            if (pending_failure) {
+                nx_driver_hook_report_failure(instance, hook);
+                /* Same rule as ExecStartPre: a reap that cannot be confirmed is
+                 * reported, then the job closes and leaves the handle to cleanup. */
+                if (nx_driver_now_ms() >= (int64_t)instance->job_deadline_ms +
+                                       NX_DRIVER_KILL_GRACE_MS) {
+                    instance->job_stage = NX_JOB_IDLE;
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (hook != NX_STATUS_OK) {
+            if (nx_driver_hook_failure_finished(instance)) {
+                return true;
+            }
+            return nx_start_fail(instance, NX_EVENT_START_FAILED, instance->job_code, hook);
+        }
+        if (nx_driver_raise(instance, NX_EVENT_READY_CONFIRMED, 0) != NX_STATUS_OK) {
+            return nx_start_fail(instance, NX_EVENT_START_FAILED, 0, NX_ERR_ILLEGAL_TRANSITION);
+        }
+        return nx_start_complete_ok(instance);
+    }
+    case NX_JS_CLEANUP:
+        nx_driver_poll_main(instance);
+        if (!instance->has_process && nx_driver_group_gone(instance)) {
+            instance->pgid = 0;
+            instance->job_stage = NX_JOB_IDLE;
+            return true;
+        }
+        if (nx_driver_now_ms() >= (int64_t)instance->job_deadline_ms) {
+            if (nx_driver_now_ms() >= (int64_t)instance->job_deadline_ms + NX_DRIVER_KILL_GRACE_MS) {
+                instance->job_stage = NX_JOB_IDLE;
+                return true;
+            }
+            nx_driver_cleanup_process(instance);
+        }
+        return false;
+    default:
+        return false;
+    }
+}
+
+nx_status nx_service_instance_reload_begin(nx_service_instance *instance,
+                                           const nx_reload_params *params)
+{
+    if (instance == nullptr || instance->service == nullptr || params == nullptr ||
+        params->exec_reload == nullptr) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (instance->service->current != NX_SERVICE_RUNNING) {
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
+    if (nx_service_instance_job_pending(instance) ||
+        !nx_operation_is_terminal(&instance->operation)) {
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
+    const nx_status begin = nx_operation_begin(&instance->operation, NX_OP_KIND_RELOAD,
+                                              &instance->generation_counter);
+    if (begin != NX_STATUS_OK) {
+        return begin;
+    }
+    instance->reload_params = *params;
+    instance->reload_result = 1;
+    if (nx_driver_step(instance, NX_PHASE_EXEC_START) != NX_STATUS_OK) {
+        instance->reload_result = 3;
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
+    const nx_status spawned = nx_driver_hook_begin(instance, params->exec_reload,
+                                            params->timeout_ms, NX_JS_RELOAD);
+    if (spawned != NX_STATUS_OK) {
+        (void)nx_operation_fail(&instance->operation);
+        instance->job_stage = NX_JOB_IDLE;
+        instance->reload_result = 3;
+    }
+    return spawned;
+}
+
+bool nx_service_instance_reload_step(nx_service_instance *instance)
+{
+    if (instance == nullptr || instance->job_stage != NX_JS_RELOAD) {
+        return true;
+    }
+    nx_status result = NX_STATUS_OK;
+    bool pending_failure = false;
+    if (!nx_driver_hook_poll(instance, &result, &pending_failure)) {
+        /* A reload hook whose reap cannot be confirmed must not keep the job
+         * pending forever: report the failure and hand the handle to cleanup. */
+        if (pending_failure &&
+            nx_driver_now_ms() >= (int64_t)instance->job_deadline_ms + NX_DRIVER_KILL_GRACE_MS) {
+            (void)nx_operation_fail(&instance->operation);
+            instance->reload_result = 3;
+            instance->job_stage = NX_JOB_IDLE;
+            return true;
+        }
+        return false;
+    }
+    instance->job_stage = NX_JOB_IDLE;
+    if (result != NX_STATUS_OK) {
+        (void)nx_operation_fail(&instance->operation);
+        instance->reload_result = 3;
+        return true;
+    }
+    const nx_status advanced = nx_driver_step(instance, NX_PHASE_START_COMPLETE);
+    instance->reload_result = advanced == NX_STATUS_OK ? 2 : 3;
+    return true;
+}
+

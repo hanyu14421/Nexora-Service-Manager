@@ -1,6 +1,6 @@
 nx_units_lib = static_library(
   'nx-units',
-  ['registry.c', 'service_file.c', 'loader.c', 'graph.cpp'],
+  ['registry.c', 'service_file.c', 'service_file_helpers.c', 'loader.c', 'graph.cpp'],
   include_directories: nx_inc,
   install: false,
 )
