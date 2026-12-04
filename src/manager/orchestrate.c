@@ -479,6 +479,10 @@ nx_status nx_manager_restart_unit(nx_manager_control *control, nx_unit *unit)
     case NX_SERVICE_FAILED:
         return nx_manager_start_unit(control, unit);
     case NX_SERVICE_STOPPING:
+        /* Late restart after an independent STOP already began: only the root
+         * is queued. Dependents stopped by that earlier STOP closure are not
+         * resurrected; restarting a dependency does not turn a completed
+         * explicit stop into a new restart transaction. */
         /* The in-flight stop already owns its generation; the queued restart
          * still needs one START generation after it. */
         if (!nx_orch_generation_budget_at_least(unit, 1)) {
