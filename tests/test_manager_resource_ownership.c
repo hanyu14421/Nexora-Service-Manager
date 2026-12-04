@@ -14,6 +14,13 @@ static const nx_spawn_config hook_command = {
     .target_uid = -1,
     .target_gid = -1,
 };
+static const char *const group_argv[] = {"/fake/group", nullptr};
+static const nx_spawn_config group_command = {
+    .argv = group_argv,
+    .new_process_group = true,
+    .target_uid = -1,
+    .target_gid = -1,
+};
 
 static bool install_unreaped_hook(nx_unit *unit, nx_process_handle *saved)
 {
@@ -110,9 +117,57 @@ static void test_daemon_reload_does_not_drop_stopped_unit_hook(void)
     (void)rmdir(directory);
 }
 
+
+static void test_daemon_reload_does_not_drop_stopped_unit_process_group(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    ma_add_unit(&control, "group-owned");
+    nx_unit *unit = ma_unit_of(&control, "group-owned");
+    unit->service.current = NX_SERVICE_STOPPED;
+
+    nx_fake_runtime_reset();
+    nx_process_handle saved;
+    int32_t child_errno = 0;
+    NX_CHECK(nx_runtime_spawn(&group_command, 1, &saved, &child_errno) == NX_STATUS_OK);
+    unit->instance.pgid = saved.pid;
+    NX_CHECK(nx_runtime_group_alive(saved.pid));
+
+    char pattern[] = "/tmp/nx-resource-group-reload-XXXXXX";
+    char *directory = mkdtemp(pattern);
+    NX_CHECK(directory != nullptr);
+    if (directory == nullptr) {
+        return;
+    }
+    char path[256];
+    (void)snprintf(path, sizeof path, "%s/replacement.service", directory);
+    FILE *file = fopen(path, "w");
+    NX_CHECK(file != nullptr);
+    if (file == nullptr) {
+        (void)rmdir(directory);
+        return;
+    }
+    (void)fputs("[Service]\\nType=simple\\nExecStart=/bin/true\\n", file);
+    NX_CHECK(fclose(file) == 0);
+    (void)snprintf(control.unit_source, sizeof control.unit_source, "%s", directory);
+    control.unit_source_is_dir = true;
+
+    char summary[128] = {0};
+    char error[128] = {0};
+    const nx_status status = nx_manager_daemon_reload(
+        &control, summary, sizeof summary, error, sizeof error);
+    NX_CHECK(status == NX_ERR_ILLEGAL_TRANSITION);
+    NX_CHECK(nx_unit_find(&control.registry, "group-owned") != nullptr);
+    NX_CHECK(nx_runtime_group_alive(saved.pid));
+
+    (void)unlink(path);
+    (void)rmdir(directory);
+}
+
 int main(void)
 {
     test_reset_failed_preserves_unreaped_hook_ownership();
     test_daemon_reload_does_not_drop_stopped_unit_hook();
+    test_daemon_reload_does_not_drop_stopped_unit_process_group();
     return nx_test_result();
 }
