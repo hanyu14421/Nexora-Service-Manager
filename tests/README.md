@@ -63,6 +63,7 @@ root. Scenario fixtures and assertions live together:
 | `start-post-commit` | Real `ExecStartPost` barrier: the Unit remains STARTING until the hook succeeds; a failing post hook must never be reported as a successful start and must eventually leave the Unit FAILED |
 | `manager-exit-responsiveness` | A real service leaves a TERM-handling process-group descendant after its main process exits; an independent ping must remain serviceable during group cleanup |
 | `lifecycle-adversarial` | Real ExecStartPre/ExecStartPost barriers exercise timed-out START cancellation, Hook ownership across operation boundaries, generation settlement before a fresh START, and concurrent IPC progress while a Hook is blocked |
+| `start-post-cancel` | A real blocked ExecStartPost is cancelled by STOP; the Manager must reap the old Hook, advance the STOP generation, and accept a strictly newer START without retaining the stale job generation |
 
 The original `integration.sh` remains as a broad end-to-end regression test while the scenario
 suite grows. The scenario runner continues after an individual scenario fails and reports the
@@ -248,3 +249,34 @@ The existing stale-generation tests remain in place as first-edge fencing tests.
 The original test branch did not change production source. The follow-up clock and cgroup
 ownership corrections do; Debug and ASan/UBSan both pass 32/32 locally. CI evidence is still
 pending because a direct `main` push does not trigger CI.
+
+
+## Upstream testing patterns adopted
+
+This suite borrows testing *techniques*, not implementation assumptions:
+
+- **systemd:** keep module tests close to the module, run higher-level behavior in isolated
+  integration environments, and add fuzz targets for parsers and externally supplied inputs.
+  See [systemd architecture](https://github.com/systemd/systemd/blob/main/docs/ARCHITECTURE.md),
+  [contribution/testing guidance](https://github.com/systemd/systemd/blob/main/docs/HACKING.md),
+  and [integration-test runner](https://github.com/systemd/systemd/blob/main/test/integration-tests/README.md).
+- **dinit:** combine focused component executables with a separate real-process integration
+  runner. Its `src/igr-tests` harness captures child output, applies bounded waits, and gives
+  each named scenario its own fixture/output directory; its `src/tests` executables cover
+  process supervision, loading, environment handling, and I/O. See
+  [dinit integration harness](https://github.com/davmac314/dinit/tree/master/src/igr-tests)
+  and [dinit component tests](https://github.com/davmac314/dinit/tree/master/src/tests).
+- **Nexora adaptation:** preserve the existing Meson test graph; use fake Runtime only for
+  deterministic internal transitions; use isolated Manager + nx-ctl + real OS processes for
+  externally observable lifecycle contracts; make each asynchronous race depend on explicit
+  marker barriers and bounded polling, never a guessed sleep.
+
+The new `start-post-cancel` scenario specifically exercises STOP while a real
+`ExecStartPost` owns the Hook handle. It verifies that STOP settles the prior operation,
+the old Hook process is gone before STOP returns, and the next START uses a newer generation.
+This narrows (but does not eliminate) the Manager/OS generation-interleaving gap: it does not
+inject an arbitrary delayed completion after a newer generation has already been accepted.
+
+The cgroup PID enumeration limit remains intentionally **OPEN**. Do not add a test that
+blesses the current 64-PID partial sweep. First define whether the production contract is
+complete enumeration or an explicit overflow/continuation result, then test that contract.
