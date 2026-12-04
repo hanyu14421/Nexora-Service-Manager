@@ -173,14 +173,14 @@ static void test_kill_once_enumerates_more_than_sixty_four_members(void)
     size_t started = 0;
     for (; started < MEMBER_COUNT; ++started) {
         const pid_t child = fork();
-        NX_CHECK(child > 0);
-        if (child < 0) {
-            break;
-        }
         if (child == 0) {
             for (;;) {
                 (void)pause();
             }
+        }
+        NX_CHECK(child > 0);
+        if (child < 0) {
+            break;
         }
         children[started] = child;
     }
@@ -201,30 +201,49 @@ static void test_kill_once_enumerates_more_than_sixty_four_members(void)
         }
     }
 
-    /* A successful sweep must have killed every listed process, not just the
-     * first fixed-size batch. Bound observation and reap any leaked child. */
-    for (size_t i = 0; i < started; ++i) {
-        int status = 0;
-        pid_t waited = 0;
-        for (unsigned attempt = 0; attempt < 100; ++attempt) {
-            waited = waitpid(children[i], &status, WNOHANG);
-            if (waited != 0) {
-                break;
+    int statuses[MEMBER_COUNT] = {0};
+    bool reaped[MEMBER_COUNT] = {false};
+    size_t remaining = started;
+    if (!sweep_ok) {
+        for (size_t i = 0; i < started; ++i) {
+            (void)kill(children[i], SIGKILL);
+        }
+    }
+    for (unsigned attempt = 0; attempt < 200 && remaining != 0; ++attempt) {
+        for (size_t i = 0; i < started; ++i) {
+            if (reaped[i]) {
+                continue;
             }
+            const pid_t waited = waitpid(children[i], &statuses[i], WNOHANG);
+            if (waited == children[i]) {
+                reaped[i] = true;
+                --remaining;
+            } else if (waited < 0 && errno != EINTR) {
+                NX_CHECK(false);
+                reaped[i] = true;
+                --remaining;
+            }
+        }
+        if (remaining != 0) {
             const struct timespec pause = {0, 10 * 1000000L};
             (void)nanosleep(&pause, nullptr);
         }
-        if (waited == 0) {
+    }
+
+    for (size_t i = 0; i < started; ++i) {
+        if (!reaped[i]) {
             NX_CHECK(false);
             (void)kill(children[i], SIGKILL);
+            pid_t waited;
             do {
-                waited = waitpid(children[i], &status, 0);
+                waited = waitpid(children[i], &statuses[i], 0);
             } while (waited < 0 && errno == EINTR);
+            NX_CHECK(waited == children[i]);
+            reaped[i] = waited == children[i];
         }
-        NX_CHECK(waited == children[i]);
-        if (waited == children[i] && sweep_ok) {
-            NX_CHECK(WIFSIGNALED(status));
-            NX_CHECK(WTERMSIG(status) == SIGKILL);
+        if (reaped[i] && sweep_ok) {
+            NX_CHECK(WIFSIGNALED(statuses[i]));
+            NX_CHECK(WTERMSIG(statuses[i]) == SIGKILL);
         }
     }
 
