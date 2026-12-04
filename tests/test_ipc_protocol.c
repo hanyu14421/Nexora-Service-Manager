@@ -53,6 +53,28 @@ static void test_request_rejects(void)
     NX_CHECK(nx_ipc_format_request(nullptr, large, sizeof(large)) == -1);
 }
 
+static void test_request_failure_is_atomic(void)
+{
+    nx_ipc_request parsed;
+    memset(&parsed, 0xA5, sizeof parsed);
+    const nx_ipc_request before = parsed;
+    static const char malformed[] = "NXIP/1 start changed-unit 500 trailing\n";
+    NX_CHECK(nx_ipc_parse_request(malformed, sizeof malformed - 1, &parsed) ==
+             NX_IPC_ERR_BAD_REQUEST);
+    NX_CHECK(memcmp(&parsed, &before, sizeof parsed) == 0);
+
+    static const char invalid_unit[] = "NXIP/1 start ../escape 500\n";
+    NX_CHECK(nx_ipc_parse_request(invalid_unit, sizeof invalid_unit - 1, &parsed) ==
+             NX_IPC_ERR_BAD_REQUEST);
+    NX_CHECK(memcmp(&parsed, &before, sizeof parsed) == 0);
+
+    static const char valid[] = "NXIP/1 status demo 500\n";
+    NX_CHECK(nx_ipc_parse_request(valid, sizeof valid - 1, &parsed) == NX_IPC_OK);
+    NX_CHECK(parsed.op == NX_IPC_OP_STATUS);
+    NX_CHECK_STR(parsed.unit, "demo");
+    NX_CHECK(parsed.timeout_ms == 500);
+}
+
 static void test_request_length_and_integer_boundaries(void)
 {
     nx_ipc_request parsed;
@@ -171,6 +193,7 @@ int main(void)
     test_request_roundtrip();
     test_request_rejects();
     test_request_length_and_integer_boundaries();
+    test_request_failure_is_atomic();
     test_response_roundtrip();
     test_response_rejects();
     test_response_rejects_truncation_and_trailing_frames();
