@@ -21,6 +21,7 @@
 #include "test_util.h"
 
 static bool fail_next_setfd;
+static bool fail_next_chmod;
 
 int __real_fcntl(int fd, int command, ...);
 int __wrap_fcntl(int fd, int command, ...)
@@ -40,6 +41,17 @@ int __wrap_fcntl(int fd, int command, ...)
         return -1;
     }
     return __real_fcntl(fd, command, argument);
+}
+
+int __real_chmod(const char *path, mode_t mode);
+int __wrap_chmod(const char *path, mode_t mode)
+{
+    if (fail_next_chmod) {
+        fail_next_chmod = false;
+        errno = EIO;
+        return -1;
+    }
+    return __real_chmod(path, mode);
 }
 
 static nx_ipc_response handle_request(const nx_ipc_request *request, void *context)
@@ -388,6 +400,11 @@ static void test_server_descriptor_flag_failures_are_fatal(void)
 
     nx_ipc_server server = {.fd = -1};
     fail_next_setfd = true;
+    NX_CHECK(nx_ipc_server_open(&server, path) == NX_IPC_ERR_IO);
+    NX_CHECK(server.fd == -1);
+    NX_CHECK(access(path, F_OK) != 0);
+
+    fail_next_chmod = true;
     NX_CHECK(nx_ipc_server_open(&server, path) == NX_IPC_ERR_IO);
     NX_CHECK(server.fd == -1);
     NX_CHECK(access(path, F_OK) != 0);
