@@ -14,6 +14,8 @@ bool nx_cgroup_available(void);
 nx_status nx_cgroup_create(const char *name, char *path, size_t cap);
 nx_status nx_cgroup_attach(const char *path, int pid);
 nx_status nx_cgroup_kill(const char *path);
+/* Fallback signaling enumerates the complete cgroup.procs snapshot; the
+ * Manager may call this once per tick and re-check emptiness asynchronously. */
 nx_status nx_cgroup_kill_once(const char *path);
 bool nx_cgroup_empty(const char *path);
 nx_status nx_cgroup_destroy(const char *path);
