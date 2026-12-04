@@ -320,8 +320,27 @@ static void test_restart_then_explicit_stop_cancels_reconnect_intent(void)
 
 
 
+static void test_control_init_clears_all_metadata(void)
+{
+    nx_manager_control control;
+    memset(&control, 0xA5, sizeof control);
+    nx_manager_control_init(&control);
+
+    NX_CHECK(control.registry.count == 0);
+    NX_CHECK(control.unit_source[0] == '\\0');
+    NX_CHECK(!control.unit_source_is_dir);
+    NX_CHECK(control.shutdown_unresolved == 0);
+
+    char summary[128] = {0};
+    char error[128] = {0};
+    NX_CHECK(nx_manager_daemon_reload(&control, summary, sizeof summary,
+                                      error, sizeof error) == NX_ERR_UNSUPPORTED);
+    NX_CHECK(strstr(error, "no unit source configured") != nullptr);
+}
+
 int main(void)
 {
+    test_control_init_clears_all_metadata();
     test_restart_during_stopping_records_desired();
     test_explicit_stop_cancels_queued_restart();
     test_late_restart_while_stopping_does_not_resurrect_dependents();
