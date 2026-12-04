@@ -348,12 +348,40 @@ static nx_status nx_build_stop_plan_node(nx_manager_control *control, nx_unit *u
     return NX_STATUS_OK;
 }
 
+static bool nx_generation_budget_at_least(const nx_unit *unit, uint64_t needed);
+
 static nx_status nx_build_stop_plan(nx_manager_control *control, nx_unit *unit,
                                     bool reconnect, nx_stop_plan *plan)
 {
     memset(plan, 0, sizeof *plan);
     plan->reconnect = reconnect;
-    return nx_build_stop_plan_node(control, unit, 0, nullptr, plan);
+    nx_status status = nx_build_stop_plan_node(control, unit, 0, nullptr, plan);
+    if (status != NX_STATUS_OK) {
+        return status;
+    }
+
+    /* Validate every operation the plan can schedule before publishing any
+     * intent. A dependent can exhaust its own generation budget even when the
+     * requested root still has ample room. Reconnected RUNNING units need both
+     * the STOP and subsequent START generations. */
+    for (unsigned i = 0; i < plan->count; ++i) {
+        const nx_stop_plan_entry *entry = &plan->entries[i];
+        const nx_unit *candidate = entry->unit;
+        uint64_t needed = 0;
+        if (entry->reconnect) {
+            needed = 2;
+        } else if (candidate->service.current == NX_SERVICE_RUNNING ||
+                   candidate->service.current == NX_SERVICE_STARTING ||
+                   (candidate->service.current == NX_SERVICE_STOPPING &&
+                    (candidate->instance.operation.kind != NX_OP_KIND_STOP ||
+                     nx_operation_is_terminal(&candidate->instance.operation)))) {
+            needed = 1;
+        }
+        if (needed != 0 && !nx_generation_budget_at_least(candidate, needed)) {
+            return NX_ERR_ILLEGAL_TRANSITION;
+        }
+    }
+    return NX_STATUS_OK;
 }
 
 static void nx_apply_stop_plan(nx_stop_plan *plan, bool reconnect)
@@ -618,6 +646,32 @@ static bool nx_generation_budget_at_least(const nx_unit *unit, uint64_t needed)
     return unit->instance.generation_counter <= UINT64_MAX - needed;
 }
 
+static nx_status nx_preflight_start_closure(nx_manager_control *control, nx_unit *unit)
+{
+    const char *ordered[NX_GRAPH_MAX_DEPS];
+    bool required[NX_GRAPH_MAX_DEPS];
+    unsigned count = 0;
+    char error[128] = {0};
+    const nx_status status = nx_graph_order_deps(&control->registry, unit, ordered, required,
+                                                 &count, error, sizeof error);
+    if (status != NX_STATUS_OK) {
+        return status;
+    }
+    (void)required;
+    for (unsigned i = 0; i < count; ++i) {
+        nx_unit *dependency = nx_unit_find(&control->registry, ordered[i]);
+        if (dependency == nullptr) {
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+        if ((dependency->service.current == NX_SERVICE_STOPPED ||
+             dependency->service.current == NX_SERVICE_STOPPING) &&
+            !nx_generation_budget_at_least(dependency, 1)) {
+            return NX_ERR_ILLEGAL_TRANSITION;
+        }
+    }
+    return NX_STATUS_OK;
+}
+
 nx_status nx_manager_start_unit(nx_manager_control *control, nx_unit *unit)
 {
     if (control == nullptr || unit == nullptr) {
@@ -633,6 +687,10 @@ nx_status nx_manager_start_unit(nx_manager_control *control, nx_unit *unit)
         /* An explicit start still has to allocate a START generation, either
          * now or after the in-flight stop finishes. */
         return NX_ERR_ILLEGAL_TRANSITION;
+    }
+    const nx_status budget = nx_preflight_start_closure(control, unit);
+    if (budget != NX_STATUS_OK) {
+        return budget;
     }
     if (unit->service.current == NX_SERVICE_FAILED) {
         /* Explicit start on a failed unit is a retry request: it is accepted
