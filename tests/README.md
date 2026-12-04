@@ -61,7 +61,9 @@ root. Scenario fixtures and assertions live together:
 | `manager-exit-responsiveness` | A real service leaves a TERM-handling process-group descendant after its main process exits; an independent ping must remain serviceable during group cleanup |
 
 The original `integration.sh` remains as a broad end-to-end regression test while the scenario
-suite grows. New scenarios must not depend on state left by another scenario.
+suite grows. The scenario runner continues after an individual scenario fails and reports the
+aggregate result, so one regression cannot hide later scenario outcomes. New scenarios must not
+depend on state left by another scenario.
 The blackbox arbitration scenario additionally verifies best-effort Wants behavior with a real
 failing optional child and a consumer that remains RUNNING.
 
@@ -128,7 +130,7 @@ must remain in the suite and the branch CI must execute it.
 | Process starttime check followed by kill(pid) | Identity validation and signaling must not target a reused PID; prefer pidfd where supported and explicitly test the fallback contract | Real process test + capability-gated kernel test | Signal path fixed when pidfd is available (open → validate → pidfd_send_signal); starttime+kill fallback remains the documented degraded path |
 | Recursive stop-closure mutation can fail after partially marking dependents | A graph-valid 10-Unit Requires chain exceeds the Manager's depth-8 stop-closure limit; rejected STOP and RESTART must preserve complete service state, operation, generation, intents, and reconnect metadata | Deterministic white-box Manager test `test-manager-stop-plan`; a real-Manager scenario is unreachable because start rejects the chain before it can become RUNNING | Fixed in code; white-box regression added; current branch CI must validate |
 | Dependency-closure generation preflight | START reserves only required STOPPED/STOPPING dependencies; FAILED required deps use failure convergence and Wants stay best-effort. STOP/RESTART reserve all closure operations, including queued dependent START | White-box generation-budget tests; UINT64 boundaries are not publicly reachable | Fixed; required, optional, FAILED, RUNNING and STOPPING cases covered |
-| Manager resource ownership can be lost across reset/reload | `reset-failed` must not clear FAILED while an unreaped Hook is still owned; directory `daemon-reload` must not remove a STOPPED Unit that still owns a Hook handle | `test-manager-resource-ownership` with fake Runtime and real Manager control/reload code | New regression; awaiting current-main CI |
+| Manager resource ownership can be lost across reset/reload | `reset-failed` must not clear FAILED while an unreaped Hook is still owned; directory `daemon-reload` must not remove a STOPPED Unit that still owns a Hook handle | `test-manager-resource-ownership` with fake Runtime and real Manager control/reload code | Confirmed failing on current main: CI observed `reset-failed` clearing FAILED with an unreaped Hook and `daemon-reload` removing Units with owned Hooks/process groups |
 | Process-group exit collection may block the IPC/event loop | While a main process exits but a descendant keeps its process group alive, an independent ping must complete within its bounded client deadline | Real Manager black-box `manager-exit-responsiveness` scenario | Static suspicion confirmed in source: synchronous bounded group waits exist; regression added, awaiting CI |
 | START on a FAILED unit with cleanup still pending was rejected outright | START must be recorded as `start_after_cleanup` without advancing state or generation; STOP must cancel it while preserving failure and cleanup debt; supervisor starts immediately after the barrier, without consuming the automatic restart budget | State-machine white-box plus Manager tick test with an unreaped fake process | Fixed: deferred intent is state-machine-owned and exposed as `queued=start` |
 | `STOP_COMPLETED` left `restart_after_stop` set after the Unit had already reached `STOPPED` | Transitional intents must only exist in the state that owns them; completing a stop clears the queued-start marker before the next request | State-machine invariant plus `test_stop_then_start` assertion | Fixed: `STOP_COMPLETED` clears `restart_after_stop`; invariant rejects the stale combination |
@@ -217,7 +219,8 @@ and directory `daemon-reload`. The latter use the deterministic fake Runtime onl
 a reap open; the Manager control and reload paths themselves are the production translation
 units. No production source or public header is changed.
 
-The responsiveness scenario is an audit regression, not a claim that the current implementation
-already meets the latency contract. The source currently performs bounded synchronous waits
-while collecting an exited process group; CI will determine whether the public IPC deadline
-exposes that stall reliably on supported runners.
+The responsiveness scenario exposed a reproducible public failure on the first CI run: the
+independent ping exceeded its 150 ms client deadline while the Manager synchronously collected
+the exited process group. The resource-ownership executable also compiled and exposed six failed
+contract assertions across reset-failed and daemon-reload. These are production defects to fix in
+a separate production-code change; this PR intentionally remains test-only.
