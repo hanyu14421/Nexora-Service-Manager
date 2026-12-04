@@ -71,6 +71,10 @@ STOP_COMPLETED 清失败信息与 `cleanup_pending`；失败事件写
   钩子结果带代次校验。启动进程或钩子句柄若属于其它代次，不会被当作
   当前 START/RELOAD 的完成证据，而是以 `NX_ERR_STALE_GENERATION` 失败并交给清理回收。计数值到达
   `UINT64_MAX` 时拒绝开启新 START/STOP 操作（不会回绕到 0 让旧代次重新匹配）。
+- 每个 job 边同时记录自己的 `job_generation`。START/STOP/RELOAD 的每一步在发布任何事件前都先核对
+  它是否等于当前 operation 代次；不相等说明这是旧操作遗留的异步完成，直接丢弃该 job 边（不改变
+  service、不推进新 operation），因此迟到的退出/钩子/job 完成不会把新代次误推成 `RUNNING` 或
+  `STOPPED`。
 - 复合请求按完整预算预检：`RUNNING/STARTING` 的 `restart` 需要 STOP 和 START 两个代次，
   `STOPPING` 的排队 restart 需要后续 START 一个代次，`STOPPED/FAILED` 的 start 需要一个代次。
   预算不足时在任何 intent、`desired`、依赖者状态或重连标记变更之前返回
@@ -127,7 +131,9 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 
 - `simple/exec`：进程创建成功即候选就绪；只做最多 100ms（且不超过 `TimeoutStartSec`）的
   立即退出探测，超窗仍存活视为成功，不再把整个 `TimeoutStartSec` 当成必须等待的窗口。
-  `TimeoutStartSec` 仍限制前置/后置钩子和 `notify/forking` 的就绪等待。
+  deadline 到达时先做最后一次 `poll/reap`，跨越探测边界的退出仍按 `START_FAILED` 处理；
+  之后再退出才进入 RUNTIME 路径。`TimeoutStartSec` 仍限制前置/后置钩子和 `notify/forking`
+  的就绪等待。
 - `oneshot`：退出码 0 且 `RemainAfterExit=yes` → RUNNING（无进程）；否则走完整停止相位回 STOPPED。
 - `forking`：父进程退出 0 后等 `PIDFile` 出现并收养目标进程，目标进程不是 Manager 子进程。
   等待预算取 `TimeoutStartSec`（未设置时为 60s），耗尽按 `START_TIMEOUT` 失败；PIDFile 必须是
@@ -310,7 +316,7 @@ notify socket 会在 reset 成功后关闭。`reset-failed` 同时清空排队�
 ## 11. 诊断命令
 
 - `nx-ctl status/show`：一行事实（含派生视图、`reload=`、`degraded=`）。
-- `nx-ctl inspect UNIT`：状态、期望态、代次、操作/相位、类型、策略、重启预算、
+- `nx-ctl inspect UNIT`：状态、期望态、代次、作业代次、操作/相位、类型、策略、重启预算、
   pid/pgid、清理标志、`queued=start|-`、失败阶段/码、cgroup/notify 路径、派生视图。
 - `nx-ctl capabilities`：cgroup 级别、attach/kill、notify 传输、proc 身份、peercred 探测。
 - `nx-ctl failures`：列出全部 `FAILED` Unit 及阶段/码/代次。

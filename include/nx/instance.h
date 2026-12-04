@@ -72,6 +72,9 @@ typedef struct {
     nx_start_params start_params;
     nx_stop_params stop_params;
     int job_stage;
+    /* Generation that owns the current job. Completions and step transitions
+     * may only act while this matches the live operation generation. */
+    uint64_t job_generation;
     uint64_t job_deadline_ms;
     nx_process_handle hook;
     bool hook_active;

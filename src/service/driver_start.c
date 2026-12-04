@@ -12,6 +12,33 @@
 
 #include "driver_internal.h"
 
+void nx_driver_job_bind(nx_service_instance *instance)
+{
+    instance->job_generation = instance->operation.generation;
+}
+
+bool nx_driver_job_drop_if_stale(nx_service_instance *instance)
+{
+    if (instance->job_stage == NX_JOB_IDLE ||
+        instance->job_generation == instance->operation.generation) {
+        return false;
+    }
+    /* A job from an older operation must never publish into the new one. */
+    instance->job_stage = NX_JOB_IDLE;
+    instance->job_generation = 0;
+    instance->job_status = NX_ERR_STALE_GENERATION;
+    instance->job_code = 0;
+    return true;
+}
+
+nx_status nx_driver_operation_finish(nx_service_instance *instance, nx_status status,
+                                     int32_t code)
+{
+    instance->job_status = status;
+    instance->job_code = code;
+    instance->job_stage = NX_JOB_IDLE;
+    return status;
+}
 
 static nx_status nx_launch_start(nx_service_instance *instance)
 {
@@ -21,6 +48,7 @@ static nx_status nx_launch_start(nx_service_instance *instance)
     }
 
     int32_t child_errno = 0;
+    nx_driver_job_bind(instance);
     status = nx_runtime_spawn(instance->start_params.exec_start,
                               instance->operation.generation, &instance->process, &child_errno);
     if (status != NX_STATUS_OK) {
@@ -111,6 +139,7 @@ static bool nx_start_complete_ok(nx_service_instance *instance)
         nx_status begin = nx_operation_begin(&instance->operation, NX_OP_KIND_STOP,
                                              &instance->generation_counter);
         if (begin == NX_STATUS_OK) {
+            nx_driver_job_bind(instance);
             begin = nx_driver_raise(instance, NX_EVENT_STOP_REQUESTED, 0);
         }
         if (begin == NX_STATUS_OK) {
@@ -238,6 +267,9 @@ bool nx_service_instance_start_step(nx_service_instance *instance)
     if (instance == nullptr || instance->service == nullptr) {
         return true;
     }
+    if (nx_driver_job_drop_if_stale(instance)) {
+        return true;
+    }
     if (instance->job_stage == NX_JS_ONESHOT_STOP) {
         return nx_service_instance_stop_step(instance);
     }
@@ -312,6 +344,14 @@ bool nx_service_instance_start_step(nx_service_instance *instance)
                                  NX_ERR_NO_SUCH_PROCESS);
         }
         if (nx_driver_now_ms() >= (int64_t)instance->job_deadline_ms) {
+            /* Close the boundary race: a child that exited between the poll at
+             * the top of this step and the deadline check must still be
+             * classified as an immediate start failure, not as RUNNING. */
+            nx_driver_poll_main(instance);
+            if (!nx_driver_alive(instance)) {
+                return nx_start_fail(instance, NX_EVENT_START_FAILED, instance->job_code,
+                                     NX_ERR_NO_SUCH_PROCESS);
+            }
             return nx_start_ready(instance);
         }
         return false;
@@ -484,6 +524,9 @@ nx_status nx_service_instance_reload_begin(nx_service_instance *instance,
 bool nx_service_instance_reload_step(nx_service_instance *instance)
 {
     if (instance == nullptr || instance->job_stage != NX_JS_RELOAD) {
+        return true;
+    }
+    if (nx_driver_job_drop_if_stale(instance)) {
         return true;
     }
     if (instance->service->current != NX_SERVICE_RUNNING) {

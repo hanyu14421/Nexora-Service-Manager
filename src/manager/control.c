@@ -443,13 +443,16 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
         }
         char payload[NX_IPC_PAYLOAD_MAX];
         (void)snprintf(payload, sizeof payload,
-                       "name=%s state=%s desired=%s gen=%llu op=%s phase=%s type=%s "
+                       "name=%s state=%s desired=%s gen=%llu job=%llu op=%s phase=%s type=%s "
                        "policy=%s restarts=%u/%d pid=%d pgid=%d hasproc=%d "
                        "cleanup=%d queued=%s stage=%s code=%d cgroup=%s notify=%s active=%s sub=%s "
                        "result=%s reload=%s degraded=%s wants_failed=%s",
                        unit->definition.name, nx_service_state_name(unit->service.current),
                        nx_service_desired_name(unit->service.desired),
                        (unsigned long long)unit->instance.operation.generation,
+                       (unsigned long long)(nx_service_instance_job_pending(&unit->instance)
+                                                ? unit->instance.job_generation
+                                                : 0),
                        nx_operation_kind_name(unit->instance.operation.kind),
                        nx_operation_phase_name(unit->instance.operation.phase),
                        nx_type_name(unit->definition.type),

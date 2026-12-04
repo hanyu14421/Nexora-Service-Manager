@@ -58,6 +58,7 @@ void nx_service_instance_init(nx_service_instance *instance, nx_service *service
     instance->has_process = false;
     instance->hook_active = false;
     instance->job_stage = NX_JOB_IDLE;
+    instance->job_generation = 0;
     instance->job_deadline_ms = 0;
     instance->job_status = NX_STATUS_OK;
     instance->job_code = 0;
@@ -138,6 +139,7 @@ nx_status nx_driver_hook_begin(nx_service_instance *instance, const nx_spawn_con
         return status;
     }
     instance->hook_active = true;
+    nx_driver_job_bind(instance);
     const int limit = timeout_ms > 0 ? timeout_ms : NX_DRIVER_DEFAULT_EXEC_TIMEOUT_MS;
     instance->job_deadline_ms = (uint64_t)nx_driver_now_ms() + (uint64_t)limit;
     instance->job_stage = stage;
@@ -192,14 +194,6 @@ void nx_driver_hook_report_failure(nx_service_instance *instance, nx_status fail
     (void)nx_service_apply(instance->service, NX_EVENT_START_FAILED, (int32_t)failure);
     instance->job_status = failure;
     instance->job_code = (int32_t)failure;
-}
-nx_status nx_driver_operation_finish(nx_service_instance *instance, nx_status status,
-                                     int32_t code)
-{
-    instance->job_status = status;
-    instance->job_code = code;
-    instance->job_stage = NX_JOB_IDLE;
-    return status;
 }
 
 /* True when the failure was already reported and only the pending hook reap
@@ -481,6 +475,7 @@ nx_status nx_service_instance_stop_begin(nx_service_instance *instance,
     if (status != NX_STATUS_OK) {
         return status;
     }
+    nx_driver_job_bind(instance);
     nx_hook_cancel(instance, true);
     if (instance->hook_active) {
         /* The old START hook did not confirm its reap in the short stop
@@ -520,6 +515,9 @@ nx_status nx_service_instance_stop_begin(nx_service_instance *instance,
 bool nx_service_instance_stop_step(nx_service_instance *instance)
 {
     if (instance == nullptr || instance->service == nullptr) {
+        return true;
+    }
+    if (nx_driver_job_drop_if_stale(instance)) {
         return true;
     }
     if (instance->operation.kind != NX_OP_KIND_STOP) {
