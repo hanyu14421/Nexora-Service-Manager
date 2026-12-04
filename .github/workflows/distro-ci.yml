@@ -54,26 +54,41 @@ jobs:
             uname -a
           } | tee evidence/environment.txt
 
-      - name: Build and test inside the target distribution
+      - name: Start target distribution container
         shell: bash
         env:
-          DISTRO: ${{ matrix.distro }}
           ARCH: ${{ matrix.arch }}
           IMAGE: ${{ matrix.image }}
-          KEYRING: ${{ matrix.keyring }}
         run: |
           set -euo pipefail
           test "$(uname -m)" = "$ARCH"
-          if [[ "$ARCH" == x86_64 ]]; then platform=linux/amd64; else platform=linux/arm64; fi
-          docker run --rm --platform "$platform" \
-            -e DISTRO="$DISTRO" -e EXPECTED_ARCH="$ARCH" -e KEYRING="$KEYRING" \
+          if [[ "$ARCH" == x86_64 ]]; then
+            platform=linux/amd64
+          else
+            platform=linux/arm64
+          fi
+          container="nexora-distro-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "DISTRO_CONTAINER=$container" >> "$GITHUB_ENV"
+          docker create --name "$container" --platform "$platform" \
             -v "$GITHUB_WORKSPACE:/work" -w /work \
-            "$IMAGE" sh -euc '
+            "$IMAGE" sh -c 'while :; do sleep 3600; done'
+          docker start "$container"
+
+      - name: Install distribution build dependencies
+        shell: bash
+        env:
+          DISTRO: ${{ matrix.distro }}
+          KEYRING: ${{ matrix.keyring }}
+        run: |
+          set -euo pipefail
+          docker exec -e DISTRO="$DISTRO" -e KEYRING="$KEYRING" \
+            "$DISTRO_CONTAINER" sh -euc '
               case "$DISTRO" in
                 ubuntu)
                   export DEBIAN_FRONTEND=noninteractive
                   apt-get update
-                  apt-get install -y --no-install-recommends build-essential clang lld llvm meson ninja-build pkg-config python3 ca-certificates
+                  apt-get install -y --no-install-recommends \
+                    build-essential clang lld llvm meson ninja-build pkg-config python3 ca-certificates
                   ;;
                 alpine)
                   apk update
@@ -91,12 +106,25 @@ jobs:
                   ;;
                 *) echo "unsupported distro: $DISTRO" >&2; exit 2 ;;
               esac
+              echo "Installed toolchain:"
+              meson --version
+              ninja --version
+              gcc --version 2>/dev/null || true
+              clang --version
+            ' 2>&1 | tee evidence/install.log
 
+      - name: Configure, compile, and test
+        shell: bash
+        env:
+          DISTRO: ${{ matrix.distro }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          docker exec -e DISTRO="$DISTRO" -e EXPECTED_ARCH="$ARCH" \
+            "$DISTRO_CONTAINER" sh -euc '
               actual="$(uname -m)"
               test "$actual" = "$EXPECTED_ARCH"
               echo "target_arch=$actual"
-              meson --version
-              ninja --version
 
               failed=0
               run_config() {
@@ -154,7 +182,7 @@ jobs:
                 run_config clang release || failed=1
               fi
               exit "$failed"
-            ' 2>&1 | tee evidence/"$DISTRO"-"$ARCH".log
+            ' 2>&1 | tee "evidence/$DISTRO-$ARCH-build.log"
 
       - name: Upload distribution evidence
         if: always()
@@ -163,3 +191,11 @@ jobs:
           name: distro-${{ matrix.distro }}-${{ matrix.arch }}
           path: evidence/
           if-no-files-found: warn
+
+      - name: Remove target distribution container
+        if: always()
+        shell: bash
+        run: |
+          if [[ -n "${DISTRO_CONTAINER:-}" ]]; then
+            docker rm -f "$DISTRO_CONTAINER" || true
+          fi
