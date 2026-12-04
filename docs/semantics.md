@@ -107,6 +107,10 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 `TimeoutStopSec` 或被信号杀死都只记录，不改变停止结果。Manager 收到 `SIGTERM/SIGINT`
 时先对所有活动 Unit 走同一停止流程，再释放 notify 与 cgroup。
 
+若上一条钩子（例如启动期的 `ExecStartPost`）尚未确认回收，停止不会启动新的 `ExecStop`，
+而是先回收仍由该 Unit 持有的句柄；因此这次停止可能跳过 `ExecStop`，但不会覆盖或泄漏
+未回收的子进程。任一钩子启动都必须先确认没有仍活跃的旧句柄。
+
 不适用阶段按 Type 跳过，但进入/退出条件固定：
 
 - `simple/exec`：进程创建成功即候选就绪；`TimeoutStartSec>0` 时等待该窗口确认没有立即退出，
@@ -237,6 +241,10 @@ Unit 状态行的 `degraded=` 记录具体原因：`cgroup-off`（无 v2 或根�
 `STOPPED/STARTING/RUNNING/STOPPING/FAILED` 状态，失败也留在 `RUNNING`。状态行给出
 `pending=reload`、`reload=running|ok|failed|none`，`nx-ctl reload` 轮询到作业结束并据此返回
 0/1。作业期间拒绝同一 Unit 的 START/STOP/RESTART，避免和主进程变更交错。
+
+`ExecReload` 超时或回收无法确认时，作业立即以失败关闭，未回收的句柄仍由该 Unit 持有并交给
+清理路径，Unit 继续 `RUNNING`；在该句柄被回收前拒绝新的 `reload`。新钩子不得覆盖仍活跃的
+旧句柄，否则会丢失 pid 与回收责任。
 
 `daemon-reload` 先把来源解析到临时注册表并整批校验依赖，再合并；失败整批拒绝。
 同名只换定义，目录来源支持增删，运行中 Unit 不允许改 `Type`，操作中 Unit 不允许替换。

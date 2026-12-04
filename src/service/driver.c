@@ -123,6 +123,12 @@ void nx_driver_poll_main(nx_service_instance *instance)
 nx_status nx_driver_hook_begin(nx_service_instance *instance, const nx_spawn_config *hook,
                                int timeout_ms, int stage)
 {
+    if (instance->hook_active) {
+        /* An unreaped hook still owns its pid and process handle. Starting a
+         * second hook here would overwrite that handle and leak the child. */
+        instance->job_code = 0;
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
     int32_t child_errno = 0;
     const nx_status status = nx_runtime_spawn(hook, instance->operation.generation, &instance->hook,
                                              &child_errno);
@@ -451,7 +457,7 @@ nx_status nx_service_instance_stop_begin(nx_service_instance *instance,
         return nx_driver_operation_finish(instance, status, 0);
     }
 
-    if (params->exec_stop != nullptr && instance->has_process) {
+    if (!instance->hook_active && params->exec_stop != nullptr && instance->has_process) {
         status = nx_driver_hook_begin(instance, params->exec_stop, params->stop_timeout_ms,
                                NX_JS_STOP_HOOK);
         if (status == NX_STATUS_OK) {

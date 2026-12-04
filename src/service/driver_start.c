@@ -436,7 +436,8 @@ nx_status nx_service_instance_reload_begin(nx_service_instance *instance,
     if (instance->service->current != NX_SERVICE_RUNNING) {
         return NX_ERR_ILLEGAL_TRANSITION;
     }
-    if (nx_service_instance_job_pending(instance) ||
+    if (instance->hook_active ||
+        nx_service_instance_job_pending(instance) ||
         !nx_operation_is_terminal(&instance->operation)) {
         return NX_ERR_ILLEGAL_TRANSITION;
     }
@@ -478,9 +479,10 @@ bool nx_service_instance_reload_step(nx_service_instance *instance)
     }
     if (!nx_driver_hook_poll(instance, &result, &pending_failure)) {
         /* A reload hook whose reap cannot be confirmed must not keep the job
-         * pending forever: report the failure and hand the handle to cleanup. */
-        if (pending_failure &&
-            nx_driver_now_ms() >= (int64_t)instance->job_deadline_ms + NX_DRIVER_KILL_GRACE_MS) {
+         * pending forever. The operation is already failed by the timeout; the
+         * unreaped handle stays owned for cleanup and blocks another reload. */
+        if (pending_failure) {
+            instance->job_status = result;
             (void)nx_operation_fail(&instance->operation);
             instance->reload_result = 3;
             instance->job_stage = NX_JOB_IDLE;
