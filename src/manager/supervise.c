@@ -201,32 +201,15 @@ void nx_orch_detect_exit(nx_unit *unit)
          unit->definition.kill_mode == NX_KILL_MIXED) &&
         unit->instance.pgid > 1 &&
         nx_runtime_group_alive(unit->instance.pgid)) {
+        /* Send TERM once and return to the event loop. The cleanup progression
+         * keeps the group owned and sends KILL after the grace deadline; a
+         * blocking sleep here would stall every independent IPC client. */
         (void)nx_runtime_kill_group(unit->instance.pgid, SIGTERM);
-        for (int i = 0; i < 20 && nx_runtime_group_alive(unit->instance.pgid); ++i) {
-            struct timespec pause;
-            pause.tv_sec = 0;
-            pause.tv_nsec = 10 * 1000000L;
-            (void)nanosleep(&pause, nullptr);
-        }
-        if (nx_runtime_group_alive(unit->instance.pgid)) {
-            (void)nx_runtime_kill_group(unit->instance.pgid, SIGKILL);
-            for (int i = 0; i < 20 && nx_runtime_group_alive(unit->instance.pgid); ++i) {
-                struct timespec pause;
-                pause.tv_sec = 0;
-                pause.tv_nsec = 5 * 1000000L;
-                (void)nanosleep(&pause, nullptr);
-            }
-        }
-        if (nx_runtime_group_alive(unit->instance.pgid)) {
-            fprintf(stderr,
-                    "nx-manager: %s: process group %d still alive after SIGKILL; "
-                    "keeping it owned for cleanup\n",
-                    unit->definition.name, unit->instance.pgid);
-            (void)fflush(stderr);
-        }
+        unit->instance.group_kill_deadline_ms = nx_orch_now_ms() + 200;
     }
     if (unit->instance.pgid <= 0 || !nx_runtime_group_alive(unit->instance.pgid)) {
         unit->instance.pgid = 0;
+        unit->instance.group_kill_deadline_ms = 0;
     }
     if (unit->cgroup_path[0] != '\0' && !nx_cgroup_empty(unit->cgroup_path)) {
         (void)nx_cgroup_kill(unit->cgroup_path);

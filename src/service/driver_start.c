@@ -36,6 +36,7 @@ static nx_status nx_launch_start(nx_service_instance *instance)
                             instance->kill_mode == NX_KILL_MIXED
                         ? instance->process.pid
                         : 0;
+    instance->group_kill_deadline_ms = 0;
 
     status = nx_driver_step(instance, NX_PHASE_WAIT_READY);
     if (status != NX_STATUS_OK) {

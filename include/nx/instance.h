@@ -62,6 +62,11 @@ typedef struct {
     nx_process_handle process;
     uint64_t generation_counter;
     int pgid;
+    /* Nonzero while an exited main process leaves a surviving process group
+     * that is still inside its TERM grace window. Cleanup may not SIGKILL the
+     * group before this deadline; it runs on the Manager event loop and must
+     * never sleep waiting for the group. */
+    uint64_t group_kill_deadline_ms;
     nx_kill_mode kill_mode;
     bool has_process;
     nx_start_params start_params;

@@ -54,6 +54,7 @@ void nx_service_instance_init(nx_service_instance *instance, nx_service *service
     instance->hook.generation = 0;
     instance->generation_counter = 0;
     instance->pgid = 0;
+    instance->group_kill_deadline_ms = 0;
     instance->has_process = false;
     instance->hook_active = false;
     instance->job_stage = NX_JOB_IDLE;
@@ -275,8 +276,16 @@ nx_status nx_service_instance_cleanup_step(nx_service_instance *instance)
     if (instance->pgid > 0) {
         if (nx_driver_group_gone(instance)) {
             instance->pgid = 0;
+            instance->group_kill_deadline_ms = 0;
+        } else if (instance->group_kill_deadline_ms != 0 &&
+                   nx_driver_now_ms() < (int64_t)instance->group_kill_deadline_ms) {
+            /* An exited main process left a group that was already sent TERM.
+             * Keep the group owned, but return to the event loop instead of
+             * sleeping through the grace window. */
+            owned = true;
         } else {
             (void)nx_runtime_kill_group(instance->pgid, SIGKILL);
+            instance->group_kill_deadline_ms = 0;
             owned = true;
         }
     }
@@ -399,6 +408,7 @@ static bool nx_stop_complete(nx_service_instance *instance)
      * earlier would make any survivor unreachable. */
     if (nx_driver_group_gone(instance)) {
         instance->pgid = 0;
+        instance->group_kill_deadline_ms = 0;
     }
     instance->has_process = false;
     const nx_status status = nx_driver_raise(instance, NX_EVENT_STOP_COMPLETED, 0);

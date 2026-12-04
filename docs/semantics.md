@@ -138,6 +138,8 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
   - `control-group`（默认）：整组 TERM→KILL，等组消失才算停止完成。
   - `mixed`：TERM 只发主进程；主进程退出后立即 KILL 整组，整组消失才算停止完成。组 ID 在确认消失前
     一直保留，管理器仍按"持有资源"收尾。
+  - 主进程自行退出但进程组仍有后代时，Manager 只发一次 TERM 并记录 200ms 宽限；到期的 KILL
+    与组回收在清理步进中完成，不在 IPC/事件循环线程里 `sleep`。因此独立客户端在组清理期间仍可被服务。
   - `process`：TERM/KILL 都只针对主进程，刻意保留的子进程不属于本 Unit 的清理责任。
   - `none`：不发任何信号；只有进程在 `TimeoutStopSec` 内自行退出才算 `STOPPED`，否则停止超时进入
     `FAILED(STOP_CLEANUP)`，Manager 不会替它决定生死。
@@ -248,6 +250,8 @@ Unit 状态行的 `degraded=` 记录具体原因：`cgroup-off`（无 v2 或根�
 
 `daemon-reload` 先把来源解析到临时注册表并整批校验依赖，再合并；失败整批拒绝。
 同名只换定义，目录来源支持增删，运行中 Unit 不允许改 `Type`，操作中 Unit 不允许替换。
+删除或替换一个 Unit 前必须确认它没有未回收的钩子、主进程句柄或存活进程组；`reset-failed`
+也只清除没有这些资源债务的 FAILED，否则返回 `NX_ERR_CLEANUP_PENDING` 并保持失败记录不变。
 替换定义只影响后续操作（下一次 ExecStart、后续 ExecStop/TimeoutStopSec），不重启当前实例。
 
 ## 10. 明确不做（当前版本）
