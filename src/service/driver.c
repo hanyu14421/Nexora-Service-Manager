@@ -97,6 +97,15 @@ bool nx_driver_alive(const nx_service_instance *instance)
     return instance->has_process && nx_runtime_is_alive(&instance->process);
 }
 
+/* The handle belongs to the operation that is currently being executed.
+ * Generation numbers are the fence between an operation and any completion
+ * that was produced for an earlier generation. */
+bool nx_driver_generation_current(nx_service_instance *instance, uint64_t generation)
+{
+    return instance != nullptr &&
+           nx_operation_charge(&instance->operation, generation) == NX_STATUS_OK;
+}
+
 void nx_driver_poll_main(nx_service_instance *instance)
 {
     if (!instance->has_process) {
