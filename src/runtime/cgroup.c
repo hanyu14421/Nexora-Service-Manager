@@ -4,6 +4,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -135,34 +136,95 @@ nx_status nx_cgroup_attach(const char *path, int pid)
     return NX_STATUS_OK;
 }
 
-static int nx_read_pids(const char *path, int *pids, int max)
+/* Read the complete membership snapshot before signaling. A fixed-size
+ * PID array can silently truncate a large cgroup and leave members untouched. */
+static bool nx_read_pids(const char *path, int **pids, size_t *count)
 {
+    if (pids == nullptr || count == nullptr) {
+        return false;
+    }
+    *pids = nullptr;
+    *count = 0;
+
     char file[224];
     const int written = snprintf(file, sizeof file, "%s/cgroup.procs", path);
     if (written < 0 || (size_t)written >= sizeof file) {
-        return -1;
+        return false;
     }
     FILE *stream = fopen(file, "r");
     if (stream == nullptr) {
-        return -1;
+        return false;
     }
-    int count = 0;
+
+    int *items = nullptr;
+    size_t used = 0;
+    size_t capacity = 0;
+    bool valid = true;
     char line[64];
-    while (count < max && fgets(line, sizeof line, stream) != nullptr) {
+    while (fgets(line, sizeof line, stream) != nullptr) {
         char *end = nullptr;
+        errno = 0;
         const long pid = strtol(line, &end, 10);
-        if (end != line && pid > 0) {
-            pids[count++] = (int)pid;
+        if (end == line || pid <= 0) {
+            continue;
+        }
+        if (errno == ERANGE || pid > INT_MAX) {
+            valid = false;
+            break;
+        }
+        if (used == capacity) {
+            const size_t next = capacity == 0 ? 64 : capacity * 2;
+            if (next < capacity || next > (size_t)-1 / sizeof *items) {
+                valid = false;
+                break;
+            }
+            int *grown = realloc(items, next * sizeof *items);
+            if (grown == nullptr) {
+                valid = false;
+                break;
+            }
+            items = grown;
+            capacity = next;
+        }
+        items[used++] = (int)pid;
+    }
+    if (ferror(stream) != 0) {
+        valid = false;
+    }
+    if (fclose(stream) != 0) {
+        valid = false;
+    }
+    if (!valid) {
+        free(items);
+        return false;
+    }
+    *pids = items;
+    *count = used;
+    return true;
+}
+
+static nx_status nx_signal_members_once(const char *path)
+{
+    int *pids = nullptr;
+    size_t count = 0;
+    if (!nx_read_pids(path, &pids, &count)) {
+        return NX_ERR_SIGNAL_FAILED;
+    }
+
+    nx_status result = NX_STATUS_OK;
+    for (size_t i = 0; i < count; ++i) {
+        if (kill(pids[i], SIGKILL) != 0 && errno != ESRCH) {
+            result = NX_ERR_SIGNAL_FAILED;
         }
     }
-    (void)fclose(stream);
-    return count;
+    free(pids);
+    return result;
 }
 
 /* Non-blocking variant for the manager's IPC/event-loop path: write the
- * cgroup-wide kill file, or signal the currently visible members once. The
- * caller re-checks emptiness and retries on a later tick instead of spinning
- * here for up to two seconds. */
+ * cgroup-wide kill file, or signal the complete membership snapshot once.
+ * The caller re-checks emptiness and retries on a later tick instead of
+ * spinning here for up to two seconds. */
 nx_status nx_cgroup_kill_once(const char *path)
 {
     if (path == nullptr || path[0] == '\0') {
@@ -173,15 +235,7 @@ nx_status nx_cgroup_kill_once(const char *path)
     if (written > 0 && (size_t)written < sizeof kill_file && nx_write_file(kill_file, "1")) {
         return NX_STATUS_OK;
     }
-    int pids[64];
-    const int count = nx_read_pids(path, pids, 64);
-    if (count < 0) {
-        return NX_ERR_SIGNAL_FAILED;
-    }
-    for (int i = 0; i < count; ++i) {
-        (void)kill(pids[i], SIGKILL);
-    }
-    return NX_STATUS_OK;
+    return nx_signal_members_once(path);
 }
 
 nx_status nx_cgroup_kill(const char *path)
@@ -194,18 +248,15 @@ nx_status nx_cgroup_kill(const char *path)
     if (written > 0 && (size_t)written < sizeof kill_file && nx_write_file(kill_file, "1")) {
         return NX_STATUS_OK;
     }
+
     const int64_t deadline_ms = nx_now_ms() + 2000;
-    int pids[64];
     for (;;) {
-        const int count = nx_read_pids(path, pids, 64);
-        if (count < 0) {
-            return NX_ERR_SIGNAL_FAILED;
+        const nx_status swept = nx_signal_members_once(path);
+        if (swept != NX_STATUS_OK) {
+            return swept;
         }
-        if (count == 0) {
+        if (nx_cgroup_empty(path)) {
             return NX_STATUS_OK;
-        }
-        for (int i = 0; i < count; ++i) {
-            (void)kill(pids[i], SIGKILL);
         }
         if (nx_now_ms() >= deadline_ms) {
             return NX_ERR_SIGNAL_FAILED;
@@ -220,8 +271,13 @@ bool nx_cgroup_empty(const char *path)
     if (path == nullptr || path[0] == '\0') {
         return true;
     }
-    int pids[8];
-    return nx_read_pids(path, pids, 8) == 0;
+    int *pids = nullptr;
+    size_t count = 0;
+    if (!nx_read_pids(path, &pids, &count)) {
+        return false;
+    }
+    free(pids);
+    return count == 0;
 }
 
 nx_status nx_cgroup_destroy(const char *path)
