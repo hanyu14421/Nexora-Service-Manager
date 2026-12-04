@@ -13,55 +13,37 @@ permissions:
   contents: read
 
 concurrency:
-  group: distro-ci-\${{ inputs.ref }}
+  group: distro-ci-${{ inputs.ref }}
   cancel-in-progress: false
 
 jobs:
   distro:
-    name: \${{ matrix.distro }} / \${{ matrix.arch }}
-    runs-on: \${{ matrix.runner }}
+    name: ${{ matrix.distro }} / ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         include:
-          - distro: alpine
-            image: alpine:edge
-            arch: x86_64
-            runner: ubuntu-24.04
-          - distro: alpine
-            image: alpine:edge
-            arch: aarch64
-            runner: ubuntu-24.04-arm
-          - distro: chimera
-            image: chimeralinux/chimera:latest
-            arch: x86_64
-            runner: ubuntu-24.04
-          - distro: chimera
-            image: chimeralinux/chimera:latest
-            arch: aarch64
-            runner: ubuntu-24.04-arm
-          - distro: arch
-            image: menci/archlinuxarm:base-devel
-            arch: x86_64
-            keyring: archlinux
-            runner: ubuntu-24.04
-          - distro: arch
-            image: menci/archlinuxarm:base-devel
-            arch: aarch64
-            keyring: archlinuxarm
-            runner: ubuntu-24.04-arm
+          - { distro: ubuntu, image: ubuntu:24.04, arch: x86_64, runner: ubuntu-24.04 }
+          - { distro: ubuntu, image: ubuntu:24.04, arch: aarch64, runner: ubuntu-24.04-arm }
+          - { distro: alpine, image: alpine:edge, arch: x86_64, runner: ubuntu-24.04 }
+          - { distro: alpine, image: alpine:edge, arch: aarch64, runner: ubuntu-24.04-arm }
+          - { distro: chimera, image: chimeralinux/chimera:latest, arch: x86_64, runner: ubuntu-24.04 }
+          - { distro: chimera, image: chimeralinux/chimera:latest, arch: aarch64, runner: ubuntu-24.04-arm }
+          - { distro: arch, image: archlinux:base-devel, arch: x86_64, keyring: archlinux, runner: ubuntu-24.04 }
+          - { distro: arch, image: menci/archlinuxarm:base-devel, arch: aarch64, keyring: archlinuxarm, runner: ubuntu-24.04-arm }
 
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: \${{ inputs.ref }}
+          ref: ${{ inputs.ref }}
           fetch-depth: 0
 
       - name: Record requested source
         shell: bash
         env:
-          REQUESTED_REF: \${{ inputs.ref }}
+          REQUESTED_REF: ${{ inputs.ref }}
         run: |
           set -euo pipefail
           mkdir -p evidence
@@ -75,10 +57,10 @@ jobs:
       - name: Build and test inside the target distribution
         shell: bash
         env:
-          DISTRO: \${{ matrix.distro }}
-          ARCH: \${{ matrix.arch }}
-          IMAGE: \${{ matrix.image }}
-          KEYRING: \${{ matrix.keyring }}
+          DISTRO: ${{ matrix.distro }}
+          ARCH: ${{ matrix.arch }}
+          IMAGE: ${{ matrix.image }}
+          KEYRING: ${{ matrix.keyring }}
         run: |
           set -euo pipefail
           test "$(uname -m)" = "$ARCH"
@@ -88,6 +70,11 @@ jobs:
             -v "$GITHUB_WORKSPACE:/work" -w /work \
             "$IMAGE" sh -euc '
               case "$DISTRO" in
+                ubuntu)
+                  export DEBIAN_FRONTEND=noninteractive
+                  apt-get update
+                  apt-get install -y --no-install-recommends build-essential clang lld llvm meson ninja-build pkg-config python3 ca-certificates
+                  ;;
                 alpine)
                   apk update
                   apk add build-base clang lld llvm meson ninja bash coreutils linux-headers pkgconf
@@ -154,7 +141,10 @@ jobs:
                 return 0
               }
 
-              if [ "$DISTRO" = chimera ]; then
+              if [ "$DISTRO" = ubuntu ]; then
+                run_config gcc release || failed=1
+                run_config clang release || failed=1
+              elif [ "$DISTRO" = chimera ]; then
                 run_config clang debug || failed=1
                 run_config clang release || failed=1
               else
@@ -170,6 +160,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: distro-\${{ matrix.distro }}-\${{ matrix.arch }}
+          name: distro-${{ matrix.distro }}-${{ matrix.arch }}
           path: evidence/
           if-no-files-found: warn
