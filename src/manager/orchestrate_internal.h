@@ -25,7 +25,7 @@ typedef struct {
 } nx_stop_plan;
 
 uint64_t nx_orch_now_ms(void);
-void nx_orch_cgroup_release(nx_unit *unit, const char *reason);
+bool nx_orch_cgroup_release(nx_unit *unit, const char *reason);
 void nx_orch_cgroup_track(nx_unit *unit);
 nx_status nx_orch_collect_resources(nx_unit *unit);
 void nx_orch_notify_release_idle(nx_unit *unit);

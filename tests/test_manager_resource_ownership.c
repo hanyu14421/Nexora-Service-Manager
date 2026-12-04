@@ -1,10 +1,12 @@
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <nx/control.h>
 #include <nx/runtime.h>
 
+#include "../src/manager/orchestrate_internal.h"
 #include "manager_arbitration_support.h"
 #include "support/fake_runtime.h"
 
@@ -77,6 +79,41 @@ static bool make_reload_directory(char *directory, size_t cap)
     }
     (void)fputs("[Service]\nType=simple\nExecStart=/bin/true\n", file);
     return fclose(file) == 0;
+}
+
+static void test_cgroup_release_keeps_path_on_destroy_failure(void)
+{
+    char root[] = "/tmp/nx-cgroup-release-XXXXXX";
+    NX_CHECK(mkdtemp(root) != nullptr);
+
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    ma_add_unit(&control, "cgroup-owned");
+    nx_unit *unit = ma_unit_of(&control, "cgroup-owned");
+
+    char path[128];
+    (void)snprintf(path, sizeof path, "%s/group", root);
+    NX_CHECK(mkdir(path, 0700) == 0);
+    char procs[160];
+    (void)snprintf(procs, sizeof procs, "%s/cgroup.procs", path);
+    FILE *file = fopen(procs, "w");
+    NX_CHECK(file != nullptr);
+    NX_CHECK(fclose(file) == 0);
+    char child[160];
+    (void)snprintf(child, sizeof child, "%s/child", path);
+    NX_CHECK(mkdir(child, 0700) == 0);
+    (void)snprintf(unit->cgroup_path, sizeof unit->cgroup_path, "%s", path);
+    unit->cgroup_attached = true;
+
+    NX_CHECK(!nx_orch_cgroup_release(unit, "test-release"));
+    NX_CHECK_STR(unit->cgroup_path, path);
+    NX_CHECK(!unit->cgroup_attached);
+    NX_CHECK_STR(unit->degrade, "cgroup-release");
+
+    NX_CHECK(rmdir(child) == 0);
+    NX_CHECK(unlink(procs) == 0);
+    NX_CHECK(rmdir(path) == 0);
+    NX_CHECK(rmdir(root) == 0);
 }
 
 static void test_daemon_reload_does_not_drop_stopped_unit_hook(void)
@@ -167,6 +204,7 @@ static void test_daemon_reload_does_not_drop_stopped_unit_process_group(void)
 int main(void)
 {
     test_reset_failed_preserves_unreaped_hook_ownership();
+    test_cgroup_release_keeps_path_on_destroy_failure();
     test_daemon_reload_does_not_drop_stopped_unit_hook();
     test_daemon_reload_does_not_drop_stopped_unit_process_group();
     return nx_test_result();

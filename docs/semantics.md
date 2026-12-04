@@ -250,6 +250,10 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 
 cgroup 只做归属与整组终止，不做 `MemoryMax`/CPU 权重；没有 cgroup 时全部回退到
 `setpgid` 进程组，`KillMode` 仍按配置生效。降级只影响资源与收尾强度，不改变五态状态机。
+
+释放 cgroup 时，只有 kill 与 `rmdir` 都成功才清空 `cgroup_path`；任一失败都保留路径，
+记录 `cgroup-release` 降级，并让 reset/reload 继续返回 `NX_ERR_CLEANUP_PENDING`。
+`nx_cgroup_destroy()` 对不存在的路径视为已释放，对非空目录返回 `NX_ERR_REAP_FAILED`。
 Manager 崩溃留下的空同名 cgroup 会被复用；同名 cgroup 仍有进程时拒绝接管，避免把陌生
 进程纳入本 Unit 的清理责任。
 Unit 状态行的 `degraded=` 记录具体原因：`cgroup-off`（无 v2 或根不可写）、`cgroup-create`

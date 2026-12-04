@@ -71,11 +71,12 @@ nx_status nx_manager_reset_failed(nx_manager_control *control, nx_unit *unit)
     unit->limit_window_start_ms = 0;
     unit->restart_at_ms = 0;
     unit->run_since_ms = 0;
-    if (unit->cgroup_path[0] != '\0') {
-        nx_cgroup_destroy(unit->cgroup_path);
-        unit->cgroup_path[0] = '\0';
-        unit->cgroup_attached = false;
+    if (unit->cgroup_path[0] != '\0' &&
+        nx_cgroup_destroy(unit->cgroup_path) != NX_STATUS_OK) {
+        return NX_ERR_CLEANUP_PENDING;
     }
+    unit->cgroup_path[0] = '\0';
+    unit->cgroup_attached = false;
     const nx_status reset = nx_service_apply(&unit->service, NX_EVENT_RESET_REQUESTED, 0);
     if (reset == NX_STATUS_OK) {
         /* reset-failed clears queued intent as well as the failure record; a

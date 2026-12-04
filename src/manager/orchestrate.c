@@ -34,17 +34,26 @@ uint64_t nx_orch_now_ms(void)
     return (uint64_t)now.tv_sec * 1000u + (uint64_t)(now.tv_nsec / 1000000);
 }
 
-void nx_orch_cgroup_release(nx_unit *unit, const char *reason)
+bool nx_orch_cgroup_release(nx_unit *unit, const char *reason)
 {
+    bool released = true;
     if (unit->cgroup_path[0] != '\0') {
-        (void)nx_cgroup_kill(unit->cgroup_path);
-        nx_cgroup_destroy(unit->cgroup_path);
-        unit->cgroup_path[0] = '\0';
+        const nx_status killed = nx_cgroup_kill(unit->cgroup_path);
+        const nx_status destroyed = killed == NX_STATUS_OK
+                                        ? nx_cgroup_destroy(unit->cgroup_path)
+                                        : NX_ERR_CLEANUP_PENDING;
+        released = killed == NX_STATUS_OK && destroyed == NX_STATUS_OK;
+        if (released) {
+            unit->cgroup_path[0] = '\0';
+        }
     }
     unit->cgroup_attached = false;
-    if (reason != nullptr && unit->degrade[0] == '\0') {
+    if (!released && unit->degrade[0] == '\0') {
+        (void)snprintf(unit->degrade, sizeof unit->degrade, "cgroup-release");
+    } else if (reason != nullptr && unit->degrade[0] == '\0') {
         (void)snprintf(unit->degrade, sizeof unit->degrade, "%s", reason);
     }
+    return released;
 }
 
 void nx_orch_cgroup_track(nx_unit *unit)

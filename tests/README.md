@@ -239,14 +239,12 @@ The test-only branch adds two focused executables:
 
 The existing stale-generation tests remain in place as first-edge fencing tests. They are not substitutes for the new settlement tests.
 
-### Open static-audit findings carried forward
+### Static-audit findings
 
-These are deliberately recorded as **open**, not represented as fixed by test additions:
+1. **Fixed:** `nx_orch_now_ms()` now initializes its `timespec` and returns an explicit zero fallback when `clock_gettime()` fails. `manager-clock` wraps `clock_gettime` to fail every call and asserts the fallback.
+2. **Fixed:** `nx_cgroup_destroy()` now returns a status instead of discarding `rmdir()`; `nx_orch_cgroup_release()` only clears `cgroup_path` after a successful kill and destroy, and records `cgroup-release` degradation otherwise. `test-cgroup` covers retained-directory failure; `manager-resource-ownership` covers Manager path retention.
+3. **Open:** `nx_read_pids()` stops at the caller's fixed capacity without reporting truncation. The 64-entry fallback in `nx_cgroup_kill_once()` can therefore miss additional members when `cgroup.kill` is unavailable. A regression should be added together with a complete enumeration or explicit overflow contract; merely asserting that the first 64 signals were attempted would bless incomplete cleanup.
 
-1. `nx_orch_now_ms()` ignores `clock_gettime()` failure and can read an uninitialized `timespec`. A deterministic regression needs a clock wrapper or injected clock seam; no such seam currently exists.
-2. `nx_orch_cgroup_release()` ignores kill/destroy outcomes and clears `cgroup_path` unconditionally; `nx_cgroup_destroy()` also discards `rmdir()` failure. The current public API cannot assert that Manager-owned path-retention contract. This needs a production API/ownership correction before a reliable regression can be written.
-3. `nx_read_pids()` stops at the caller's fixed capacity without reporting truncation. The 64-entry fallback in `nx_cgroup_kill_once()` can therefore miss additional members when `cgroup.kill` is unavailable. A regression should be added together with a complete enumeration or explicit overflow contract; merely asserting that the first 64 signals were attempted would bless incomplete cleanup.
-
-No production source or public header is changed in the original branch. The branch and the
-follow-up pre/post-hook cases were run locally on current main with the full Debug and
-ASan/UBSan matrices; CI evidence is still pending until a pull request run exists.
+The original test branch did not change production source. The follow-up clock and cgroup
+ownership corrections do; Debug and ASan/UBSan both pass 32/32 locally. CI evidence is still
+pending because a direct `main` push does not trigger CI.

@@ -99,6 +99,29 @@ static void test_kill_fallback_on_empty_group(void)
     NX_CHECK(rmdir(root) == 0);
 }
 
+static void test_destroy_reports_retained_directory(void)
+{
+    char root[] = "/tmp/nx-cgroup-destroy-XXXXXX";
+    NX_CHECK(mkdtemp(root) != nullptr);
+    NX_CHECK(setenv("NX_CGROUP_ROOT", root, 1) == 0);
+
+    char path[256] = {0};
+    NX_CHECK(nx_cgroup_create("retained", path, sizeof path) == NX_STATUS_OK);
+    char child[320];
+    (void)snprintf(child, sizeof child, "%s/child", path);
+    NX_CHECK(mkdir(child, 0700) == 0);
+
+    /* rmdir cannot remove a non-empty cgroup; the Manager must keep the path
+     * instead of forgetting a resource it still owns. */
+    NX_CHECK(nx_cgroup_destroy(path) == NX_ERR_REAP_FAILED);
+    NX_CHECK(rmdir(child) == 0);
+    NX_CHECK(nx_cgroup_destroy(path) == NX_STATUS_OK);
+    char base[256];
+    (void)snprintf(base, sizeof base, "%s/nexora", root);
+    NX_CHECK(rmdir(base) == 0);
+    NX_CHECK(rmdir(root) == 0);
+}
+
 static void test_kill_once_fallback_and_membership_read_failure(void)
 {
     char root[] = "/tmp/nx-cgroup-kill-once-XXXXXX";
@@ -226,6 +249,7 @@ static void test_invalid_arguments(void)
 
 int main(void)
 {
+    test_destroy_reports_retained_directory();
     test_create_attach_empty_and_destroy();
     test_kill_fallback_on_empty_group();
     test_kill_once_fallback_and_membership_read_failure();

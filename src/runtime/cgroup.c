@@ -224,10 +224,13 @@ bool nx_cgroup_empty(const char *path)
     return nx_read_pids(path, pids, 8) == 0;
 }
 
-void nx_cgroup_destroy(const char *path)
+nx_status nx_cgroup_destroy(const char *path)
 {
     if (path == nullptr || path[0] == '\0') {
-        return;
+        return NX_STATUS_OK;
     }
-    (void)rmdir(path);
+    if (rmdir(path) == 0 || errno == ENOENT) {
+        return NX_STATUS_OK;
+    }
+    return NX_ERR_REAP_FAILED;
 }
