@@ -10,7 +10,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 
 | Executable | Contract under test |
 |---|---|
-| `test-state-machine` | Complete documented state/event legality matrix, transition atomicity, cleanup guards, invalid enum/state/desired/failure values, and explicit side-effect contract cases |
+| `test-state-machine` | Complete documented state/event legality matrix, transition atomicity, cleanup guards, invalid enum/state/desired/failure values, queued-restart ownership while STOPPING, and explicit side-effect contract cases |
 | `test-operation` | Operation phase sequences, terminal-state immutability, rejection atomicity, stale-generation checks, generation exhaustion, and cross-operation generation accounting |
 | `test-graph` | Multi-level and shared Requires/Wants closure and requiredness promotion, exact/over-capacity dependency closure, maximum-depth chains and cycles, deterministic ready-queue ordering, Before/After ordering, registration-order-independent tie-breaking, API null/zero diagnostic-buffer boundaries, output atomicity, and truncated diagnostic termination |
 | `test-graph-adversarial` | Maximum ready-queue occupancy, dense maximum-size DAG edge insertion, registry capacity rejection, and invalid dependency-count bounds with output atomicity |
@@ -20,14 +20,14 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-registry` | Definition validation, owned-pointer rebinding, duplicate rejection, dependency validation, and atomic merge |
 | `test-registry-contracts` | Duplicate definitions inside a merge source must be rejected before destination mutation; exact-capacity merge must preserve every Unit |
 | `test-registry-shape-contracts` | Reject oversized command argument counts, unterminated fixed-size dependency names, malformed dependency counts before traversal, and malformed merge destinations without mutation |
-| `test-ipc-protocol` | Request/response framing, embedded-NUL rejection, numeric overflow, token validation, length bounds, malformed frames, request-parser failure atomicity, response payload/message truncation rejection, and single-frame tail validation |
-| `test-ipc-server` | Real Unix stream socket, peer credentials, multiple clients per poll, slow-client isolation, socket collisions, malformed and concatenated frames, partial disconnects, and listener plus accepted-client O_NONBLOCK/FD_CLOEXEC postconditions, plus injected fcntl/chmod setup failures |
+| `test-ipc-protocol` | Request/response framing, embedded-NUL rejection, numeric overflow, token validation, length bounds, unit-required operation validation (including reload), malformed frames, request-parser failure atomicity, response payload/message truncation rejection, and single-frame tail validation |
+| `test-ipc-server` | Real Unix stream socket, peer credentials, multiple clients per poll, slow-client isolation, live-socket preservation, stale-socket inode recovery, malformed and concatenated frames, partial disconnects, and listener plus accepted-client O_NONBLOCK/FD_CLOEXEC postconditions, plus injected fcntl/chmod setup failures |
 | `test-ipc-lifecycle` | Unix socket path length boundaries, cleanup after open, client connection errors, and response framing boundaries |
 | `test-runtime-process` | Real spawn/exec failure, process identity, adopt, signal/reap lifecycle, stale/invalid handle rejection without consuming another child, process groups, PID files, and both pidfd plus forced `starttime` + `kill(pid)` fallback signal paths |
 | `test-cgroup` | cgroup create/attach/empty/kill behavior, attach failures, and strict pre-existing-directory ownership preservation and path-traversal rejection |
 | `test-notify` | Real Unix datagram socket, sender identity, exact READY field boundaries, multiline readiness, permissions, and cleanup |
 | `test-service-driver` | Real-process start/stop, TERM-to-KILL process-group escalation, hooks, oneshot, reload, and cancellation |
-| `test-service-driver-deterministic` | Driver state progression using a controllable fake Runtime, immediate child exit, duplicate start rejection, cancellation, stop-post hook failure isolation, and hook-timeout reap ownership |
+| `test-service-driver-deterministic` | Driver state progression using a controllable fake Runtime, immediate child exit, duplicate start rejection, cancellation, start-post success/failure commit ordering, notify timeout failure plus cleanup, stop-post hook failure isolation, and hook-timeout reap ownership |
 | `test-service-driver-contracts` | Reload argument rejection and atomicity; a null Service pointer must be rejected without dereference, operation mutation, or process creation; a forking-start readiness timeout must retain process ownership through termination and reap |
 | `test-manager-arbitration` | Manager request arbitration, reconnect-generation gates, multi-dependent coordination, and dependency-failure convergence; intentionally white-box and complemented by the real-Manager black-box arbitration scenario |
 | `test-manager-wants-receipt` | A failed `Wants` dependency is reported once in `wants_failed` without blocking the consumer; a healthy optional dependency leaves the receipt empty |
@@ -53,7 +53,7 @@ root. Scenario fixtures and assertions live together:
 | `service-control` | Reload, restart, try-restart, stop, and operation generation behavior |
 | `stop-post-hook` | ExecStopPost execution after stop and failure isolation from stop result |
 | `restart-while-stopping` | A RESTART that arrives after an independent STOP has already begun queues only the root; the dependent stopped by that earlier STOP stays STOPPED until explicitly started |
-| `manager-shutdown` | SIGTERM shutdown must stop active Units and run their stop hooks |
+| `manager-shutdown` | SIGTERM shutdown must stop active Units and run their stop hooks; a Requires dependent's stop hook must complete before its dependency's stop hook |
 | `start-wait-contract` | A start request still in STARTING at its synchronous wait deadline must report timeout, not success; the Unit can then finish starting and be stopped normally |
 | `blackbox-arbitration` | Real Manager + nx-ctl + OS processes: STARTING cancellation, STOPPING last-request-wins, queued restart, shared-dependency reconnect, explicit cancellation of one parked dependent without disturbing its sibling, a later failed Requires entry not masked by an earlier STARTING dependency, and a failed Wants dependency that must not block its consumer |
 
@@ -132,6 +132,23 @@ must remain in the suite and the branch CI must execute it.
 The IPC parser's numeric timeout overflow suspicion was rechecked and withdrawn: the parser
 returns as soon as the accumulated value exceeds the 60,000 ms bound, well before a long
 decimal token can overflow the signed accumulator. Do not add a false-positive regression.
+
+## New lifecycle regressions on `chatgpt/test-lifecycle-regressions`
+
+This test-only branch adds focused checks against the `e74f43f` production baseline:
+
+- The state-machine invariant rejects `STOPPING + desired=RUNNING` unless
+  `restart_after_stop` explicitly owns the queued start.
+- The deterministic driver test proves `START_COMPLETE` is published only after a
+  successful `ExecStartPost`, and that a notify readiness timeout fails the operation
+  and proceeds through process cleanup instead of leaving a pending-less STARTING Unit.
+- The IPC parser requires a Unit name for `reload`; the real Unix-socket server test
+  proves a stale socket inode is reclaimed while the existing live-socket preservation
+  test continues to protect another running Manager.
+- The black-box shutdown scenario records stop-hook markers and verifies reverse
+  `Requires` ordering with the real Manager and child processes.
+
+These tests have been added to the branch but are not claimed green until branch CI runs.
 
 ## Verification status
 

@@ -36,12 +36,18 @@ static void test_request_rejects(void)
         "NXIP/1 status demo 10 extra\n",
         "NXIP/1 status ../demo 10\n",
         "NXIP/1 status demo 10\n",
+        "NXIP/1 reload - 10\n",
+        "NXIP/1 reload demo 10\n",
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         const size_t length = strlen(cases[i]);
         const nx_ipc_code code = nx_ipc_parse_request(cases[i], length, &parsed);
-        if (i == 8) {
+        if (i == 8 || i == 10) {
             NX_CHECK(code == NX_IPC_OK);
+            if (i == 10) {
+                NX_CHECK(parsed.op == NX_IPC_OP_RELOAD);
+                NX_CHECK_STR(parsed.unit, "demo");
+            }
         } else {
             NX_CHECK(code == NX_IPC_ERR_BAD_REQUEST);
         }

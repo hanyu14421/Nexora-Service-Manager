@@ -331,6 +331,37 @@ static void test_deferred_start_after_cleanup(void)
     NX_CHECK(nx_service_apply(&svc, NX_EVENT_START_REQUESTED, 0) == NX_ERR_ILLEGAL_TRANSITION);
 }
 
+
+static void test_stopping_running_desire_requires_queued_restart(void)
+{
+    nx_service svc;
+    nx_service_init(&svc);
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_START_REQUESTED, 0) == NX_STATUS_OK);
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_STOP_REQUESTED, 0) == NX_STATUS_OK);
+
+    /* STOPPING + desired RUNNING is valid only when an accepted START/RESTART
+     * owns the deferred restart. A manually corrupted half-state is invalid. */
+    svc.desired = NX_DESIRED_RUNNING;
+    NX_CHECK(!nx_service_invariant_holds(&svc));
+    svc.restart_after_stop = true;
+    NX_CHECK(nx_service_invariant_holds(&svc));
+
+    const nx_service before = svc;
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_STOP_REQUESTED, 0) == NX_STATUS_OK);
+    NX_CHECK(svc.current == NX_SERVICE_STOPPING);
+    NX_CHECK(svc.desired == NX_DESIRED_STOPPED);
+    NX_CHECK(!svc.restart_after_stop);
+    NX_CHECK(nx_service_invariant_holds(&svc));
+
+    /* Rejected state must not leak into subsequent operations. */
+    svc = before;
+    svc.restart_after_stop = false;
+    const nx_service invalid = svc;
+    NX_CHECK(nx_service_apply(&svc, NX_EVENT_START_REQUESTED, 0) ==
+             NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(same_service_state(&svc, &invalid));
+}
+
 static void test_complete_transition_matrix(void)
 {
     static const int expected[NX_SERVICE_STATE_COUNT][NX_EVENT_COUNT] = {
@@ -399,6 +430,7 @@ int main(void)
     test_cleanup_guards_are_atomic();
     test_deferred_start_after_cleanup();
     test_invalid_service_values_are_atomic();
+    test_stopping_running_desire_requires_queued_restart();
     test_complete_transition_matrix();
     return nx_test_result();
 }
