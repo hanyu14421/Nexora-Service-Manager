@@ -350,6 +350,26 @@ Activation 是 Manager 的**准入与排序层**，不新增服务状态，也�
   与失败判定标记，同时为 STOPPED 依赖提交 DEPENDENCY 请求；调度器负责“何时允许进入”，
   状态机负责“如何启动、失败与清理”，两者不互相替代。
 
+## 9.2 有界操作队列
+
+控制面命令（start/stop/restart/reload/reset/try-restart）在进入 Manager 前先形成
+`nx_operation_request`，由固定容量 32 的操作队列接收。它与激活队列分离：激活决定“何时
+允许启动”，操作队列决定“哪些控制命令已被接受、以什么顺序执行”。
+
+- **按 Unit 最新命令合并**：同一 Unit 已有待执行命令时，新命令替换它并保留原 token 与队列
+  位置。突发 start/stop/restart 不会无限堆积，也不会因为反复合并而插队。
+- **跨 Unit 按创建顺序 FIFO**：合并不会让 Unit 移到队尾，避免热点 Unit 饿死其它命令。
+- **有界与耗尽**：32 个槽位、单调 token；队列满返回 `FULL`，token 到 `UINT64_MAX` 返回
+  `EXHAUSTED`，均不静默丢弃。当前映射为 `NX_ERR_UNSUPPORTED`。
+- **执行边界**：`nx_manager_operation_offer()` 只入队，`nx_manager_operation_submit()`
+  入队后立即 drain；`nx_manager_pump()` 每轮也 drain。执行仍调用既有 start/stop/restart/
+  reload/reset 函数，队列不直接改 FSM。
+- **结果关联**：每个 token 的结果保存为 `(token, nx_status)`；submit 在 drain 后按自己的
+  token 取结果，避免嵌套 drain 时把别的命令结果误报给调用方。
+- IPC 控制命令统一走 `nx_manager_operation_submit()`；其中 START 从操作队列执行时会再次
+  进入 MANUAL 激活，确保手动、依赖、socket、timer 仍共用同一套启动准入策略。两条队列共享
+  “有界、拒绝而不静默丢弃、执行交给既有状态机”的原则，但触发语义不同。
+
 ## 10. 明确不做（当前版本）
 
 - 不做 systemd 全量兼容：无 `PartOf/BindsTo`、Condition/Assert、socket activation、Timer/Path Unit。

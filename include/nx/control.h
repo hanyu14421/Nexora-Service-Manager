@@ -5,6 +5,7 @@
 #include <stddef.h>
 
 #include <nx/activation.h>
+#include <nx/operation_queue.h>
 #include <nx/ipc.h>
 #include <nx/unit.h>
 
@@ -23,6 +24,13 @@ typedef struct {
     /* Admission and ordering point shared by manual, dependency, socket and
      * timer activations. The five-state machine still owns execution. */
     nx_activation_scheduler activations;
+    /* Bounded control-plane command queue. Pending commands are latest-wins
+     * per Unit; results are keyed by the queue token so nested drains cannot
+     * lose the outcome of the caller's request. */
+    nx_operation_queue operations;
+    uint64_t operation_result_tokens[NX_OPERATION_QUEUE_CAP];
+    nx_status operation_results[NX_OPERATION_QUEUE_CAP];
+    bool operation_draining;
 } nx_manager_control;
 
 void nx_manager_control_init(nx_manager_control *control);
@@ -48,6 +56,11 @@ nx_status nx_manager_activate(nx_manager_control *control, nx_unit *unit,
                               nx_activation_source source, uint64_t trigger_id,
                               uint64_t deadline_ms);
 void nx_manager_activation_drain(nx_manager_control *control);
+nx_status nx_manager_operation_offer(nx_manager_control *control, nx_unit *unit,
+                                    nx_operation_command command);
+nx_status nx_manager_operation_submit(nx_manager_control *control, nx_unit *unit,
+                                     nx_operation_command command);
+void nx_manager_operation_drain(nx_manager_control *control);
 nx_status nx_manager_start_unit(nx_manager_control *control, nx_unit *unit);
 nx_status nx_manager_wait_start_unit(nx_unit *unit, int timeout_ms);
 void nx_manager_pump(nx_manager_control *control);

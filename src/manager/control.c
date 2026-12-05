@@ -23,6 +23,7 @@ void nx_manager_control_init(nx_manager_control *control)
     memset(control, 0, sizeof *control);
     nx_unit_registry_init(&control->registry);
     nx_activation_scheduler_init(&control->activations);
+    nx_operation_queue_init(&control->operations);
 }
 
 bool nx_manager_self_check(void)
@@ -648,7 +649,7 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
         const char *action;
         switch (request->op) {
         case NX_IPC_OP_START:
-            status = nx_manager_activate(control, unit, NX_ACTIVATION_MANUAL, 0, 0);
+            status = nx_manager_operation_submit(control, unit, NX_OPERATION_COMMAND_START);
             if (status == NX_STATUS_OK) {
                 /* Bounded synchronous probe: a start that is still STARTING
                  * after this window must be reported as a timeout (exit 3),
@@ -658,26 +659,24 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
             action = "start";
             break;
         case NX_IPC_OP_STOP:
-            status = nx_manager_stop_unit(control, unit);
+            status = nx_manager_operation_submit(control, unit, NX_OPERATION_COMMAND_STOP);
             action = "stop";
             break;
         case NX_IPC_OP_RESTART:
-            status = nx_manager_restart_unit(control, unit);
+            status = nx_manager_operation_submit(control, unit, NX_OPERATION_COMMAND_RESTART);
             action = "restart";
             break;
         case NX_IPC_OP_RELOAD:
-            status = nx_manager_reload_unit(control, unit);
+            status = nx_manager_operation_submit(control, unit, NX_OPERATION_COMMAND_RELOAD);
             action = "reload";
             break;
         case NX_IPC_OP_RESET:
-            status = nx_manager_reset_failed(control, unit);
+            status = nx_manager_operation_submit(control, unit, NX_OPERATION_COMMAND_RESET);
             action = "reset-failed";
             break;
         case NX_IPC_OP_TRY_RESTART:
         default:
-            if (unit->service.current == NX_SERVICE_RUNNING) {
-                status = nx_manager_restart_unit(control, unit);
-            }
+            status = nx_manager_operation_submit(control, unit, NX_OPERATION_COMMAND_TRY_RESTART);
             action = "try-restart";
             break;
         }

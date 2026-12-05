@@ -36,6 +36,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-ctl-clock` | Fault-injected `clock_gettime()` failure proves `nx_ctl_now_ms()` reports failure, leaves the output untouched, and still computes milliseconds on success. |
 | `test-ctl-request-id` | PID-high/sequence-low request IDs, 32-bit sequence exhaustion refusal without mutating outputs, and null-argument rejection. |
 | `test-job-identity` | Start/RELOAD/STOP job IDs are strictly increasing; `UINT64_MAX` exhaustion refuses a new bind and never publishes a duplicate ID. |
+| `test-operation-queue` | Bounded operation admission, latest-wins per Unit, stable FIFO position after coalescing, capacity rejection, token monotonicity/exhaustion, invalid request boundaries, and drain-on-pump integration. |
 | `test-activation` | Four activation sources, unit/trigger coalescing, bounded queue admission, token monotonicity/exhaustion, timer deadline gating and repeat metadata, priority ordering, and invalid request/scheduler boundaries. |
 | `test-phase-policy` | Phase-timeout policy table defaults, configured overrides, clamping, fixed reap grace, unknown-phase handling, and structural table validation. |
 | `test-manager-clock` | Fault-injected `clock_gettime()` failure proves `nx_orch_now_ms()` returns a defined fallback instead of reading an uninitialized `timespec`. |

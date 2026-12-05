@@ -485,3 +485,126 @@ void nx_orch_run_jobs(nx_manager_control *control)
     nx_orch_refresh_wants_receipts(control);
 }
 
+
+static nx_status nx_operation_queue_status(nx_operation_queue_decision decision)
+{
+    switch (decision) {
+    case NX_OPERATION_QUEUE_READY:
+    case NX_OPERATION_QUEUE_COALESCED:
+        return NX_STATUS_OK;
+    case NX_OPERATION_QUEUE_INVALID:
+        return NX_ERR_INVALID_ARGUMENT;
+    case NX_OPERATION_QUEUE_FULL:
+    case NX_OPERATION_QUEUE_EXHAUSTED:
+        return NX_ERR_UNSUPPORTED;
+    case NX_OPERATION_QUEUE_NONE:
+    default:
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
+}
+
+static void nx_operation_result_store(nx_manager_control *control, uint64_t token,
+                                      nx_status status)
+{
+    const size_t slot = (size_t)(token % NX_OPERATION_QUEUE_CAP);
+    control->operation_result_tokens[slot] = token;
+    control->operation_results[slot] = status;
+}
+
+static bool nx_operation_result_find(const nx_manager_control *control, uint64_t token,
+                                     nx_status *out)
+{
+    const size_t slot = (size_t)(token % NX_OPERATION_QUEUE_CAP);
+    if (control->operation_result_tokens[slot] != token) {
+        return false;
+    }
+    *out = control->operation_results[slot];
+    return true;
+}
+
+static nx_status nx_operation_execute(nx_manager_control *control, nx_unit *unit,
+                                     nx_operation_command command)
+{
+    switch (command) {
+    case NX_OPERATION_COMMAND_START:
+        /* Control-plane START still enters through the manual activation source
+         * so socket/timer/manual share one activation policy. */
+        return nx_manager_activate(control, unit, NX_ACTIVATION_MANUAL, 0, 0);
+    case NX_OPERATION_COMMAND_STOP:
+        return nx_manager_stop_unit(control, unit);
+    case NX_OPERATION_COMMAND_RESTART:
+        return nx_manager_restart_unit(control, unit);
+    case NX_OPERATION_COMMAND_RELOAD:
+        return nx_manager_reload_unit(control, unit);
+    case NX_OPERATION_COMMAND_RESET:
+        return nx_manager_reset_failed(control, unit);
+    case NX_OPERATION_COMMAND_TRY_RESTART:
+        return unit->service.current == NX_SERVICE_RUNNING
+                   ? nx_manager_restart_unit(control, unit)
+                   : NX_STATUS_OK;
+    case NX_OPERATION_COMMAND_COUNT:
+    default:
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+}
+
+nx_status nx_manager_operation_offer(nx_manager_control *control, nx_unit *unit,
+                                    nx_operation_command command)
+{
+    if (control == nullptr || unit == nullptr) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    nx_operation_request request = {.command = command};
+    const int written = snprintf(request.unit, sizeof request.unit, "%s",
+                                 unit->definition.name);
+    if (written < 0 || (size_t)written >= sizeof request.unit) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    uint64_t token = 0;
+    return nx_operation_queue_status(
+        nx_operation_queue_push(&control->operations, &request, &token));
+}
+
+void nx_manager_operation_drain(nx_manager_control *control)
+{
+    if (control == nullptr || control->operation_draining) {
+        return;
+    }
+    control->operation_draining = true;
+    nx_operation_request request;
+    uint64_t token = 0;
+    while (nx_operation_queue_take(&control->operations, &request, &token) ==
+           NX_OPERATION_QUEUE_READY) {
+        nx_unit *unit = nx_unit_find(&control->registry, request.unit);
+        const nx_status status = unit != nullptr
+                                     ? nx_operation_execute(control, unit, request.command)
+                                     : NX_ERR_INVALID_ARGUMENT;
+        nx_operation_result_store(control, token, status);
+    }
+    control->operation_draining = false;
+}
+
+nx_status nx_manager_operation_submit(nx_manager_control *control, nx_unit *unit,
+                                     nx_operation_command command)
+{
+    if (control == nullptr || unit == nullptr) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    nx_operation_request request = {.command = command};
+    const int written = snprintf(request.unit, sizeof request.unit, "%s",
+                                 unit->definition.name);
+    if (written < 0 || (size_t)written >= sizeof request.unit) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    uint64_t token = 0;
+    const nx_status status = nx_operation_queue_status(
+        nx_operation_queue_push(&control->operations, &request, &token));
+    if (status != NX_STATUS_OK) {
+        return status;
+    }
+    if (!control->operation_draining) {
+        nx_manager_operation_drain(control);
+    }
+    nx_status result = NX_STATUS_OK;
+    return nx_operation_result_find(control, token, &result) ? result : NX_STATUS_OK;
+}

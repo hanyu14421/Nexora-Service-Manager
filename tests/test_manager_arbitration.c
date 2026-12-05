@@ -321,6 +321,22 @@ static void test_restart_then_explicit_stop_cancels_reconnect_intent(void)
 
 
 
+static void test_operation_queue_drains_on_pump(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    ma_add_unit(&control, "queued-stop");
+    nx_unit *unit = ma_unit_of(&control, "queued-stop");
+
+    NX_CHECK(nx_manager_operation_offer(&control, unit, NX_OPERATION_COMMAND_STOP) ==
+             NX_STATUS_OK);
+    NX_CHECK(nx_operation_queue_pending(&control.operations) == 1);
+    nx_manager_pump(&control);
+    NX_CHECK(nx_operation_queue_pending(&control.operations) == 0);
+    NX_CHECK(unit->service.current == NX_SERVICE_STOPPED);
+    NX_CHECK(unit->service.desired == NX_DESIRED_STOPPED);
+}
+
 static void test_timer_activation_stays_behind_deadline(void)
 {
     nx_manager_control control;
@@ -351,6 +367,7 @@ static void test_control_init_clears_all_metadata(void)
     NX_CHECK(control.shutdown_unresolved == 0);
     NX_CHECK(nx_activation_pending(&control.activations) == 0);
     NX_CHECK(nx_activation_scheduler_valid(&control.activations));
+    NX_CHECK(nx_operation_queue_pending(&control.operations) == 0);
 
     char summary[128] = {0};
     char error[128] = {0};
@@ -364,6 +381,7 @@ int main(void)
     NX_CHECK(nx_manager_self_check());
     test_control_init_clears_all_metadata();
     test_timer_activation_stays_behind_deadline();
+    test_operation_queue_drains_on_pump();
     test_restart_during_stopping_records_desired();
     test_explicit_stop_cancels_queued_restart();
     test_late_restart_while_stopping_does_not_resurrect_dependents();

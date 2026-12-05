@@ -27,5 +27,5 @@ const char *nx_build_type_string(void)
 
 const char *nx_abi_version_string(void)
 {
-    return "2";
+    return "3";
 }
