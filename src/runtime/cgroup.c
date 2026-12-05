@@ -136,7 +136,7 @@ nx_status nx_cgroup_attach(const char *path, int pid)
     return NX_STATUS_OK;
 }
 
-/* Read the complete membership snapshot before signaling. A fixed-size
+/* Read the complete membership listing before signaling. A fixed-size
  * PID array can silently truncate a large cgroup and leave members untouched. */
 static bool nx_read_pids(const char *path, int **pids, size_t *count)
 {
