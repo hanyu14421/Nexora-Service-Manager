@@ -52,6 +52,12 @@ nx_status nx_orch_mark_start_closure(nx_manager_control *control, nx_unit *unit)
             dep->start_intent = true;
             dep->stop_intent = false;
             dep->restart_intent = false;
+            if (dep->service.current == NX_SERVICE_STOPPED) {
+                /* The intent still marks the dependency for cancellation and
+                 * failure checks; the activation request is what admits it. */
+                (void)nx_manager_activation_offer(control, dep, NX_ACTIVATION_DEPENDENCY,
+                                                  unit->instance.generation_counter, 0);
+            }
         }
     }
     unit->start_intent = true;
@@ -59,6 +65,7 @@ nx_status nx_orch_mark_start_closure(nx_manager_control *control, nx_unit *unit)
     if (unit->service.current == NX_SERVICE_STOPPING) {
         unit->restart_intent = true;
     }
+    nx_manager_activation_drain(control);
     return NX_STATUS_OK;
 }
 

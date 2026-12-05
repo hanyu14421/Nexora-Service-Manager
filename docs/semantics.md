@@ -344,10 +344,11 @@ Activation 是 Manager 的**准入与排序层**，不新增服务状态，也�
 - 每个请求有单调递增 token；token 到 `UINT64_MAX` 后拒绝新请求，不复用旧 token。
 - TIMER 的 `repeat_ms != 0` 表示调用方在本次启动成功后按新 deadline 重新提交；调度器
   不自动重排，避免把执行结果混进准入层。
-- `nx_manager_activate()` 提交后立即 drain；`nx_manager_pump()` 也 drain，保证 socket/
-  timer 这类异步来源能在事件循环中推进。手动 IPC `start` 与开机清单均走该入口。
-- 依赖激活仍保留原有 `start_intent` 排序与取消语义：调度器负责“何时允许进入”，状态机
-  负责“如何启动、失败与清理”，两者不互相替代。
+- `nx_manager_activation_offer()` 只提交，`nx_manager_activate()` 提交后立即 drain；
+  `nx_manager_pump()` 也 drain，保证 socket/timer 这类异步来源能在事件循环中推进。
+- 手动 IPC `start`、开机清单与依赖闭包均走该入口。依赖闭包保留 `start_intent` 作为取消
+  与失败判定标记，同时为 STOPPED 依赖提交 DEPENDENCY 请求；调度器负责“何时允许进入”，
+  状态机负责“如何启动、失败与清理”，两者不互相替代。
 
 ## 10. 明确不做（当前版本）
 

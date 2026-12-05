@@ -331,12 +331,12 @@ static void test_timer_activation_stays_behind_deadline(void)
     /* Deadline far in the future: admission succeeds, execution must not. */
     NX_CHECK(nx_manager_activate(&control, unit, NX_ACTIVATION_TIMER, 1, UINT64_MAX) ==
              NX_STATUS_OK);
-    NX_CHECK(nx_manager_activation_pending(&control, unit, NX_ACTIVATION_TIMER));
-    NX_CHECK(!nx_manager_activation_pending(&control, unit, NX_ACTIVATION_MANUAL));
+    NX_CHECK(nx_activation_contains(&control.activations, unit->definition.name, NX_ACTIVATION_TIMER));
+    NX_CHECK(!nx_activation_contains(&control.activations, unit->definition.name, NX_ACTIVATION_MANUAL));
     NX_CHECK(unit->service.current == NX_SERVICE_STOPPED);
     nx_manager_activation_drain(&control);
     NX_CHECK(unit->service.current == NX_SERVICE_STOPPED);
-    NX_CHECK(nx_manager_activation_pending(&control, unit, NX_ACTIVATION_TIMER));
+    NX_CHECK(nx_activation_contains(&control.activations, unit->definition.name, NX_ACTIVATION_TIMER));
 }
 
 static void test_control_init_clears_all_metadata(void)

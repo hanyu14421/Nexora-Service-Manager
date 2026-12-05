@@ -158,6 +158,22 @@ nx_activation_decision nx_activation_submit(nx_activation_scheduler *scheduler,
     return NX_ACTIVATION_READY;
 }
 
+bool nx_activation_contains(const nx_activation_scheduler *scheduler, const char *unit,
+                            nx_activation_source source)
+{
+    if (scheduler == NULL || unit == NULL) {
+        return false;
+    }
+    for (size_t i = 0; i < NX_ACTIVATION_CAP; ++i) {
+        const nx_activation_slot *slot = &scheduler->slots[i];
+        if (slot->occupied && slot->request.source == source &&
+            strcmp(slot->request.unit, unit) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 nx_activation_decision nx_activation_take(nx_activation_scheduler *scheduler, uint64_t now_ms,
                                           nx_activation_request *out, uint64_t *out_token)
 {

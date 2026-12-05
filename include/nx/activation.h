@@ -83,6 +83,8 @@ void nx_activation_scheduler_init(nx_activation_scheduler *scheduler);
                                                         nx_activation_request *out,
                                                         uint64_t *out_token);
 
+bool nx_activation_contains(const nx_activation_scheduler *scheduler, const char *unit,
+                            nx_activation_source source);
 size_t nx_activation_pending(const nx_activation_scheduler *scheduler);
 bool nx_activation_scheduler_valid(const nx_activation_scheduler *scheduler);
 

@@ -47,9 +47,9 @@ static nx_status nx_activation_status(nx_activation_decision decision)
     }
 }
 
-nx_status nx_manager_activate(nx_manager_control *control, nx_unit *unit,
-                              nx_activation_source source, uint64_t trigger_id,
-                              uint64_t deadline_ms)
+nx_status nx_manager_activation_offer(nx_manager_control *control, nx_unit *unit,
+                                     nx_activation_source source, uint64_t trigger_id,
+                                     uint64_t deadline_ms)
 {
     if (control == nullptr || unit == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
@@ -66,8 +66,15 @@ nx_status nx_manager_activate(nx_manager_control *control, nx_unit *unit,
         return NX_ERR_INVALID_ARGUMENT;
     }
     uint64_t token = 0;
-    const nx_status status = nx_activation_status(
-        nx_activation_submit(&control->activations, &request, &token));
+    return nx_activation_status(nx_activation_submit(&control->activations, &request, &token));
+}
+
+nx_status nx_manager_activate(nx_manager_control *control, nx_unit *unit,
+                              nx_activation_source source, uint64_t trigger_id,
+                              uint64_t deadline_ms)
+{
+    const nx_status status =
+        nx_manager_activation_offer(control, unit, source, trigger_id, deadline_ms);
     if (status == NX_STATUS_OK) {
         nx_manager_activation_drain(control);
     }
@@ -95,21 +102,6 @@ void nx_manager_activation_drain(nx_manager_control *control)
     }
 }
 
-bool nx_manager_activation_pending(const nx_manager_control *control, const nx_unit *unit,
-                                   nx_activation_source source)
-{
-    if (control == nullptr || unit == nullptr) {
-        return false;
-    }
-    for (unsigned i = 0; i < NX_ACTIVATION_CAP; ++i) {
-        const nx_activation_slot *slot = &control->activations.slots[i];
-        if (slot->occupied && slot->request.source == source &&
-            strcmp(slot->request.unit, unit->definition.name) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
 
 nx_status nx_manager_load_units(nx_manager_control *control, const char *path,
                                 char *error, size_t error_cap)
