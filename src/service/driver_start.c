@@ -14,6 +14,10 @@
 
 void nx_driver_job_bind(nx_service_instance *instance)
 {
+    if (instance->job_counter != UINT64_MAX) {
+        instance->job_counter++;
+    }
+    instance->job_id = instance->job_counter;
     instance->job_generation = instance->operation.generation;
     /* A new job edge starts with a clean result. In particular this clears a
      * stale-generation marker left by the previous operation's fence. */

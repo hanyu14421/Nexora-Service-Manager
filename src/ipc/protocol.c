@@ -87,6 +87,30 @@ static bool nx_parse_op(const char *token, nx_ipc_op *op)
     return true;
 }
 
+static bool nx_parse_request_id(const char *token, uint64_t *out)
+{
+    if (token == nullptr || out == nullptr || strncmp(token, "id=", 3) != 0) {
+        return false;
+    }
+    const char *p = token + 3;
+    if (*p == '\0') {
+        return false;
+    }
+    uint64_t value = 0;
+    for (; *p != '\0'; ++p) {
+        if (*p < '0' || *p > '9') {
+            return false;
+        }
+        const uint64_t digit = (uint64_t)(*p - '0');
+        if (value > (UINT64_MAX - digit) / 10u) {
+            return false;
+        }
+        value = value * 10u + digit;
+    }
+    *out = value;
+    return true;
+}
+
 static bool nx_parse_timeout(const char *token, int32_t *out)
 {
     int32_t value = 0;
@@ -160,8 +184,14 @@ int nx_ipc_format_request(const nx_ipc_request *req, char *out, size_t cap)
         return -1;
     }
     const char *unit = req->unit[0] != '\0' ? req->unit : "-";
-    const int written = snprintf(out, cap, "%s %s %s %d\n", NX_IPC_VERSION_TOKEN,
-                                 nx_ipc_op_name(req->op), unit, (int)req->timeout_ms);
+    const int written = req->request_id != 0
+                            ? snprintf(out, cap, "%s %s %s %d id=%llu\n",
+                                       NX_IPC_VERSION_TOKEN, nx_ipc_op_name(req->op), unit,
+                                       (int)req->timeout_ms,
+                                       (unsigned long long)req->request_id)
+                            : snprintf(out, cap, "%s %s %s %d\n", NX_IPC_VERSION_TOKEN,
+                                       nx_ipc_op_name(req->op), unit,
+                                       (int)req->timeout_ms);
     if (written < 0 || (size_t)written >= cap) {
         return -1;
     }
@@ -220,6 +250,17 @@ nx_ipc_code nx_ipc_parse_request(const char *line, size_t length, nx_ipc_request
         return NX_IPC_ERR_BAD_REQUEST;
     }
 
+    while (*cursor == ' ' || *cursor == '\t') {
+        cursor++;
+    }
+    if (*cursor != '\0' && *cursor != '\n' && *cursor != '\r') {
+        char id_token[32];
+        if (!nx_next_token(&cursor, id_token, sizeof id_token) ||
+            !nx_parse_request_id(id_token, &parsed.request_id)) {
+            return NX_IPC_ERR_BAD_REQUEST;
+        }
+    }
+
     while (*cursor == ' ' || *cursor == '\t' || *cursor == '\n' || *cursor == '\r') {
         cursor++;
     }
@@ -241,7 +282,16 @@ int nx_ipc_format_response(const nx_ipc_response *resp, char *out, size_t cap)
     nx_copy_sanitized(resp->message, sizeof resp->message, message, sizeof message);
     nx_copy_sanitized(resp->payload, sizeof resp->payload, payload, sizeof payload);
     int written = 0;
-    if (resp->code == NX_IPC_OK) {
+    if (resp->request_id != 0) {
+        if (resp->code == NX_IPC_OK) {
+            written = snprintf(out, cap, "%s id=%llu OK %s\n", NX_IPC_VERSION_TOKEN,
+                               (unsigned long long)resp->request_id, payload);
+        } else {
+            written = snprintf(out, cap, "%s id=%llu ERR %d %s\n", NX_IPC_VERSION_TOKEN,
+                               (unsigned long long)resp->request_id, (int)resp->code,
+                               message);
+        }
+    } else if (resp->code == NX_IPC_OK) {
         written = snprintf(out, cap, "%s OK %s\n", NX_IPC_VERSION_TOKEN, payload);
     } else {
         written = snprintf(out, cap, "%s ERR %d %s\n", NX_IPC_VERSION_TOKEN,
@@ -291,6 +341,14 @@ nx_ipc_code nx_ipc_parse_response(const char *line, size_t length, nx_ipc_respon
         return NX_IPC_ERR_PROTOCOL;
     }
 
+    uint64_t request_id = 0;
+    if (strncmp(token, "id=", 3) == 0) {
+        if (!nx_parse_request_id(token, &request_id) ||
+            !nx_next_token(&cursor, token, sizeof token)) {
+            return NX_IPC_ERR_PROTOCOL;
+        }
+    }
+
     char payload[NX_IPC_PAYLOAD_MAX] = {0};
     char message[NX_IPC_MESSAGE_MAX] = {0};
 
@@ -312,6 +370,7 @@ nx_ipc_code nx_ipc_parse_response(const char *line, size_t length, nx_ipc_respon
         out->code = NX_IPC_OK;
         (void)memcpy(out->payload, payload, used + 1);
         out->message[0] = '\0';
+        out->request_id = request_id;
         return NX_IPC_OK;
     }
 
@@ -343,6 +402,7 @@ nx_ipc_code nx_ipc_parse_response(const char *line, size_t length, nx_ipc_respon
     out->code = (nx_ipc_code)code;
     (void)memcpy(out->message, message, used + 1);
     out->payload[0] = '\0';
+    out->request_id = request_id;
     return NX_IPC_OK;
 }
 

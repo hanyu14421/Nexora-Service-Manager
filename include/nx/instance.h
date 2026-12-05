@@ -75,6 +75,11 @@ typedef struct {
     /* Generation that owns the current job. Completions and step transitions
      * may only act while this matches the live operation generation. */
     uint64_t job_generation;
+    /* Monotonic identifier for each bound job edge. job_generation is the
+     * operation fence; job_id is the observability token that also distinguishes
+     * successive reload jobs that deliberately reuse a generation. */
+    uint64_t job_counter;
+    uint64_t job_id;
     uint64_t job_deadline_ms;
     nx_process_handle hook;
     bool hook_active;

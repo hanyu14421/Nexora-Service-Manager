@@ -127,6 +127,57 @@ static void test_response_roundtrip(void)
     NX_CHECK(parsed.payload[0] == '\0');
 }
 
+static void test_request_response_correlation_ids(void)
+{
+    nx_ipc_request req = {
+        .op = NX_IPC_OP_STOP,
+        .unit = "demo",
+        .timeout_ms = 250,
+        .request_id = UINT64_C(0x123456789abcdef0),
+    };
+    char line[NX_IPC_MAX_LINE];
+    const int written = nx_ipc_format_request(&req, line, sizeof(line));
+    NX_CHECK(written > 0);
+    NX_CHECK(strstr(line, " id=1311768467463790320\n") != nullptr);
+
+    nx_ipc_request parsed;
+    NX_CHECK(nx_ipc_parse_request(line, (size_t)written, &parsed) == NX_IPC_OK);
+    NX_CHECK(parsed.request_id == req.request_id);
+
+    static const char bad_empty[] = "NXIP/1 ping - 1 id=\n";
+    static const char bad_suffix[] = "NXIP/1 ping - 1 id=12x\n";
+    static const char overflow[] = "NXIP/1 ping - 1 id=18446744073709551616\n";
+    NX_CHECK(nx_ipc_parse_request(bad_empty, sizeof bad_empty - 1, &parsed) ==
+             NX_IPC_ERR_BAD_REQUEST);
+    NX_CHECK(nx_ipc_parse_request(bad_suffix, sizeof bad_suffix - 1, &parsed) ==
+             NX_IPC_ERR_BAD_REQUEST);
+    NX_CHECK(nx_ipc_parse_request(overflow, sizeof overflow - 1, &parsed) ==
+             NX_IPC_ERR_BAD_REQUEST);
+
+    nx_ipc_response response = {
+        .code = NX_IPC_ERR_MANAGER,
+        .message = "stop failed",
+        .request_id = req.request_id,
+    };
+    const int response_length = nx_ipc_format_response(&response, line, sizeof(line));
+    NX_CHECK(response_length > 0);
+    NX_CHECK_STR(line, "NXIP/1 id=1311768467463790320 ERR 5 stop failed\n");
+    nx_ipc_response parsed_response;
+    NX_CHECK(nx_ipc_parse_response(line, (size_t)response_length, &parsed_response) ==
+             NX_IPC_OK);
+    NX_CHECK(parsed_response.request_id == req.request_id);
+    NX_CHECK(parsed_response.code == NX_IPC_ERR_MANAGER);
+    NX_CHECK_STR(parsed_response.message, "stop failed");
+
+    response.code = NX_IPC_OK;
+    response.payload[0] = '\0';
+    (void)snprintf(response.payload, sizeof response.payload, "state=RUNNING");
+    const int ok_length = nx_ipc_format_response(&response, line, sizeof(line));
+    NX_CHECK(nx_ipc_parse_response(line, (size_t)ok_length, &parsed_response) == NX_IPC_OK);
+    NX_CHECK(parsed_response.request_id == req.request_id);
+    NX_CHECK_STR(parsed_response.payload, "state=RUNNING");
+}
+
 static void test_response_rejects(void)
 {
     nx_ipc_response parsed;
@@ -201,6 +252,7 @@ int main(void)
     test_request_length_and_integer_boundaries();
     test_request_failure_is_atomic();
     test_response_roundtrip();
+    test_request_response_correlation_ids();
     test_response_rejects();
     test_response_rejects_truncation_and_trailing_frames();
     test_names();

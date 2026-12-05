@@ -340,6 +340,7 @@ static void test_control_init_clears_all_metadata(void)
 
 int main(void)
 {
+    NX_CHECK(nx_manager_self_check());
     test_control_init_clears_all_metadata();
     test_restart_during_stopping_records_desired();
     test_explicit_stop_cancels_queued_restart();

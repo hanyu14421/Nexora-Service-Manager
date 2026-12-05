@@ -15,6 +15,7 @@
 /* Shutdown could not prove every unit released its process, process group and
  * cgroup before the budget expired; reporting success would hide the leak. */
 #define NX_MANAGER_EXIT_CLEANUP_FAILED 4
+#define NX_MANAGER_EXIT_CONTRACT 5
 #define NX_MANAGER_SERVE_POLL_MS 20
 #define NX_DEFAULT_SOCKET_PATH "/run/nexora/control.sock"
 
@@ -47,6 +48,11 @@ static void print_version(void)
 
 static int nx_run_server(nx_manager_control *control)
 {
+    if (!nx_manager_self_check()) {
+        fputs("nx-manager: state-machine contract self-check failed; refusing to serve\n",
+              stderr);
+        return NX_MANAGER_EXIT_CONTRACT;
+    }
     const char *path = getenv("NX_SOCKET_PATH");
     if (path == nullptr || path[0] == '\0') {
         path = NX_DEFAULT_SOCKET_PATH;

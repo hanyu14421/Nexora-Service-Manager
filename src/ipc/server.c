@@ -6,6 +6,7 @@
 #include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -220,7 +221,16 @@ static void nx_handle_frame(int fd, const char *line, size_t length, nx_ipc_hand
         return;
     }
 
-    const nx_ipc_response response = handler(&request, context);
+    nx_ipc_response response = handler(&request, context);
+    response.request_id = request.request_id;
+    if (request.request_id != 0 && getenv("NX_IPC_TRACE") != nullptr) {
+        (void)fprintf(stderr, "nx-manager: ipc id=%llu op=%s unit=%s code=%d\n",
+                      (unsigned long long)request.request_id,
+                      nx_ipc_op_name(request.op),
+                      request.unit[0] != '\0' ? request.unit : "-",
+                      (int)response.code);
+        (void)fflush(stderr);
+    }
     nx_write_response(fd, &response);
 }
 

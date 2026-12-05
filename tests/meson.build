@@ -10,6 +10,13 @@ test_state_machine_properties = executable(
   dependencies: [nx_service_dep],
 )
 
+test_ctl_clock = executable(
+  'test-ctl-clock',
+  ['test_ctl_clock.c', '../src/ctl/clock.c'],
+  link_args: ['-Wl,--wrap=clock_gettime'],
+  dependencies: [],
+)
+
 test_ipc_protocol = executable(
   'test-ipc-protocol',
   'test_ipc_protocol.c',
@@ -91,6 +98,12 @@ test_service_driver = executable(
 test_service_driver_deterministic = executable(
   'test-service-driver-deterministic',
   ['test_service_driver_deterministic.c', 'support/fake_runtime.c'],
+  dependencies: [nx_service_dep],
+)
+
+test_job_identity = executable(
+  'test-job-identity',
+  ['test_job_identity.c', 'support/fake_runtime.c'],
   dependencies: [nx_service_dep],
 )
 
@@ -198,6 +211,7 @@ test_registry_shape_contracts = executable(
 )
 
 test('state-machine', test_state_machine)
+test('ctl-clock', test_ctl_clock)
 test('state-machine-properties', test_state_machine_properties, timeout: 15)
 test('ipc-protocol', test_ipc_protocol)
 test('unit-parser', test_unit_parser)
@@ -218,6 +232,7 @@ test('ipc-server', test_ipc_server, timeout: 10)
 test('ipc-lifecycle', test_ipc_lifecycle, timeout: 10)
 test('service-driver', test_service_driver, timeout: 15)
 test('service-driver-deterministic', test_service_driver_deterministic, timeout: 10)
+test('job-identity', test_job_identity, timeout: 10)
 test('service-stale-recovery', test_service_stale_recovery, timeout: 10)
 test('transition-actions', test_transition_actions, timeout: 10)
 test('hook-ownership', test_hook_ownership, timeout: 10)

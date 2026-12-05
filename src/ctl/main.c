@@ -4,9 +4,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <nx/ipc.h>
 #include <nx/version.h>
+
+#include "clock.h"
 
 #define NX_CTL_EXIT_OK 0
 #define NX_CTL_EXIT_FAILURE 1
@@ -117,13 +120,22 @@ static bool nx_parse_op(const char *command, nx_ipc_op *op)
     return true;
 }
 
-static int64_t nx_now_ms(void)
+static uint64_t nx_request_sequence;
+
+static uint64_t nx_next_request_id(void)
 {
-    struct timespec ts = {0};
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
-        return 0;
+    nx_request_sequence++;
+    if (nx_request_sequence == 0) {
+        nx_request_sequence = 1;
     }
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+    const uint64_t id = ((uint64_t)(uint32_t)getpid() << 32u) | nx_request_sequence;
+    return id != 0 ? id : 1;
+}
+
+static int nx_clock_failure(void)
+{
+    fputs("nx-ctl: monotonic clock unavailable; cannot enforce a client deadline\n", stderr);
+    return NX_CTL_EXIT_FAILURE;
 }
 
 static void nx_sleep_ms(int ms)
@@ -155,7 +167,11 @@ static int nx_await_operation(const char *socket_path, nx_ipc_request *request,
     }
 
     const bool stopping = request->op == NX_IPC_OP_STOP;
-    const int64_t deadline = nx_now_ms() + timeout_ms;
+    int64_t deadline = 0;
+    if (!nx_ctl_now_ms(&deadline)) {
+        return nx_clock_failure();
+    }
+    deadline += timeout_ms;
     for (;;) {
         nx_ipc_request status;
         memset(&status, 0, sizeof status);
@@ -205,7 +221,11 @@ static int nx_await_operation(const char *socket_path, nx_ipc_request *request,
             }
             return strcmp(state, "RUNNING") == 0 ? NX_CTL_EXIT_OK : NX_CTL_EXIT_FAILURE;
         }
-        if (nx_now_ms() >= deadline) {
+        int64_t now = 0;
+        if (!nx_ctl_now_ms(&now)) {
+            return nx_clock_failure();
+        }
+        if (now >= deadline) {
             printf("%s\n", detail.payload);
             fputs("nx-ctl: operation did not settle before the deadline\n", stderr);
             return NX_CTL_EXIT_TIMEOUT;
@@ -218,7 +238,11 @@ static int nx_call(const char *socket_path, const nx_ipc_request *request, int t
                    nx_ipc_response *response)
 {
     memset(response, 0, sizeof *response);
-    const nx_ipc_code status = nx_ipc_client_call(socket_path, request, response, timeout_ms);
+    nx_ipc_request tagged = *request;
+    if (tagged.request_id == 0) {
+        tagged.request_id = nx_next_request_id();
+    }
+    const nx_ipc_code status = nx_ipc_client_call(socket_path, &tagged, response, timeout_ms);
     if (status != NX_IPC_OK) {
         fprintf(stderr, "nx-ctl: %s (%s)\n", nx_ipc_code_name(status), socket_path);
         return nx_exit_code_for(status);

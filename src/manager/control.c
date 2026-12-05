@@ -20,6 +20,11 @@ void nx_manager_control_init(nx_manager_control *control)
     nx_unit_registry_init(&control->registry);
 }
 
+bool nx_manager_self_check(void)
+{
+    return nx_service_transition_table_valid();
+}
+
 nx_status nx_manager_load_units(nx_manager_control *control, const char *path,
                                 char *error, size_t error_cap)
 {
@@ -443,7 +448,8 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
         }
         char payload[NX_IPC_PAYLOAD_MAX];
         (void)snprintf(payload, sizeof payload,
-                       "name=%s state=%s desired=%s gen=%llu job=%llu op=%s phase=%s type=%s "
+                       "name=%s state=%s desired=%s gen=%llu job=%llu job_id=%llu "
+                       "op=%s phase=%s type=%s "
                        "policy=%s restarts=%u/%d pid=%d pgid=%d hasproc=%d "
                        "cleanup=%d queued=%s stage=%s code=%d cgroup=%s notify=%s active=%s sub=%s "
                        "result=%s reload=%s degraded=%s wants_failed=%s",
@@ -453,6 +459,7 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
                        (unsigned long long)(nx_service_instance_job_pending(&unit->instance)
                                                 ? unit->instance.job_generation
                                                 : 0),
+                       (unsigned long long)unit->instance.job_id,
                        nx_operation_kind_name(unit->instance.operation.kind),
                        nx_operation_phase_name(unit->instance.operation.phase),
                        nx_type_name(unit->definition.type),

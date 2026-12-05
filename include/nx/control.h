@@ -23,6 +23,10 @@ typedef struct {
 
 void nx_manager_control_init(nx_manager_control *control);
 
+/* Startup contract gate. The manager refuses to serve if the compiled state
+ * machine and its table-consistency checks disagree. */
+[[nodiscard]] bool nx_manager_self_check(void);
+
 void nx_manager_tick(nx_manager_control *control);
 
 void nx_manager_shutdown(nx_manager_control *control);

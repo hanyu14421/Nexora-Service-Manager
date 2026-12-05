@@ -59,6 +59,8 @@ void nx_service_instance_init(nx_service_instance *instance, nx_service *service
     instance->hook_active = false;
     instance->job_stage = NX_JOB_IDLE;
     instance->job_generation = 0;
+    instance->job_counter = 0;
+    instance->job_id = 0;
     instance->job_deadline_ms = 0;
     instance->job_status = NX_STATUS_OK;
     instance->job_code = 0;

@@ -156,5 +156,8 @@ nx_ipc_code nx_ipc_client_call(const char *socket_path, const nx_ipc_request *re
     if (nx_ipc_parse_response(response, received, out) != NX_IPC_OK) {
         return NX_IPC_ERR_PROTOCOL;
     }
+    if (req->request_id != 0 && out->request_id != req->request_id) {
+        return NX_IPC_ERR_PROTOCOL;
+    }
     return NX_IPC_OK;
 }

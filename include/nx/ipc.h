@@ -55,12 +55,16 @@ typedef struct {
     nx_ipc_op op;
     char unit[NX_IPC_UNIT_MAX];
     int32_t timeout_ms;
+    /* Optional correlation token. Zero means legacy/no identifier and is
+     * omitted from the wire frame; non-zero is echoed in the response. */
+    uint64_t request_id;
 } nx_ipc_request;
 
 typedef struct {
     nx_ipc_code code;
     char message[NX_IPC_MESSAGE_MAX];
     char payload[NX_IPC_PAYLOAD_MAX];
+    uint64_t request_id;
 } nx_ipc_response;
 
 int nx_ipc_format_request(const nx_ipc_request *req, char *out, size_t cap);
