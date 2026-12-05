@@ -188,7 +188,7 @@ static void test_kill_once_enumerates_more_than_sixty_four_members(void)
 
     pid_t children[MEMBER_COUNT] = {0};
     size_t started = 0;
-    for (; started < MEMBER_COUNT; ++started) {
+    for (; started < (size_t)MEMBER_COUNT; ++started) {
         const pid_t child = fork();
         if (child == 0) {
             for (;;) {
@@ -203,12 +203,12 @@ static void test_kill_once_enumerates_more_than_sixty_four_members(void)
     }
 
     bool sweep_ok = false;
-    NX_CHECK(started == MEMBER_COUNT);
+    NX_CHECK(started == (size_t)MEMBER_COUNT);
     if (started == MEMBER_COUNT) {
         FILE *file = fopen(procs, "w");
         NX_CHECK(file != nullptr);
         if (file != nullptr) {
-            for (size_t i = 0; i < MEMBER_COUNT; ++i) {
+            for (size_t i = 0; i < (size_t)MEMBER_COUNT; ++i) {
                 (void)fprintf(file, "%ld\n", (long)children[i]);
             }
             NX_CHECK(fclose(file) == 0);
@@ -226,7 +226,7 @@ static void test_kill_once_enumerates_more_than_sixty_four_members(void)
             (void)kill(children[i], SIGKILL);
         }
     }
-    for (unsigned attempt = 0; attempt < 200 && remaining != 0; ++attempt) {
+    for (unsigned attempt = 0; attempt < 200u && remaining != 0; ++attempt) {
         for (size_t i = 0; i < started; ++i) {
             if (reaped[i]) {
                 continue;
