@@ -103,7 +103,7 @@ if ! kill -0 "$stop_hook_pid" 2>/dev/null; then
     fail "ExecStopPost handle was not retained while its barrier was closed"
 fi
 
-ctl start gated >"${NX_TEST_ROOT}/queued-start.out" 2>&1 &
+ctl --timeout 3000 start gated >"${NX_TEST_ROOT}/queued-start.out" 2>&1 &
 start_pid=$!
 wait_desired_running
 : >"${NX_TEST_ROOT}/release-stop-post"
