@@ -328,8 +328,8 @@ notify socket 会在 reset 成功后关闭。`reset-failed` 同时清空排队�
 
 Activation 是 Manager 的**准入与排序层**，不新增服务状态，也不替代五态 FSM。所有外部
 触发先形成 `nx_activation_request`，由固定容量 32 的有界队列接收；队列满返回
-`EXHAUSTED/FULL`，不静默丢弃。`nx_activation_take()` 只取出已就绪项，执行仍由 Manager
-调用既有 `nx_manager_start_unit()` 完成。
+`EXHAUSTED/FULL`，不静默丢弃。`nx_activation_take()` 只取出已就绪项；真正的执行交给操作
+队列的 START 命令，由既有 `nx_manager_start_unit()` 完成。
 
 | 来源 | 合并键 | 优先级 | 触发语义 |
 | --- | --- | --- | --- |
@@ -346,9 +346,11 @@ Activation 是 Manager 的**准入与排序层**，不新增服务状态，也�
   不自动重排，避免把执行结果混进准入层。
 - `nx_manager_activation_offer()` 只提交，`nx_manager_activate()` 提交后立即 drain；
   `nx_manager_pump()` 也 drain，保证 socket/timer 这类异步来源能在事件循环中推进。
-- 手动 IPC `start`、开机清单与依赖闭包均走该入口。依赖闭包保留 `start_intent` 作为取消
+- 操作队列正在执行时，激活 drain 立即返回，已就绪触发保留在队列里，等操作 lane 退出后
+  再取；Unit 已被另一 lane 启动到 RUNNING/STARTING 时，该触发直接丢弃，避免重复启动。
+- 手动 IPC `start`、开机清单与依赖闭包均走激活入口。依赖闭包保留 `start_intent` 作为取消
   与失败判定标记，同时为 STOPPED 依赖提交 DEPENDENCY 请求；调度器负责“何时允许进入”，
-  状态机负责“如何启动、失败与清理”，两者不互相替代。
+  操作队列负责“按什么顺序执行”，状态机负责“如何启动、失败与清理”。
 
 ## 9.2 有界操作队列
 
@@ -366,9 +368,19 @@ Activation 是 Manager 的**准入与排序层**，不新增服务状态，也�
   reload/reset 函数，队列不直接改 FSM。
 - **结果关联**：每个 token 的结果保存为 `(token, nx_status)`；submit 在 drain 后按自己的
   token 取结果，避免嵌套 drain 时把别的命令结果误报给调用方。
-- IPC 控制命令统一走 `nx_manager_operation_submit()`；其中 START 从操作队列执行时会再次
-  进入 MANUAL 激活，确保手动、依赖、socket、timer 仍共用同一套启动准入策略。两条队列共享
-  “有界、拒绝而不静默丢弃、执行交给既有状态机”的原则，但触发语义不同。
+- IPC 控制命令统一走操作队列：START 先进入 MANUAL 激活，再由操作队列执行；其他命令直接
+  进入操作队列。两条队列不互相回调：激活只准入，操作只执行，避免 start 路径重入。
+  两者共享“有界、拒绝而不静默丢弃、执行交给既有状态机”的原则。
+
+职责边界：
+
+| 层 | 负责 | 不负责 |
+| --- | --- | --- |
+| 激活队列 | 来源策略、合并、deadline、触发优先级 | 启动/停止执行、FSM 迁移 |
+| 操作队列 | 命令准入、顺序、容量、token 结果 | 直接改 `current/desired/phase` |
+| Unit intent 标记 | 取消、失败判定、依赖重连等待 | FIFO 排序、token、队列容量 |
+| 五态 FSM | 迁移、相位、失败分类、清理 | 决定哪个外部触发先到 |
+
 
 ## 10. 明确不做（当前版本）
 
@@ -396,7 +408,8 @@ Activation 是 Manager 的**准入与排序层**，不新增服务状态，也�
 
 ## 11. 诊断命令
 
-- `nx-ctl status/show`：一行事实（含派生视图、`reload=`、`degraded=`）。
+- `nx-ctl status/show`：一行事实（含派生视图、`reload=`、`degraded=`）；无 Unit 参数时
+  额外报告 `queued_ops` 与激活队列 `activations` 的待处理数量。
 - `nx-ctl inspect UNIT`：状态、期望态、代次、作业代次、单调 `job_id`、操作/相位、类型、
   策略、重启预算、pid/pgid、清理标志、`queued=start|-`、失败阶段/码、cgroup/notify 路径、
   派生视图。

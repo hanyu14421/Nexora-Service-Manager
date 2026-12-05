@@ -527,9 +527,7 @@ static nx_status nx_operation_execute(nx_manager_control *control, nx_unit *unit
 {
     switch (command) {
     case NX_OPERATION_COMMAND_START:
-        /* Control-plane START still enters through the manual activation source
-         * so socket/timer/manual share one activation policy. */
-        return nx_manager_activate(control, unit, NX_ACTIVATION_MANUAL, 0, 0);
+        return nx_manager_start_unit(control, unit);
     case NX_OPERATION_COMMAND_STOP:
         return nx_manager_stop_unit(control, unit);
     case NX_OPERATION_COMMAND_RESTART:

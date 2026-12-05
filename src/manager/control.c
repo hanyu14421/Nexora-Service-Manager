@@ -84,7 +84,9 @@ nx_status nx_manager_activate(nx_manager_control *control, nx_unit *unit,
 
 void nx_manager_activation_drain(nx_manager_control *control)
 {
-    if (control == nullptr) {
+    if (control == nullptr || control->operation_draining) {
+        /* The operation lane owns execution. Leaving trigger slots queued until
+         * it unwinds avoids a re-entrant start/activation loop. */
         return;
     }
     nx_activation_request request;
@@ -95,7 +97,13 @@ void nx_manager_activation_drain(nx_manager_control *control)
         if (unit == nullptr) {
             continue;
         }
-        const nx_status status = nx_manager_start_unit(control, unit);
+        if (unit->service.current == NX_SERVICE_RUNNING ||
+            unit->service.current == NX_SERVICE_STARTING) {
+            /* Another lane already made the unit active; the trigger is stale. */
+            continue;
+        }
+        const nx_status status =
+            nx_manager_operation_submit(control, unit, NX_OPERATION_COMMAND_START);
         if (request.repeat_ms != 0 && status == NX_STATUS_OK) {
             request.deadline_ms = nx_orch_now_ms() + request.repeat_ms;
             (void)nx_activation_submit(&control->activations, &request, &token);
@@ -443,7 +451,9 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
         }
         if (request->unit[0] == '\0') {
             char payload[NX_IPC_PAYLOAD_MAX];
-            (void)snprintf(payload, sizeof payload, "units=%u", control->registry.count);
+            (void)snprintf(payload, sizeof payload, "units=%u queued_ops=%zu activations=%zu",
+                           control->registry.count, nx_operation_queue_pending(&control->operations),
+                           nx_activation_pending(&control->activations));
             return nx_ok(payload);
         }
         nx_unit *unit = nx_unit_find(&control->registry, request->unit);
@@ -649,7 +659,8 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
         const char *action;
         switch (request->op) {
         case NX_IPC_OP_START:
-            status = nx_manager_operation_submit(control, unit, NX_OPERATION_COMMAND_START);
+            /* Manual START enters activation policy before operation execution. */
+            status = nx_manager_activate(control, unit, NX_ACTIVATION_MANUAL, 0, 0);
             if (status == NX_STATUS_OK) {
                 /* Bounded synchronous probe: a start that is still STARTING
                  * after this window must be reported as a timeout (exit 3),
