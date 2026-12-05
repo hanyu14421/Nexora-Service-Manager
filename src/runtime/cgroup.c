@@ -222,7 +222,7 @@ static nx_status nx_signal_members_once(const char *path)
 }
 
 /* Non-blocking variant for the manager's IPC/event-loop path: write the
- * cgroup-wide kill file, or signal the complete membership snapshot once.
+ * cgroup-wide kill file, or signal the complete membership listing once.
  * The caller re-checks emptiness and retries on a later tick instead of
  * spinning here for up to two seconds. */
 nx_status nx_cgroup_kill_once(const char *path)
