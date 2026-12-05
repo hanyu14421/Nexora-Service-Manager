@@ -1,0 +1,9 @@
+[Unit]
+Description=Stale ExecStartPre generation barrier
+[Service]
+Type=simple
+ExecStartPre=/bin/sh @NX_TEST_ROOT@/units/pre-gate.sh
+ExecStart=/bin/sh @NX_TEST_ROOT@/units/start.sh
+ExecStopPost=/bin/sh @NX_TEST_ROOT@/units/stop-post-gate.sh
+TimeoutStartSec=5s
+TimeoutStopSec=5s
