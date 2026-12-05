@@ -4,6 +4,12 @@ test_state_machine = executable(
   dependencies: [nx_service_dep],
 )
 
+test_state_machine_properties = executable(
+  'test-state-machine-properties',
+  'test_state_machine_properties.c',
+  dependencies: [nx_service_dep],
+)
+
 test_ipc_protocol = executable(
   'test-ipc-protocol',
   'test_ipc_protocol.c',
@@ -192,6 +198,7 @@ test_registry_shape_contracts = executable(
 )
 
 test('state-machine', test_state_machine)
+test('state-machine-properties', test_state_machine_properties, timeout: 15)
 test('ipc-protocol', test_ipc_protocol)
 test('unit-parser', test_unit_parser)
 test('registry', test_registry)
