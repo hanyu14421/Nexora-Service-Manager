@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include <nx/activation.h>
 #include <nx/ipc.h>
 #include <nx/unit.h>
 
@@ -19,6 +20,9 @@ typedef struct {
      * the collect budget ran out. Zero means the manager could truthfully
      * claim every resource was released. */
     unsigned shutdown_unresolved;
+    /* Admission and ordering point shared by manual, dependency, socket and
+     * timer activations. The five-state machine still owns execution. */
+    nx_activation_scheduler activations;
 } nx_manager_control;
 
 void nx_manager_control_init(nx_manager_control *control);
@@ -34,6 +38,15 @@ void nx_manager_shutdown(nx_manager_control *control);
 nx_status nx_manager_load_units(nx_manager_control *control, const char *path,
                                 char *error, size_t error_cap);
 
+/* Submit one activation into the bounded scheduler and drain every ready
+ * request. The source selects coalescing, deadline gating and priority; it
+ * does not add a service state. */
+nx_status nx_manager_activate(nx_manager_control *control, nx_unit *unit,
+                              nx_activation_source source, uint64_t trigger_id,
+                              uint64_t deadline_ms);
+void nx_manager_activation_drain(nx_manager_control *control);
+bool nx_manager_activation_pending(const nx_manager_control *control, const nx_unit *unit,
+                                   nx_activation_source source);
 nx_status nx_manager_start_unit(nx_manager_control *control, nx_unit *unit);
 nx_status nx_manager_wait_start_unit(nx_unit *unit, int timeout_ms);
 void nx_manager_pump(nx_manager_control *control);

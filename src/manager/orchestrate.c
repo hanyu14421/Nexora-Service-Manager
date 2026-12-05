@@ -423,6 +423,7 @@ void nx_manager_pump(nx_manager_control *control)
     if (control == nullptr) {
         return;
     }
+    nx_manager_activation_drain(control);
     nx_orch_run_jobs(control);
     for (unsigned i = 0; i < control->registry.count; ++i) {
         nx_orch_detect_exit(&control->registry.units[i]);

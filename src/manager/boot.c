@@ -105,7 +105,10 @@ nx_status nx_manager_start_enabled(nx_manager_control *control, char *error, siz
         if (unit->service.current == NX_SERVICE_RUNNING) {
             continue;
         }
-        const nx_status status = nx_manager_start_unit(control, unit);
+        /* Boot entries are dependency-style activations: no human operator and no
+         * socket/timer identity, so they enter through the shared scheduler. */
+        const nx_status status =
+            nx_manager_activate(control, unit, NX_ACTIVATION_DEPENDENCY, 0, 0);
         if (status != NX_STATUS_OK) {
             fprintf(stderr, "nx-manager: boot start %s failed: %s\n", unit->definition.name,
                     nx_service_status_name(status));

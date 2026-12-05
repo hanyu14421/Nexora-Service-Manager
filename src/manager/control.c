@@ -3,6 +3,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include <nx/activation.h>
 #include <nx/capability.h>
 #include <nx/control.h>
 #include <nx/ipc.h>
@@ -12,6 +13,8 @@
 #include <nx/unit.h>
 #include <nx/version.h>
 
+#include "orchestrate_internal.h"
+
 void nx_manager_control_init(nx_manager_control *control)
 {
     if (control == nullptr) {
@@ -19,11 +22,93 @@ void nx_manager_control_init(nx_manager_control *control)
     }
     memset(control, 0, sizeof *control);
     nx_unit_registry_init(&control->registry);
+    nx_activation_scheduler_init(&control->activations);
 }
 
 bool nx_manager_self_check(void)
 {
     return nx_service_transition_table_valid() && nx_phase_policy_table_valid();
+}
+
+static nx_status nx_activation_status(nx_activation_decision decision)
+{
+    switch (decision) {
+    case NX_ACTIVATION_READY:
+    case NX_ACTIVATION_COALESCED:
+        return NX_STATUS_OK;
+    case NX_ACTIVATION_INVALID:
+        return NX_ERR_INVALID_ARGUMENT;
+    case NX_ACTIVATION_EXHAUSTED:
+    case NX_ACTIVATION_FULL:
+        return NX_ERR_UNSUPPORTED;
+    case NX_ACTIVATION_NONE:
+    default:
+        return NX_ERR_ILLEGAL_TRANSITION;
+    }
+}
+
+nx_status nx_manager_activate(nx_manager_control *control, nx_unit *unit,
+                              nx_activation_source source, uint64_t trigger_id,
+                              uint64_t deadline_ms)
+{
+    if (control == nullptr || unit == nullptr) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    nx_activation_request request = {
+        .source = source,
+        .trigger_id = trigger_id,
+        .deadline_ms = deadline_ms,
+        .parent_generation = source == NX_ACTIVATION_DEPENDENCY ? trigger_id : 0,
+    };
+    const int written = snprintf(request.unit, sizeof request.unit, "%s",
+                                 unit->definition.name);
+    if (written < 0 || (size_t)written >= sizeof request.unit) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    uint64_t token = 0;
+    const nx_status status = nx_activation_status(
+        nx_activation_submit(&control->activations, &request, &token));
+    if (status == NX_STATUS_OK) {
+        nx_manager_activation_drain(control);
+    }
+    return status;
+}
+
+void nx_manager_activation_drain(nx_manager_control *control)
+{
+    if (control == nullptr) {
+        return;
+    }
+    nx_activation_request request;
+    uint64_t token = 0;
+    while (nx_activation_take(&control->activations, nx_orch_now_ms(), &request, &token) ==
+           NX_ACTIVATION_READY) {
+        nx_unit *unit = nx_unit_find(&control->registry, request.unit);
+        if (unit == nullptr) {
+            continue;
+        }
+        const nx_status status = nx_manager_start_unit(control, unit);
+        if (request.repeat_ms != 0 && status == NX_STATUS_OK) {
+            request.deadline_ms = nx_orch_now_ms() + request.repeat_ms;
+            (void)nx_activation_submit(&control->activations, &request, &token);
+        }
+    }
+}
+
+bool nx_manager_activation_pending(const nx_manager_control *control, const nx_unit *unit,
+                                   nx_activation_source source)
+{
+    if (control == nullptr || unit == nullptr) {
+        return false;
+    }
+    for (unsigned i = 0; i < NX_ACTIVATION_CAP; ++i) {
+        const nx_activation_slot *slot = &control->activations.slots[i];
+        if (slot->occupied && slot->request.source == source &&
+            strcmp(slot->request.unit, unit->definition.name) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 nx_status nx_manager_load_units(nx_manager_control *control, const char *path,
@@ -571,7 +656,7 @@ nx_ipc_response nx_manager_handle_request(const nx_ipc_request *request, void *c
         const char *action;
         switch (request->op) {
         case NX_IPC_OP_START:
-            status = nx_manager_start_unit(control, unit);
+            status = nx_manager_activate(control, unit, NX_ACTIVATION_MANUAL, 0, 0);
             if (status == NX_STATUS_OK) {
                 /* Bounded synchronous probe: a start that is still STARTING
                  * after this window must be reported as a timeout (exit 3),

@@ -14,6 +14,10 @@ Nexora exposes C headers under `include/nx/`. The ABI version is explicit in
   keeps legacy four-field requests and zero-ID responses accepted; C structs are
   not a wire format.
 
+Current version: `NX_ABI_VERSION = 2`. Version 2 appends
+`nx_manager_control.activations` after `shutdown_unresolved`; the scheduler itself owns no
+heap storage.
+
 `tests/test_public_abi.cpp` asserts the current ABI version, checks that appended
 fields remain after their predecessor fields, and links through the public C
 headers from C++.

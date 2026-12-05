@@ -1,3 +1,4 @@
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -320,6 +321,24 @@ static void test_restart_then_explicit_stop_cancels_reconnect_intent(void)
 
 
 
+static void test_timer_activation_stays_behind_deadline(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    ma_add_unit(&control, "timer-unit");
+    nx_unit *unit = ma_unit_of(&control, "timer-unit");
+
+    /* Deadline far in the future: admission succeeds, execution must not. */
+    NX_CHECK(nx_manager_activate(&control, unit, NX_ACTIVATION_TIMER, 1, UINT64_MAX) ==
+             NX_STATUS_OK);
+    NX_CHECK(nx_manager_activation_pending(&control, unit, NX_ACTIVATION_TIMER));
+    NX_CHECK(!nx_manager_activation_pending(&control, unit, NX_ACTIVATION_MANUAL));
+    NX_CHECK(unit->service.current == NX_SERVICE_STOPPED);
+    nx_manager_activation_drain(&control);
+    NX_CHECK(unit->service.current == NX_SERVICE_STOPPED);
+    NX_CHECK(nx_manager_activation_pending(&control, unit, NX_ACTIVATION_TIMER));
+}
+
 static void test_control_init_clears_all_metadata(void)
 {
     nx_manager_control control;
@@ -330,6 +349,8 @@ static void test_control_init_clears_all_metadata(void)
     NX_CHECK(control.unit_source[0] == '\0');
     NX_CHECK(!control.unit_source_is_dir);
     NX_CHECK(control.shutdown_unresolved == 0);
+    NX_CHECK(nx_activation_pending(&control.activations) == 0);
+    NX_CHECK(nx_activation_scheduler_valid(&control.activations));
 
     char summary[128] = {0};
     char error[128] = {0};
@@ -342,6 +363,7 @@ int main(void)
 {
     NX_CHECK(nx_manager_self_check());
     test_control_init_clears_all_metadata();
+    test_timer_activation_stays_behind_deadline();
     test_restart_during_stopping_records_desired();
     test_explicit_stop_cancels_queued_restart();
     test_late_restart_while_stopping_does_not_resurrect_dependents();

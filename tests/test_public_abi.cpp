@@ -1,13 +1,16 @@
 #include <cstddef>
 #include <string.h>
 
+#include <nx/control.h>
 #include <nx/ipc.h>
 #include <nx/operation.h>
 #include <nx/runtime.h>
 #include <nx/unit.h>
 #include <nx/version.h>
 
-static_assert(NX_ABI_VERSION == 1, "bump NX_ABI_VERSION when public layout changes");
+static_assert(NX_ABI_VERSION == 2, "bump NX_ABI_VERSION when public layout changes");
+static_assert(offsetof(nx_manager_control, activations) > offsetof(nx_manager_control, shutdown_unresolved),
+              "manager scheduler fields must follow the registry");
 static_assert(offsetof(nx_ipc_request, request_id) > offsetof(nx_ipc_request, timeout_ms),
               "new IPC request fields must be appended");
 static_assert(offsetof(nx_ipc_response, request_id) > offsetof(nx_ipc_response, payload),
@@ -19,7 +22,7 @@ static_assert(offsetof(nx_unit_definition, reload_timeout_ms) > offsetof(nx_unit
 
 int main()
 {
-    if (strcmp(nx_abi_version_string(), "1") != 0) {
+    if (strcmp(nx_abi_version_string(), "2") != 0) {
         return 1;
     }
     nx_service service{};

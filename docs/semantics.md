@@ -324,6 +324,31 @@ notify socket 会在 reset 成功后关闭。`reset-failed` 同时清空排队�
 意图，不会在清除失败记录后把 Unit 偷偷拉起或停掉。
 替换定义只影响后续操作（下一次 ExecStart、后续 ExecStop/TimeoutStopSec），不重启当前实例。
 
+## 9.1 激活与调度契约
+
+Activation 是 Manager 的**准入与排序层**，不新增服务状态，也不替代五态 FSM。所有外部
+触发先形成 `nx_activation_request`，由固定容量 32 的有界队列接收；队列满返回
+`EXHAUSTED/FULL`，不静默丢弃。`nx_activation_take()` 只取出已就绪项，执行仍由 Manager
+调用既有 `nx_manager_start_unit()` 完成。
+
+| 来源 | 合并键 | 优先级 | 触发语义 |
+| --- | --- | --- | --- |
+| DEPENDENCY | unit + 父代次 | 0 | 依赖闭包推进，同一父代次只保留一个请求 |
+| SOCKET | unit + 描述符 | 1 | 同一 Unit 可有多个 socket，各自独立触发 |
+| MANUAL | unit | 2 | 人工操作按 Unit 合并，重复点击不叠加启动 |
+| TIMER | unit + timer id | 3 | 绝对单调 deadline 门控，deadline 前不可见 |
+
+优先级数值越小越先取队：依赖 0 > socket 1 > 手动 2 > timer 3。依赖阻塞启动闭包，
+因此优先推进；timer 只在没有更紧迫的激活时才执行。
+
+- 每个请求有单调递增 token；token 到 `UINT64_MAX` 后拒绝新请求，不复用旧 token。
+- TIMER 的 `repeat_ms != 0` 表示调用方在本次启动成功后按新 deadline 重新提交；调度器
+  不自动重排，避免把执行结果混进准入层。
+- `nx_manager_activate()` 提交后立即 drain；`nx_manager_pump()` 也 drain，保证 socket/
+  timer 这类异步来源能在事件循环中推进。手动 IPC `start` 与开机清单均走该入口。
+- 依赖激活仍保留原有 `start_intent` 排序与取消语义：调度器负责“何时允许进入”，状态机
+  负责“如何启动、失败与清理”，两者不互相替代。
+
 ## 10. 明确不做（当前版本）
 
 - 不做 systemd 全量兼容：无 `PartOf/BindsTo`、Condition/Assert、socket activation、Timer/Path Unit。
@@ -346,7 +371,7 @@ notify socket 会在 reset 成功后关闭。`reset-failed` 同时清空排队�
   32 位 PID 与低 32 位进程内序列组成；序列耗尽后拒绝生成新 ID，不会让序列侵入 PID 位。请求 ID 只用于关联一次交互，不进入状态机，也不改变任何转换；
   旧的四字段帧仍然接受。尚无转换历史与持久化操作审计。正式测试套件维护在仓库的 `tests/`
   目录；Fuzzing 在当前功能与确定性测试契约继续完善后再推进。
-- 开机启动清单由 Manager 在启动时逐个登记启动意图，事件循环随后推进。
+- 开机启动清单以 DEPENDENCY 来源逐个提交到激活调度器，事件循环随后推进。
 
 ## 11. 诊断命令
 

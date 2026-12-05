@@ -1,6 +1,7 @@
 nx_common_lib = static_library(
   'nx-common',
   'version.c',
+  'activation.c',
   include_directories: nx_inc,
   install: false,
 )
