@@ -271,15 +271,17 @@ This suite borrows testing *techniques*, not implementation assumptions:
   externally observable lifecycle contracts; make each asynchronous race depend on explicit
   marker barriers and bounded polling, never a guessed sleep.
 
-The new `start-post-cancel` scenario specifically exercises STOP while a real
-`ExecStartPost` owns the Hook handle. It verifies that STOP settles the prior operation,
-the old Hook process is gone when STOPPED is published, and the next START uses a newer generation.
-This narrows (but does not eliminate) the Manager/OS generation-interleaving gap: it does not
-inject an arbitrary delayed completion after a newer generation has already been accepted.
+The expanded `start-post-cancel` scenario exercises a real blocked `ExecStartPost`,
+a STOP operation parked in a real `ExecStopPost`, and a new START accepted while STOPPING.
+It verifies that the old START Hook is reaped, the stop Hook remains owned while blocked, IPC
+remains responsive, the queued START runs only after cleanup, and its generation advances
+beyond both prior operations. It narrows (but does not eliminate) the Manager/OS
+generation-interleaving gap: it does not inject an arbitrary delayed completion after a newer
+generation has already been accepted.
 
-The cgroup PID enumeration limit remains intentionally **OPEN**. Do not add a test that
-blesses the current 64-PID partial sweep. First define whether the production contract is
-complete enumeration or an explicit overflow/continuation result, then test that contract.
+The cgroup fallback now reads a complete membership snapshot before signaling rather than
+silently truncating at 64 PIDs. The 70-child regression exercises this fallback with no
+`cgroup.kill` file.
 
 
 ## Property and lifecycle stress coverage
