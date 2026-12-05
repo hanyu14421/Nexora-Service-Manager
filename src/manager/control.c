@@ -156,9 +156,9 @@ static const char *nx_type_name(nx_service_type type)
         return "oneshot";
     case NX_SVC_TYPE_FORKING:
         return "forking";
+    case NX_SVC_TYPE_TARGET:
     case NX_SVC_TYPE_NOTIFY:
-        return "notify";
-    case NX_SVC_TYPE_SIMPLE:
+        return type == NX_SVC_TYPE_TARGET ? "target" : "notify";
     default:
         return "simple";
     }

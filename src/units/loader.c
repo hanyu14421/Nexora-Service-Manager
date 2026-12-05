@@ -53,11 +53,13 @@ nx_status nx_unit_load_file(nx_unit_registry *registry, const char *path,
     return status;
 }
 
-static bool nx_has_service_suffix(const char *name)
+static bool nx_has_unit_suffix(const char *name)
 {
     const size_t length = strlen(name);
-    const size_t suffix = strlen(".service");
-    return length > suffix && strcmp(name + length - suffix, ".service") == 0;
+    const size_t service = strlen(".service");
+    const size_t target = strlen(".target");
+    return (length > service && strcmp(name + length - service, ".service") == 0) ||
+           (length > target && strcmp(name + length - target, ".target") == 0);
 }
 
 static nx_status nx_load_directory(nx_unit_registry *registry, const char *path,
@@ -78,7 +80,7 @@ static nx_status nx_load_directory(nx_unit_registry *registry, const char *path,
 
     for (int i = 0; i < count; ++i) {
         const char *name = entries[i]->d_name;
-        if (!nx_has_service_suffix(name)) {
+        if (!nx_has_unit_suffix(name)) {
             continue;
         }
 
@@ -106,7 +108,7 @@ static nx_status nx_load_directory(nx_unit_registry *registry, const char *path,
         return status;
     }
     if (parsed == 0) {
-        (void)snprintf(error, error_cap, "%s: no *.service files", path);
+        (void)snprintf(error, error_cap, "%s: no *.service or *.target files", path);
         return NX_ERR_INVALID_ARGUMENT;
     }
     return nx_unit_registry_merge(registry, &staging, error, error_cap);
@@ -128,7 +130,7 @@ nx_status nx_unit_load_path(nx_unit_registry *registry, const char *path,
     if (S_ISDIR(info.st_mode)) {
         return nx_load_directory(registry, path, error, error_cap);
     }
-    if (nx_has_service_suffix(path)) {
+    if (nx_has_unit_suffix(path)) {
         return nx_unit_parse_service_file(registry, path, error, error_cap);
     }
     return nx_unit_load_file(registry, path, error, error_cap);

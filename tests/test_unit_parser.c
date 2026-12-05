@@ -35,6 +35,7 @@ static void test_valid_service(void)
         "Requires=base\n"
         "Wants=metrics\n"
         "PartOf=base\n"
+        "BindsTo=storage\n"
         "After=base\n"
         "Before=guard\n"
         "\n"
@@ -62,8 +63,11 @@ static void test_valid_service(void)
     NX_CHECK(def->restart_policy == NX_RESTART_ON_FAILURE);
     NX_CHECK(def->envc == 2);
     NX_CHECK_STR(def->env[0], "A=1");
-    NX_CHECK(def->requires_count == 1);
+    NX_CHECK(def->requires_count == 2);
     NX_CHECK_STR(def->requires_names[0], "base");
+    NX_CHECK_STR(def->requires_names[1], "storage");
+    NX_CHECK(def->binds_to_count == 1);
+    NX_CHECK_STR(def->binds_to[0], "storage");
     NX_CHECK(def->wants_count == 1);
     NX_CHECK(def->part_of_count == 1);
     NX_CHECK_STR(def->part_of[0], "base");
@@ -428,6 +432,44 @@ static void test_multiple_exec_start_pre(void)
     NX_CHECK(error[0] != '\0');
 }
 
+static void test_target_syntax(void)
+{
+    char path[192];
+    (void)snprintf(path, sizeof path, "%s/production.target", test_root);
+    const char *content =
+        "[Target]\n"
+        "Description=Production group\n"
+        "Requires=worker\n"
+        "Wants=metrics\n"
+        "After=worker\n";
+    NX_CHECK(write_file(path, content) == 0);
+
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+    char error[256] = {0};
+    const nx_status parsed = nx_unit_parse_service_file(&registry, path, error, sizeof error);
+    if (parsed != NX_STATUS_OK) { fprintf(stderr, "target parse: %s\n", error); }
+    NX_CHECK(parsed == NX_STATUS_OK);
+    NX_CHECK(registry.count == 1);
+    const nx_unit_definition *def = &registry.units[0].definition;
+    NX_CHECK_STR(def->name, "production");
+    NX_CHECK(def->is_target);
+    NX_CHECK(def->type == NX_SVC_TYPE_TARGET);
+    NX_CHECK(def->exec_start.argc == 0);
+    NX_CHECK(def->requires_count == 1);
+    NX_CHECK_STR(def->requires_names[0], "worker");
+    NX_CHECK(def->wants_count == 1);
+    NX_CHECK_STR(def->wants[0], "metrics");
+    NX_CHECK(def->after_count == 1);
+
+    (void)snprintf(path, sizeof path, "%s/bad.target", test_root);
+    NX_CHECK(write_file(path, "[Service]\nExecStart=/bin/true\n") == 0);
+    nx_unit_registry rejected;
+    nx_unit_registry_init(&rejected);
+    NX_CHECK(nx_unit_parse_service_file(&rejected, path, error, sizeof error) != NX_STATUS_OK);
+    NX_CHECK(rejected.count == 0);
+}
+
 int main(void)
 {
     (void)snprintf(test_root, sizeof(test_root), "/tmp/nx-parser-XXXXXX");
@@ -438,6 +480,7 @@ int main(void)
     test_environment_capacity_is_thirty_two();
 
     test_valid_service();
+    test_target_syntax();
     test_rejects();
     test_atomic_directory();
     test_all_service_types();

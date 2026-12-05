@@ -26,7 +26,8 @@ typedef enum {
     NX_SVC_TYPE_EXEC,
     NX_SVC_TYPE_ONESHOT,
     NX_SVC_TYPE_FORKING,
-    NX_SVC_TYPE_NOTIFY
+    NX_SVC_TYPE_NOTIFY,
+    NX_SVC_TYPE_TARGET
 } nx_service_type;
 
 typedef struct {

@@ -45,4 +45,6 @@ void nx_orch_run_jobs(nx_manager_control *control);
 
 void nx_orch_detect_exit(nx_unit *unit);
 
+void nx_orch_enforce_binds(nx_manager_control *control);
+
 #endif

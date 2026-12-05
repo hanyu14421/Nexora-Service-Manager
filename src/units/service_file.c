@@ -17,6 +17,7 @@ typedef enum {
     NX_SECTION_NONE = 0,
     NX_SECTION_UNIT,
     NX_SECTION_SERVICE,
+    NX_SECTION_TARGET,
 } nx_service_file_section;
 
 nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *path,
@@ -33,9 +34,14 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
     definition.start_limit_burst = NX_UNIT_DEFAULT_START_LIMIT_BURST;
     definition.start_limit_interval_ms = NX_UNIT_DEFAULT_START_LIMIT_INTERVAL_MS;
     definition.type = NX_SVC_TYPE_SIMPLE;
+    definition.is_target = nx_service_file_is_target_path(path);
     if (!nx_service_file_name_from_path(path, definition.name, sizeof definition.name)) {
-        (void)snprintf(error, error_cap, "%s: not a .service file", path);
+        (void)snprintf(error, error_cap, "%s: not a .service or .target file", path);
         return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (definition.is_target) {
+        definition.type = NX_SVC_TYPE_TARGET;
+        definition.remain_after_exit = true;
     }
 
     FILE *file = fopen(path, "r");
@@ -80,7 +86,21 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
             if (strcmp(header, "Unit") == 0) {
                 section = NX_SECTION_UNIT;
             } else if (strcmp(header, "Service") == 0) {
+                if (definition.is_target) {
+                    (void)snprintf(error, error_cap, "%s:%u: .target does not accept [Service]",
+                                   path, line_number);
+                    status = NX_ERR_INVALID_ARGUMENT;
+                    break;
+                }
                 section = NX_SECTION_SERVICE;
+            } else if (strcmp(header, "Target") == 0) {
+                if (!definition.is_target) {
+                    (void)snprintf(error, error_cap, "%s:%u: [Target] is only valid in .target",
+                                   path, line_number);
+                    status = NX_ERR_INVALID_ARGUMENT;
+                    break;
+                }
+                section = NX_SECTION_TARGET;
             } else {
                 (void)snprintf(error, error_cap, "%s:%u: unsupported section [%s]", path,
                                line_number, header);
@@ -111,7 +131,7 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
         char detail[96];
         detail[0] = '\0';
 
-        if (section == NX_SECTION_UNIT) {
+        if (section == NX_SECTION_UNIT || section == NX_SECTION_TARGET) {
             if (strcmp(line, "Description") == 0) {
                 if (strlen(value) >= sizeof definition.description) {
                     (void)snprintf(error, error_cap, "%s:%u: Description too long", path,
@@ -137,6 +157,17 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
             } else if (strcmp(line, "PartOf") == 0) {
                 status = nx_service_file_add_dep(definition.part_of, &definition.part_of_count,
                                     value, detail, sizeof detail);
+            } else if (strcmp(line, "BindsTo") == 0) {
+                status = nx_service_file_add_dep(definition.binds_to, &definition.binds_to_count,
+                                    value, detail, sizeof detail);
+                if (status == NX_STATUS_OK) {
+                    /* BindsTo is a hard dependency edge; mirror it into Requires
+                     * so graph, stop ordering and generation checks stay one
+                     * source of truth. Runtime failure is handled separately. */
+                    status = nx_service_file_add_dep(definition.requires_names,
+                                                     &definition.requires_count, value, detail,
+                                                     sizeof detail);
+                }
             } else {
                 (void)snprintf(detail, sizeof detail, "unsupported [Unit] key: %s", line);
                 status = NX_ERR_INVALID_ARGUMENT;
@@ -433,8 +464,15 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
             definition.target_gid = (int)numeric;
         }
     }
-    if (definition.exec_start.argc == 0) {
+    if (!definition.is_target && definition.exec_start.argc == 0) {
         (void)snprintf(error, error_cap, "%s: ExecStart is required", path);
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (definition.is_target &&
+        (definition.exec_start.argc != 0 || definition.exec_start_pre_count != 0 ||
+         definition.exec_start_post.argc != 0 || definition.exec_stop.argc != 0 ||
+         definition.exec_stop_post.argc != 0 || definition.exec_reload.argc != 0)) {
+        (void)snprintf(error, error_cap, "%s: .target must not contain commands", path);
         return NX_ERR_INVALID_ARGUMENT;
     }
 

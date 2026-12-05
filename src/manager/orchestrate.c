@@ -429,6 +429,7 @@ void nx_manager_pump(nx_manager_control *control)
     for (unsigned i = 0; i < control->registry.count; ++i) {
         nx_orch_detect_exit(&control->registry.units[i]);
     }
+    nx_orch_enforce_binds(control);
 }
 
 /* Wait for a start while still driving every unit in the manager: sibling
@@ -452,7 +453,8 @@ nx_status nx_manager_wait_start_closure(nx_manager_control *control, nx_unit *un
         if (unit->service.current == NX_SERVICE_FAILED) {
             return NX_ERR_EXEC_FAILED;
         }
-        if (unit->service.current == NX_SERVICE_RUNNING && unit->instance.has_process) {
+        if (unit->service.current == NX_SERVICE_RUNNING &&
+            (unit->instance.has_process || unit->definition.is_target)) {
             if (!observed_running) {
                 observed_running = true;
                 running_at = nx_orch_now_ms();
@@ -493,7 +495,8 @@ nx_status nx_manager_wait_start_unit(nx_unit *unit, int timeout_ms)
         if (unit->service.current == NX_SERVICE_FAILED) {
             return NX_ERR_EXEC_FAILED;
         }
-        if (unit->service.current == NX_SERVICE_RUNNING && unit->instance.has_process) {
+        if (unit->service.current == NX_SERVICE_RUNNING &&
+            (unit->instance.has_process || unit->definition.is_target)) {
             if (!observed_running) {
                 observed_running = true;
                 running_at = nx_orch_now_ms();

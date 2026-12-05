@@ -23,7 +23,8 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
   ExecReload 是独立异步作业，不改变生命周期代次，失败停在 RUNNING）。
 - **进程身份**：`pid + /proc/<pid>/stat starttime`，防 PID 复用；forking 的目标进程用
   `PIDFile` 收养，不建立错误父子关系。
-- **依赖**：`Requires` / `Wants` / `PartOf` / `After`。`PartOf` 只传播停止/重启；依赖闭包用 C++17 图模块做拓扑排序（After 边），
+- **依赖**：`Requires` / `Wants` / `BindsTo` / `PartOf` / `After`。`PartOf` 只传播停止/重启；
+  `BindsTo` 是运行期硬绑定；依赖闭包用 C++17 图模块做拓扑排序（After 边），
   启动按该顺序递归；停止按反向 Requires 传播（先停依赖方）。`Requires` 成环在加载期整批拒绝，
   `After` 环在启动期拒绝，不会靠递归深度"兜底"。
 - **运行期退出检测**：事件循环按具体 pid 回收主进程、钩子与 forking 收养者，不用全局
@@ -91,7 +92,7 @@ notify socket，`NX_NOTIFY_DIR` 指定 notify 目录（不可写则回落），`
   且 attach 与进程退出存在竞态（见下方已知限制）。
 - Socket / Timer / Path 等其它 Unit 类型；`Type=notify-reload`。
 - 二进制 Journal 格式、审计回放、转换历史、operation ID。
-- `BindsTo`、Timer/Socket Unit。
+- 真实的 Socket/Timer Unit；当前只有 `.service` 与 `.target` 两类 Unit。
 - `daemon-reload` 的增量 diff 输出、Unit 改名/依赖重排后的运行中实例迁移。
 - Fuzz、musl / 多架构 / sanitizer 验证。
 
@@ -152,7 +153,8 @@ export NX_SOCKET_PATH=/run/nexora/control.sock   # 默认值即此路径
 
 ## Unit 文件
 
-`*.service`，`[Unit]` / `[Service]` 两个段，未知键直接拒绝（大小写敏感，不支持行尾注释）。
+`*.service` / `*.target`。`.service` 使用 `[Unit]` / `[Service]`；`.target` 使用 `[Unit]` / `[Target]`。
+未知键直接拒绝（大小写敏感，不支持行尾注释）。
 
 ```ini
 [Unit]
@@ -176,12 +178,23 @@ Restart=on-failure
 RestartSec=1s
 ```
 
+`.target` 是无进程的分组 Unit，用 `[Target]` 段声明成员：
+
+```ini
+[Target]
+Description=production group
+Requires=database
+Wants=api worker-a worker-b
+After=database
+```
+
 支持键：
 
 | 段 | 键 | 说明 |
 |---|---|---|
 | `[Unit]` | `Description` | 最长 95 字符 |
-| | `Requires` / `Wants` / `PartOf` / `After` / `Before` | 空格分隔，各最多 4 个；被引用 Unit 必须存在；`PartOf` 仅传播停止/重启，`Before` 参与启动排序 |
+| | `Requires` / `Wants` / `BindsTo` / `PartOf` / `After` / `Before` | 空格分隔，各最多 4 个；被引用 Unit 必须存在；`BindsTo` 同时是硬启动依赖和运行期失败绑定；`PartOf` 仅传播停止/重启，`Before` 参与启动排序 |
+| `[Target]` | `Description` / `Requires` / `Wants` / `BindsTo` / `PartOf` / `After` / `Before` | 仅 `.target`；无进程，成员按依赖闭包启动/停止 |
 | `[Service]` | `Type` | `simple`（默认）/ `exec` / `oneshot` / `forking` / `notify` |
 | | `ExecStart` | 必填，首个 token 必须绝对路径，最多 8 个参数 |
 | | `ExecStartPre` | 可选，最多 4 条；按文件顺序串行，全部成功后才执行 `ExecStart` |

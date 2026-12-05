@@ -30,21 +30,48 @@ void nx_service_file_trim(char *text)
     }
 }
 
+static const char *nx_unit_suffix(const char *base, bool *is_target)
+{
+    const size_t length = strlen(base);
+    const char *service = ".service";
+    const char *target = ".target";
+    const size_t service_len = strlen(service);
+    const size_t target_len = strlen(target);
+    if (length > target_len && strcmp(base + length - target_len, target) == 0) {
+        *is_target = true;
+        return target;
+    }
+    if (length > service_len && strcmp(base + length - service_len, service) == 0) {
+        *is_target = false;
+        return service;
+    }
+    return nullptr;
+}
+
+bool nx_service_file_is_target_path(const char *path)
+{
+    const char *base = strrchr(path, '/');
+    base = base != nullptr ? base + 1 : path;
+    bool is_target = false;
+    return nx_unit_suffix(base, &is_target) != nullptr && is_target;
+}
+
 bool nx_service_file_name_from_path(const char *path, char *name, size_t cap)
 {
     const char *base = strrchr(path, '/');
     base = base != nullptr ? base + 1 : path;
-    const size_t length = strlen(base);
-    const size_t suffix = strlen(".service");
-    if (length <= suffix || strcmp(base + length - suffix, ".service") != 0) {
+    bool is_target = false;
+    const char *suffix = nx_unit_suffix(base, &is_target);
+    (void)is_target;
+    if (suffix == nullptr) {
         return false;
     }
-    const size_t name_length = length - suffix;
-    if (name_length == 0 || name_length >= cap) {
+    const size_t length = strlen(base) - strlen(suffix);
+    if (length == 0 || length >= cap) {
         return false;
     }
-    memcpy(name, base, name_length);
-    name[name_length] = '\0';
+    memcpy(name, base, length);
+    name[length] = '\0';
     return true;
 }
 
@@ -136,12 +163,22 @@ nx_status nx_service_file_add_dep(char (*list)[NX_UNIT_NAME_MAX], int *count, co
             *cursor = '\0';
             cursor++;
         }
-        if (*count >= NX_UNIT_DEPS_MAX) {
-            (void)snprintf(error, error_cap, "too many dependencies (max %d)", NX_UNIT_DEPS_MAX);
-            return NX_ERR_INVALID_ARGUMENT;
-        }
         if (strlen(token) >= NX_UNIT_NAME_MAX) {
             (void)snprintf(error, error_cap, "dependency name too long");
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+        bool duplicate = false;
+        for (int i = 0; i < *count; ++i) {
+            duplicate = strcmp(list[i], token) == 0;
+            if (duplicate) {
+                break;
+            }
+        }
+        if (duplicate) {
+            continue;
+        }
+        if (*count >= NX_UNIT_DEPS_MAX) {
+            (void)snprintf(error, error_cap, "too many dependencies (max %d)", NX_UNIT_DEPS_MAX);
             return NX_ERR_INVALID_ARGUMENT;
         }
         memcpy(list[*count], token, strlen(token) + 1);

@@ -88,6 +88,13 @@ typedef struct {
     /* PartOf: stop/restart propagation only; it never starts this unit. */
     char part_of[NX_UNIT_DEPS_MAX][NX_UNIT_NAME_MAX];
     int part_of_count;
+    /* Append-only ABI extension: BindsTo is a hard Requires edge whose
+     * runtime failure also tears down the dependent. It is mirrored into
+     * requires_names so graph/stop ordering stays single-sourced. */
+    char binds_to[NX_UNIT_DEPS_MAX][NX_UNIT_NAME_MAX];
+    int binds_to_count;
+    /* A .target has no process. Its [Target] section groups member units. */
+    bool is_target;
 } nx_unit_definition;
 
 typedef struct {

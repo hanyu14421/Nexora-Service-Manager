@@ -169,13 +169,18 @@ static nx_status nx_validate_definition(const nx_unit_definition *definition,
         (void)snprintf(error, error_cap, "invalid unit name");
         return NX_ERR_INVALID_ARGUMENT;
     }
-    if (definition->exec_start.argc <= 0 || definition->exec_start.argc > NX_UNIT_ARGV_MAX) {
-        (void)snprintf(error, error_cap, "ExecStart argument count out of range");
-        return NX_ERR_INVALID_ARGUMENT;
-    }
-    if (definition->exec_start.argv[0] == nullptr ||
-        definition->exec_start.argv[0][0] != '/') {
-        (void)snprintf(error, error_cap, "ExecStart must be an absolute path");
+    if (!definition->is_target) {
+        if (definition->exec_start.argc <= 0 || definition->exec_start.argc > NX_UNIT_ARGV_MAX) {
+            (void)snprintf(error, error_cap, "ExecStart argument count out of range");
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+        if (definition->exec_start.argv[0] == nullptr ||
+            definition->exec_start.argv[0][0] != '/') {
+            (void)snprintf(error, error_cap, "ExecStart must be an absolute path");
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+    } else if (definition->exec_start.argc != 0 || definition->type != NX_SVC_TYPE_TARGET) {
+        (void)snprintf(error, error_cap, "target definition is malformed");
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (definition->ready_timeout_ms < 0) {
@@ -211,8 +216,9 @@ static nx_status nx_validate_definition(const nx_unit_definition *definition,
         (void)snprintf(error, error_cap, "PIDFile is only valid for Type=forking");
         return NX_ERR_INVALID_ARGUMENT;
     }
-    if (definition->type != NX_SVC_TYPE_ONESHOT && definition->remain_after_exit) {
-        (void)snprintf(error, error_cap, "RemainAfterExit is only valid for Type=oneshot");
+    if (definition->type != NX_SVC_TYPE_ONESHOT &&
+        definition->type != NX_SVC_TYPE_TARGET && definition->remain_after_exit) {
+        (void)snprintf(error, error_cap, "RemainAfterExit is only valid for Type=oneshot or .target");
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (definition->envc < 0 || definition->envc > NX_UNIT_ENV_MAX) {
@@ -228,7 +234,8 @@ static nx_status nx_validate_definition(const nx_unit_definition *definition,
     if (definition->requires_count < 0 || definition->requires_count > NX_UNIT_DEPS_MAX ||
         definition->wants_count < 0 || definition->wants_count > NX_UNIT_DEPS_MAX ||
         definition->after_count < 0 || definition->after_count > NX_UNIT_DEPS_MAX ||
-        definition->before_count < 0 || definition->before_count > NX_UNIT_DEPS_MAX) {
+        definition->before_count < 0 || definition->before_count > NX_UNIT_DEPS_MAX ||
+        definition->binds_to_count < 0 || definition->binds_to_count > NX_UNIT_DEPS_MAX) {
         (void)snprintf(error, error_cap, "too many dependency entries");
         return NX_ERR_INVALID_ARGUMENT;
     }
@@ -241,6 +248,12 @@ static nx_status nx_validate_definition(const nx_unit_definition *definition,
     for (int i = 0; i < definition->wants_count; ++i) {
         if (!nx_dependency_name_ok(definition->wants[i])) {
             (void)snprintf(error, error_cap, "invalid unit name in Wants");
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+    }
+    for (int i = 0; i < definition->binds_to_count; ++i) {
+        if (!nx_dependency_name_ok(definition->binds_to[i])) {
+            (void)snprintf(error, error_cap, "invalid unit name in BindsTo");
             return NX_ERR_INVALID_ARGUMENT;
         }
     }
@@ -264,7 +277,8 @@ static bool nx_definition_counts_ok(const nx_unit_definition *definition)
     return definition->requires_count >= 0 && definition->requires_count <= NX_UNIT_DEPS_MAX &&
            definition->wants_count >= 0 && definition->wants_count <= NX_UNIT_DEPS_MAX &&
            definition->after_count >= 0 && definition->after_count <= NX_UNIT_DEPS_MAX &&
-           definition->before_count >= 0 && definition->before_count <= NX_UNIT_DEPS_MAX;
+           definition->before_count >= 0 && definition->before_count <= NX_UNIT_DEPS_MAX &&
+           definition->binds_to_count >= 0 && definition->binds_to_count <= NX_UNIT_DEPS_MAX;
 }
 
 /* 公开结构体的形状校验入口：遍历前先过这一关 */

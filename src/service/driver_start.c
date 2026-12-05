@@ -251,8 +251,14 @@ nx_status nx_service_instance_start_begin(nx_service_instance *instance,
         !nx_operation_is_terminal(&instance->operation)) {
         return NX_ERR_ILLEGAL_TRANSITION;
     }
-    if (params->exec_start->argv[0] == nullptr) {
-        return NX_ERR_INVALID_ARGUMENT;
+    if (params->type == NX_SVC_TYPE_TARGET) {
+        if (params->exec_start_pre_count != 0 || params->remain_after_exit == false) {
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+    } else {
+        if (params->exec_start == nullptr || params->exec_start->argv[0] == nullptr) {
+            return NX_ERR_INVALID_ARGUMENT;
+        }
     }
     if (params->type == NX_SVC_TYPE_FORKING &&
         (params->pid_file == nullptr || params->pid_file[0] == '\0')) {
@@ -287,6 +293,24 @@ nx_status nx_service_instance_start_begin(nx_service_instance *instance,
         return nx_driver_operation_finish(instance, status, 0);
     }
 
+    if (params->type == NX_SVC_TYPE_TARGET) {
+        /* A target has no process. Consume the start phases and publish
+         * readiness directly; the five-state FSM still owns the transition. */
+        status = nx_driver_step(instance, NX_PHASE_EXEC_START);
+        if (status == NX_STATUS_OK) {
+            status = nx_driver_step(instance, NX_PHASE_WAIT_READY);
+        }
+        if (status == NX_STATUS_OK) {
+            status = nx_driver_step(instance, NX_PHASE_START_COMPLETE);
+        }
+        if (status == NX_STATUS_OK) {
+            status = nx_driver_raise(instance, NX_EVENT_READY_CONFIRMED, 0);
+        }
+        instance->job_status = status;
+        instance->job_code = 0;
+        instance->job_stage = NX_JOB_IDLE;
+        return status;
+    }
     if (params->exec_start_pre_count > 0) {
         status = nx_driver_hook_begin(instance, &params->exec_start_pre[0],
                                params->ready_timeout_ms, NX_JS_PRE_HOOK);

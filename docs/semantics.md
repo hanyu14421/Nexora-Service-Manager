@@ -202,7 +202,15 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
   `DEPENDENCY_FAILED` 进入 `FAILED(START)`；显式停止被依赖者时，已停着等待重连的依赖者也会被取消排队
   （清 `start/restart` 意图与重连标记，`desired` 置回 `STOPPED`）。
 - `After`/`Before` 只表达启动顺序，不隐含启动需求；`Before` 与 `After` 共同参与依赖闭包内的拓扑排序。
-- 不实现 `BindsTo`/激活引用计数/多激活来源。`PartOf` 只做停止与重启传播；需要启动依赖时，
+- `BindsTo=target` 是 `Requires` 的强化版：解析时同时镜像到 `requires_names`，因此图校验、
+  启动闭包、停止顺序和 generation 预算都由同一套 Required 逻辑处理。额外语义在运行期：
+  被绑定 Unit 进入 `FAILED` 时，所有仍为 RUNNING/STARTING 且 `binds_to` 指向它的依赖者会
+  被强制停止，不等待其 `Restart=` 策略。显式停止被绑定 Unit 仍由反向 Requires 停止依赖者。
+- `.target` 文件使用 `[Target]` 段，不允许 `[Service]` 或任何命令；它是无进程 Unit，
+  启动时消费 START 相位并直接 `READY_CONFIRMED` 进入 RUNNING。`Wants` 成员按依赖闭包拉起；
+  `Requires` 成员还会阻断 target 启动。停止 target 时在反向 Required 停止计划之外，额外把
+  target 的 `Requires`/`Wants` 成员加入停止计划；重启 target 时仍活动的成员按 reconnect 语义重连。
+- 不实现激活引用计数/多激活来源。`PartOf` 只做停止与重启传播；需要启动依赖时，
   各依赖者仍各自持有强包含关系，停止共享依赖会停掉全部依赖者，这是本模型的明确取舍。
 
 ## 6. 外部视图映射
@@ -387,9 +395,11 @@ Activation 是 Manager 的**准入与排序层**，不新增服务状态，也�
 
 ## 10. 明确不做（当前版本）
 
-- 不做 systemd 全量兼容：无 `PartOf/BindsTo`、Condition/Assert、socket activation、Timer/Path Unit。
+- 不做 systemd 全量兼容：有 `BindsTo` 与 `.target`，但没有 Condition/Assert、socket activation、
+  Timer/Path Unit。
 - 有 `EnvironmentFile`、`KillMode=control-group|mixed|process|none`、`Before` 和开机启动清单；
-  但开机清单是“按名字拉起已加载 Unit”，没有 Target 依赖树、没有 enable 掩码/别名。
+  开机清单仍是“按名字拉起已加载 Unit”，`.target` 负责运行期分组，没有 enable 掩码/别名/
+  `[Install]` 段。
 - 不是 PID 1：不接管全系统 reaper、不做关机/重启协调与服务会话初始化。
 - 无资源记账（`MemoryMax` 等）与资源账本持久化。
 - **控制面以意图为单位**：START 在 IPC handler 内做最多 250ms 的同步探测，仍未稳定就返回

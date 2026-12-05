@@ -195,6 +195,28 @@ nx_status nx_orch_build_stop_plan(nx_manager_control *control, nx_unit *unit,
     if (status != NX_STATUS_OK) {
         return status;
     }
+    /* A target owns its members for group stop/restart. Normal upward reverse
+     * Requires only stops dependents, never the target's own member set. */
+    if (unit->definition.is_target) {
+        for (int i = 0; i < unit->definition.requires_count; ++i) {
+            nx_unit *member = nx_unit_find(&control->registry, unit->definition.requires_names[i]);
+            if (member != nullptr) {
+                status = nx_build_stop_plan_node(control, member, 1, unit, plan);
+                if (status != NX_STATUS_OK) {
+                    return status;
+                }
+            }
+        }
+        for (int i = 0; i < unit->definition.wants_count; ++i) {
+            nx_unit *member = nx_unit_find(&control->registry, unit->definition.wants[i]);
+            if (member != nullptr) {
+                status = nx_build_stop_plan_node(control, member, 1, unit, plan);
+                if (status != NX_STATUS_OK) {
+                    return status;
+                }
+            }
+        }
+    }
 
     /* Validate every operation the plan can schedule before publishing any
      * intent. A dependent can exhaust its own generation budget even when the
@@ -609,4 +631,34 @@ nx_status nx_manager_operation_submit(nx_manager_control *control, nx_unit *unit
     }
     nx_status result = NX_STATUS_OK;
     return nx_operation_result_find(control, token, &result) ? result : NX_STATUS_OK;
+}
+
+/* Runtime BindsTo: an explicit stop already propagates through the mirrored
+ * Requires edge, but a dependency that failed on its own has no stop plan.
+ * One dependent per pump keeps this pass re-entrant and bounded. */
+void nx_orch_enforce_binds(nx_manager_control *control)
+{
+    if (control == nullptr) {
+        return;
+    }
+    for (unsigned i = 0; i < control->registry.count; ++i) {
+        nx_unit *bound = &control->registry.units[i];
+        if (bound->service.current != NX_SERVICE_FAILED) {
+            continue;
+        }
+        for (unsigned j = 0; j < control->registry.count; ++j) {
+            nx_unit *dependent = &control->registry.units[j];
+            if (dependent == bound || dependent->stop_intent ||
+                (dependent->service.current != NX_SERVICE_RUNNING &&
+                 dependent->service.current != NX_SERVICE_STARTING)) {
+                continue;
+            }
+            for (int b = 0; b < dependent->definition.binds_to_count; ++b) {
+                if (strcmp(dependent->definition.binds_to[b], bound->definition.name) == 0) {
+                    (void)nx_manager_stop_unit(control, dependent);
+                    return;
+                }
+            }
+        }
+    }
 }

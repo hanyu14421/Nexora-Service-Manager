@@ -376,10 +376,78 @@ static void test_control_init_clears_all_metadata(void)
     NX_CHECK(strstr(error, "no unit source configured") != nullptr);
 }
 
+static void test_target_starts_without_process(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    ma_add_unit(&control, "group");
+    nx_unit *target = ma_unit_of(&control, "group");
+    target->definition.is_target = true;
+    target->definition.type = NX_SVC_TYPE_TARGET;
+    target->definition.remain_after_exit = true;
+
+    NX_CHECK(nx_manager_start_unit(&control, target) == NX_STATUS_OK);
+    nx_manager_pump(&control);
+    NX_CHECK(target->service.current == NX_SERVICE_RUNNING);
+    NX_CHECK(!target->instance.has_process);
+
+    NX_CHECK(nx_manager_stop_unit(&control, target) == NX_STATUS_OK);
+    nx_manager_pump(&control);
+    NX_CHECK(target->service.current != NX_SERVICE_RUNNING);
+}
+
+static void test_binds_to_runtime_failure_stops_dependent(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    ma_add_unit(&control, "storage");
+    ma_add_unit(&control, "worker");
+    nx_unit *storage = ma_unit_of(&control, "storage");
+    nx_unit *worker = ma_unit_of(&control, "worker");
+    worker->definition.binds_to_count = 1;
+    (void)snprintf(worker->definition.binds_to[0],
+                   sizeof worker->definition.binds_to[0], "storage");
+    worker->service.current = NX_SERVICE_RUNNING;
+    worker->service.desired = NX_DESIRED_RUNNING;
+    storage->service.current = NX_SERVICE_FAILED;
+    storage->service.desired = NX_DESIRED_RUNNING;
+
+    nx_manager_pump(&control);
+    NX_CHECK(worker->stop_intent || worker->service.current == NX_SERVICE_STOPPING ||
+             worker->service.current == NX_SERVICE_STOPPED);
+}
+
+static void test_target_stop_covers_wants_members(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    ma_add_unit(&control, "group");
+    ma_add_unit(&control, "member");
+    nx_unit *target = ma_unit_of(&control, "group");
+    nx_unit *member = ma_unit_of(&control, "member");
+    target->definition.is_target = true;
+    target->definition.type = NX_SVC_TYPE_TARGET;
+    target->definition.remain_after_exit = true;
+    target->definition.wants_count = 1;
+    (void)snprintf(target->definition.wants[0], sizeof target->definition.wants[0], "member");
+    target->service.current = NX_SERVICE_RUNNING;
+    target->service.desired = NX_DESIRED_RUNNING;
+    member->service.current = NX_SERVICE_RUNNING;
+    member->service.desired = NX_DESIRED_RUNNING;
+
+    NX_CHECK(nx_manager_stop_unit(&control, target) == NX_STATUS_OK);
+    nx_manager_pump(&control);
+    NX_CHECK(target->service.current != NX_SERVICE_RUNNING);
+    NX_CHECK(member->stop_intent || member->service.current != NX_SERVICE_RUNNING);
+}
+
 int main(void)
 {
     NX_CHECK(nx_manager_self_check());
     test_control_init_clears_all_metadata();
+    test_target_starts_without_process();
+    test_target_stop_covers_wants_members();
+    test_binds_to_runtime_failure_stops_dependent();
     test_timer_activation_stays_behind_deadline();
     test_operation_queue_drains_on_pump();
     test_restart_during_stopping_records_desired();

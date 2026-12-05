@@ -8,6 +8,7 @@
 
 void nx_service_file_trim(char *text);
 bool nx_service_file_name_from_path(const char *path, char *name, size_t cap);
+bool nx_service_file_is_target_path(const char *path);
 nx_status nx_service_file_parse_seconds_ms(const char *value, int min_ms, int max_ms,
                                            int *out_ms, char *error, size_t error_cap);
 nx_status nx_service_file_add_dep(char (*list)[NX_UNIT_NAME_MAX], int *count,
