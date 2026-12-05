@@ -223,7 +223,7 @@ It adds a real-process `ExecStartPost` commit barrier, an IPC responsiveness pro
 process-group exit cleanup, and Manager-level resource-ownership checks around `reset-failed`
 and directory `daemon-reload`. The latter use the deterministic fake Runtime only to hold
 a reap open; the Manager control and reload paths themselves are the production translation
-units. No production source or public header is changed.
+units. That earlier pass did not change production source or public headers.
 
 The responsiveness scenario exposed a reproducible public failure on the first CI run: the
 independent ping exceeded its 150 ms client deadline while the Manager synchronously collected
@@ -247,9 +247,10 @@ The existing stale-generation tests remain in place as first-edge fencing tests.
 2. **Fixed:** `nx_cgroup_destroy()` now returns a status instead of discarding `rmdir()`; `nx_orch_cgroup_release()` only clears `cgroup_path` after a successful kill and destroy, and records `cgroup-release` degradation otherwise. `test-cgroup` covers retained-directory failure; `manager-resource-ownership` covers Manager path retention.
 3. **Fixed:** fallback cgroup signaling now reads the complete `cgroup.procs` membership snapshot into a dynamically growing array before signaling. Allocation, read, and PID-range failures are reported; `nx_cgroup_kill_once()` no longer silently stops at 64 members. `test-cgroup` starts 70 real child processes and verifies every listed PID receives SIGKILL.
 
-The original test branch did not change production source. The follow-up clock and cgroup
-ownership corrections do; Debug and ASan/UBSan both pass 32/32 locally. CI evidence is still
-pending because a direct `main` push does not trigger CI.
+The original test-only branch did not change production source. Later clock and cgroup
+ownership corrections did. At that earlier checkpoint, Debug and ASan/UBSan passed 32/32
+locally; those results predate the complete-enumeration change in this PR and do not validate
+this head. Current validation must come from this PR's own CI.
 
 
 ## Upstream testing patterns adopted
