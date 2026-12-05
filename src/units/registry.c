@@ -48,18 +48,14 @@ nx_status nx_unit_definition_set_command(nx_unit_command *command, const char *t
     if (command == nullptr || text == nullptr) {
         return NX_ERR_INVALID_ARGUMENT;
     }
-
-    char buffer[NX_UNIT_LINE_MAX];
-    const size_t length = strlen(text);
-    if (length == 0 || length >= sizeof buffer) {
+    if (strlen(text) >= NX_UNIT_LINE_MAX) {
         (void)snprintf(error, error_cap, "command empty or too long");
         return NX_ERR_INVALID_ARGUMENT;
     }
-    memcpy(buffer, text, length + 1);
 
     memset(command, 0, sizeof *command);
     int argc = 0;
-    char *cursor = buffer;
+    const char *cursor = text;
     while (*cursor != '\0') {
         while (*cursor == ' ' || *cursor == '\t') {
             cursor++;
@@ -71,21 +67,30 @@ nx_status nx_unit_definition_set_command(nx_unit_command *command, const char *t
             (void)snprintf(error, error_cap, "too many command arguments");
             return NX_ERR_INVALID_ARGUMENT;
         }
-        char *token = cursor;
-        while (*cursor != '\0' && *cursor != ' ' && *cursor != '\t') {
-            cursor++;
+        char *out = command->args[argc];
+        size_t used = 0;
+        bool quoted = false;
+        while (*cursor != '\0' && (quoted || (*cursor != ' ' && *cursor != '\t'))) {
+            char ch = *cursor++;
+            if (ch == '"') {
+                quoted = !quoted;
+                continue;
+            }
+            if (ch == '\\' && (*cursor == '"' || *cursor == '\\')) {
+                ch = *cursor++;
+            }
+            if (used + 1 >= NX_UNIT_ARG_MAX) {
+                (void)snprintf(error, error_cap, "command argument too long");
+                return NX_ERR_INVALID_ARGUMENT;
+            }
+            out[used++] = ch;
         }
-        const size_t token_length = (size_t)(cursor - token);
-        if (token_length >= NX_UNIT_ARG_MAX) {
-            (void)snprintf(error, error_cap, "command argument too long");
+        if (quoted) {
+            (void)snprintf(error, error_cap, "unterminated command quote");
             return NX_ERR_INVALID_ARGUMENT;
         }
-        if (*cursor != '\0') {
-            *cursor = '\0';
-            cursor++;
-        }
-        memcpy(command->args[argc], token, token_length + 1);
-        command->argv[argc] = command->args[argc];
+        out[used] = '\0';
+        command->argv[argc] = out;
         argc++;
     }
 
@@ -235,7 +240,9 @@ static nx_status nx_validate_definition(const nx_unit_definition *definition,
         definition->wants_count < 0 || definition->wants_count > NX_UNIT_DEPS_MAX ||
         definition->after_count < 0 || definition->after_count > NX_UNIT_DEPS_MAX ||
         definition->before_count < 0 || definition->before_count > NX_UNIT_DEPS_MAX ||
-        definition->binds_to_count < 0 || definition->binds_to_count > NX_UNIT_DEPS_MAX) {
+        definition->binds_to_count < 0 || definition->binds_to_count > NX_UNIT_DEPS_MAX ||
+        definition->join_want_count < 0 || definition->join_want_count > NX_UNIT_DEPS_MAX ||
+        definition->join_require_count < 0 || definition->join_require_count > NX_UNIT_DEPS_MAX) {
         (void)snprintf(error, error_cap, "too many dependency entries");
         return NX_ERR_INVALID_ARGUMENT;
     }
@@ -254,6 +261,18 @@ static nx_status nx_validate_definition(const nx_unit_definition *definition,
     for (int i = 0; i < definition->binds_to_count; ++i) {
         if (!nx_dependency_name_ok(definition->binds_to[i])) {
             (void)snprintf(error, error_cap, "invalid unit name in BindsTo");
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+    }
+    for (int i = 0; i < definition->join_want_count; ++i) {
+        if (!nx_dependency_name_ok(definition->join_want[i])) {
+            (void)snprintf(error, error_cap, "invalid target name in [Join] Want");
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+    }
+    for (int i = 0; i < definition->join_require_count; ++i) {
+        if (!nx_dependency_name_ok(definition->join_require[i])) {
+            (void)snprintf(error, error_cap, "invalid target name in [Join] Require");
             return NX_ERR_INVALID_ARGUMENT;
         }
     }
@@ -278,7 +297,10 @@ static bool nx_definition_counts_ok(const nx_unit_definition *definition)
            definition->wants_count >= 0 && definition->wants_count <= NX_UNIT_DEPS_MAX &&
            definition->after_count >= 0 && definition->after_count <= NX_UNIT_DEPS_MAX &&
            definition->before_count >= 0 && definition->before_count <= NX_UNIT_DEPS_MAX &&
-           definition->binds_to_count >= 0 && definition->binds_to_count <= NX_UNIT_DEPS_MAX;
+           definition->binds_to_count >= 0 && definition->binds_to_count <= NX_UNIT_DEPS_MAX &&
+           definition->join_want_count >= 0 && definition->join_want_count <= NX_UNIT_DEPS_MAX &&
+           definition->join_require_count >= 0 &&
+           definition->join_require_count <= NX_UNIT_DEPS_MAX;
 }
 
 /* 公开结构体的形状校验入口：遍历前先过这一关 */
@@ -299,6 +321,18 @@ static nx_status nx_registry_shape_check(const nx_unit_registry *registry,
             (void)snprintf(error, error_cap, "%s: dependency count out of range",
                            definition->name);
             return NX_ERR_INVALID_ARGUMENT;
+        }
+        for (int j = 0; j < definition->join_want_count; ++j) {
+            if (!nx_name_terminated(definition->join_want[j])) {
+                (void)snprintf(error, error_cap, "%s: unterminated Join target", definition->name);
+                return NX_ERR_INVALID_ARGUMENT;
+            }
+        }
+        for (int j = 0; j < definition->join_require_count; ++j) {
+            if (!nx_name_terminated(definition->join_require[j])) {
+                (void)snprintf(error, error_cap, "%s: unterminated Join target", definition->name);
+                return NX_ERR_INVALID_ARGUMENT;
+            }
         }
     }
     return NX_STATUS_OK;
@@ -402,6 +436,60 @@ nx_status nx_unit_registry_merge(nx_unit_registry *dst, const nx_unit_registry *
     return NX_STATUS_OK;
 }
 
+static bool nx_join_edge_add(char (*list)[NX_UNIT_NAME_MAX], int *count, const char *name)
+{
+    for (int i = 0; i < *count; ++i) {
+        if (strcmp(list[i], name) == 0) {
+            return true;
+        }
+    }
+    if (*count >= NX_UNIT_DEPS_MAX) {
+        return false;
+    }
+    memcpy(list[*count], name, strlen(name) + 1);
+    *count += 1;
+    return true;
+}
+
+static nx_status nx_apply_joins(nx_unit_registry *registry, char *error, size_t error_cap)
+{
+    for (unsigned i = 0; i < registry->count; ++i) {
+        nx_unit_definition *member = &registry->units[i].definition;
+        for (int j = 0; j < member->join_want_count; ++j) {
+            nx_unit *target = nx_unit_find(registry, member->join_want[j]);
+            if (target == nullptr || !target->definition.is_target ||
+                target->definition.name[0] == '\0' ||
+                strcmp(target->definition.name, member->name) == 0) {
+                (void)snprintf(error, error_cap, "%s: [Join] Want target is not a target: %s",
+                               member->name, member->join_want[j]);
+                return NX_ERR_INVALID_ARGUMENT;
+            }
+            if (!nx_join_edge_add(target->definition.wants, &target->definition.wants_count,
+                                  member->name)) {
+                (void)snprintf(error, error_cap, "%s: [Join] exceeds target capacity",
+                               target->definition.name);
+                return NX_ERR_INVALID_ARGUMENT;
+            }
+        }
+        for (int j = 0; j < member->join_require_count; ++j) {
+            nx_unit *target = nx_unit_find(registry, member->join_require[j]);
+            if (target == nullptr || !target->definition.is_target ||
+                strcmp(target->definition.name, member->name) == 0) {
+                (void)snprintf(error, error_cap, "%s: [Join] Require target is not a target: %s",
+                               member->name, member->join_require[j]);
+                return NX_ERR_INVALID_ARGUMENT;
+            }
+            if (!nx_join_edge_add(target->definition.requires_names,
+                                  &target->definition.requires_count, member->name)) {
+                (void)snprintf(error, error_cap, "%s: [Join] exceeds target capacity",
+                               target->definition.name);
+                return NX_ERR_INVALID_ARGUMENT;
+            }
+        }
+    }
+    return NX_STATUS_OK;
+}
+
 nx_status nx_unit_registry_validate_deps(nx_unit_registry *registry,
                                          char *error, size_t error_cap)
 {
@@ -411,6 +499,10 @@ nx_status nx_unit_registry_validate_deps(nx_unit_registry *registry,
     const nx_status shape = nx_registry_shape_check(registry, error, error_cap);
     if (shape != NX_STATUS_OK) {
         return shape;
+    }
+    const nx_status joined = nx_apply_joins(registry, error, error_cap);
+    if (joined != NX_STATUS_OK) {
+        return joined;
     }
     for (unsigned i = 0; i < registry->count; ++i) {
         nx_unit_definition *definition = &registry->units[i].definition;

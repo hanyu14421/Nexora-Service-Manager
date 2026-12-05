@@ -207,9 +207,15 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
   被绑定 Unit 进入 `FAILED` 时，所有仍为 RUNNING/STARTING 且 `binds_to` 指向它的依赖者会
   被强制停止，不等待其 `Restart=` 策略。显式停止被绑定 Unit 仍由反向 Requires 停止依赖者。
 - `.target` 文件使用 `[Target]` 段，不允许 `[Service]` 或任何命令；它是无进程 Unit，
-  启动时消费 START 相位并直接 `READY_CONFIRMED` 进入 RUNNING。`Wants` 成员按依赖闭包拉起；
-  `Requires` 成员还会阻断 target 启动。停止 target 时在反向 Required 停止计划之外，额外把
-  target 的 `Requires`/`Wants` 成员加入停止计划；重启 target 时仍活动的成员按 reconnect 语义重连。
+  启动时消费 START 相位并直接 `READY_CONFIRMED` 进入 RUNNING。
+- 成员关系由成员的 `[Join]` 声明，加载完成后由 registry 翻转为 target 的 `Wants`/`Requires`：
+  `[Join] Want=production` → `production.target` 的 `Wants`；`Require=critical` → `Requires`。
+  目标必须存在且是 `.target`，未知/非 target 目标整批拒绝，容量仍受 4 条限制。
+- 停止 target 时在反向 Required 停止计划之外，额外把 target 的 `Requires`/`Wants` 成员加入
+  停止计划；重启 target 时仍活动的成员按 reconnect 语义重连。
+- `default.target` 没有特殊魔法：把它 enable 到 `NX_BOOT_DIR` 后，Manager 只拉起这一个 target，
+  其余成员由 `[Join] Want=default` 声明。这也是 Nexora 的安装图：没有 `[Install]`，没有
+  `.wants/.requires` 符号链接。
 - 不实现激活引用计数/多激活来源。`PartOf` 只做停止与重启传播；需要启动依赖时，
   各依赖者仍各自持有强包含关系，停止共享依赖会停掉全部依赖者，这是本模型的明确取舍。
 

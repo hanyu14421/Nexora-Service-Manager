@@ -307,6 +307,16 @@ static void test_command_parser_boundaries(void)
     NX_CHECK_STR(command.argv[1], "alpha");
     NX_CHECK_STR(command.argv[2], "beta");
 
+    NX_CHECK(nx_unit_definition_set_command(
+                 &command, "/bin/echo \"hello world\" plain quote", error, sizeof error) ==
+             NX_STATUS_OK);
+    NX_CHECK(command.argc == 4);
+    NX_CHECK_STR(command.argv[1], "hello world");
+    NX_CHECK_STR(command.argv[2], "plain");
+    NX_CHECK_STR(command.argv[3], "quote");
+    NX_CHECK(nx_unit_definition_set_command(&command, "/bin/echo \"unterminated", error,
+                                            sizeof error) == NX_ERR_INVALID_ARGUMENT);
+
     NX_CHECK(nx_unit_definition_set_command(&command, "", error, sizeof error) ==
              NX_ERR_INVALID_ARGUMENT);
     NX_CHECK(nx_unit_definition_set_command(&command, "relative command", error, sizeof error) ==
@@ -470,6 +480,49 @@ static void test_target_syntax(void)
     NX_CHECK(rejected.count == 0);
 }
 
+static void test_join_reverse_target_edges(void)
+{
+    char production[192];
+    char critical[192];
+    char worker[192];
+    (void)snprintf(production, sizeof production, "%s/production.target", test_root);
+    (void)snprintf(critical, sizeof critical, "%s/critical.target", test_root);
+    (void)snprintf(worker, sizeof worker, "%s/join-worker.service", test_root);
+    NX_CHECK(write_file(production, "[Target]\nDescription=Production\n") == 0);
+    NX_CHECK(write_file(critical, "[Target]\nDescription=Critical\n") == 0);
+    const char *worker_text =
+        "[Service]\nExecStart=/bin/true\n"
+        "[Join]\nWant=production\nRequire=critical\n";
+    NX_CHECK(write_file(worker, worker_text) == 0);
+
+    nx_unit_registry registry;
+    nx_unit_registry_init(&registry);
+    char error[256] = {0};
+    NX_CHECK(nx_unit_parse_service_file(&registry, production, error, sizeof error) == NX_STATUS_OK);
+    NX_CHECK(nx_unit_parse_service_file(&registry, critical, error, sizeof error) == NX_STATUS_OK);
+    NX_CHECK(nx_unit_parse_service_file(&registry, worker, error, sizeof error) == NX_STATUS_OK);
+    NX_CHECK(nx_unit_registry_validate_deps(&registry, error, sizeof error) == NX_STATUS_OK);
+    nx_unit *prod = nx_unit_find(&registry, "production");
+    nx_unit *crit = nx_unit_find(&registry, "critical");
+    NX_CHECK(prod != nullptr);
+    NX_CHECK(crit != nullptr);
+    if (prod != nullptr) {
+        NX_CHECK(prod->definition.wants_count == 1);
+        NX_CHECK_STR(prod->definition.wants[0], "join-worker");
+    }
+    if (crit != nullptr) {
+        NX_CHECK(crit->definition.requires_count == 1);
+        NX_CHECK_STR(crit->definition.requires_names[0], "join-worker");
+    }
+
+    (void)snprintf(worker, sizeof worker, "%s/orphan.service", test_root);
+    NX_CHECK(write_file(worker, "[Service]\nExecStart=/bin/true\n[Join]\nWant=missing\n") == 0);
+    nx_unit_registry orphan;
+    nx_unit_registry_init(&orphan);
+    NX_CHECK(nx_unit_parse_service_file(&orphan, worker, error, sizeof error) == NX_STATUS_OK);
+    NX_CHECK(nx_unit_registry_validate_deps(&orphan, error, sizeof error) != NX_STATUS_OK);
+}
+
 int main(void)
 {
     (void)snprintf(test_root, sizeof(test_root), "/tmp/nx-parser-XXXXXX");
@@ -481,6 +534,7 @@ int main(void)
 
     test_valid_service();
     test_target_syntax();
+    test_join_reverse_target_edges();
     test_rejects();
     test_atomic_directory();
     test_all_service_types();

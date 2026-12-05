@@ -6,7 +6,7 @@
 设计基线见 [Issue #1](https://github.com/hanyu14421/Nexora-Service-Manager/issues/1)：
 Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，控制面为 `nx-ctl`。
 实现与缺陷记录见 [Issue #2](https://github.com/hanyu14421/Nexora-Service-Manager/issues/2)。
-当前实现的完整生命周期契约见 [`docs/semantics.md`](docs/semantics.md)，公共结构 ABI 策略见 [`docs/abi.md`](docs/abi.md)。
+当前实现的完整生命周期契约见 [`docs/semantics.md`](docs/semantics.md)，Unit 语法设计见 [`docs/unit-language.md`](docs/unit-language.md)，公共结构 ABI 策略见 [`docs/abi.md`](docs/abi.md)。
 
 > 当前是可运行的实现，不是生产级 PID 1。已实现能力与未实现清单都写在下面。
 > 仓库带有确定性单元测试与 IPC 集成测试，PR CI 覆盖 Ubuntu 24.04 双架构，以及 Ubuntu / Alpine / Chimera / Arch 多发行版矩阵；合并到 `main` 不重复触发。
@@ -138,7 +138,8 @@ Release、GCC 和 Clang 使用各自独立的 Meson build directory，配置后�
 ## 运行
 
 开机启动清单：`NX_BOOT_DIR`（默认 `/etc/nexora/boot`）中的文件名即 Unit 名，Manager 启动时逐个拉起；
-`nx-ctl enable/disable` 增删该文件，不改变当前运行状态。
+`nx-ctl enable/disable` 增删该文件，不改变当前运行状态。把 `default.target` 放进开机清单后，
+所有 `[Join] Want=default` 的 Unit 会变成它的 `Wants` 成员；不再需要 `[Install]` 或 `.wants` 符号链接。
 
 ```sh
 # 单元目录（目录、单个 .service 或旧式 name=/abs/path 行文件均接受）
@@ -169,7 +170,7 @@ ExecStart=/usr/bin/example --serve
 ExecStartPre=/usr/bin/example --check
 ExecStartPost=/usr/bin/true
 ExecStop=/usr/bin/example --shutdown
-ExecReload=/bin/kill -HUP $MAINPID
+ExecReload=/usr/bin/example --reload
 WorkingDirectory=/var/lib/example
 Environment=MODE=prod LOG_LEVEL=info
 TimeoutStartSec=5s
@@ -178,14 +179,18 @@ Restart=on-failure
 RestartSec=1s
 ```
 
-`.target` 是无进程的分组 Unit，用 `[Target]` 段声明成员：
+`.target` 是无进程的分组 Unit，`[Target]` 只描述 target 自身：
 
 ```ini
 [Target]
 Description=production group
-Requires=database
-Wants=api worker-a worker-b
-After=database
+```
+
+成员在服务侧用 `[Join]` 声明，加载后自动反转为 target 的成员关系：
+
+```ini
+[Join]
+Want=production
 ```
 
 支持键：
@@ -194,7 +199,8 @@ After=database
 |---|---|---|
 | `[Unit]` | `Description` | 最长 95 字符 |
 | | `Requires` / `Wants` / `BindsTo` / `PartOf` / `After` / `Before` | 空格分隔，各最多 4 个；被引用 Unit 必须存在；`BindsTo` 同时是硬启动依赖和运行期失败绑定；`PartOf` 仅传播停止/重启，`Before` 参与启动排序 |
-| `[Target]` | `Description` / `Requires` / `Wants` / `BindsTo` / `PartOf` / `After` / `Before` | 仅 `.target`；无进程，成员按依赖闭包启动/停止 |
+| `[Target]` | `Description` / `Requires` / `Wants` / `BindsTo` / `PartOf` / `After` / `Before` | 仅 `.target`；无进程。`Requires/Wants` 是 target 自身的直接依赖；成员加入用 `[Join]` |
+| `[Join]` | `Want` / `Require` | `.service` 或 `.target` 声明加入目标；加载后反转为 target 的 `Wants` / `Requires`；目标必须已存在且为 `.target` |
 | `[Service]` | `Type` | `simple`（默认）/ `exec` / `oneshot` / `forking` / `notify` |
 | | `ExecStart` | 必填，首个 token 必须绝对路径，最多 8 个参数 |
 | | `ExecStartPre` | 可选，最多 4 条；按文件顺序串行，全部成功后才执行 `ExecStart` |
@@ -219,7 +225,7 @@ After=database
 `/tmp/nexora-notify`，目录 0700），并把该路径注入服务主进程环境；只接受来自服务主进程
 pid 的 `READY=1`。
 
-限制：不支持引号与转义（命令按空格切分），不支持 `$MAINPID` 展开、`%` 说明符、行尾注释。
+限制：命令支持双引号分组和 `\"` / `\\` 转义，但不做变量展开、`$MAINPID` 展开、`%` 说明符或 shell 操作符；不支持行尾注释。
 
 已知限制：cgroup 在非 root 运行时通常不可写，此时全部走进程组语义；`cgroup.procs` attach
 发生在 spawn 之后，服务若在 attach 前就 fork 出子孙，这些进程不会被纳入 cgroup（进程组语义

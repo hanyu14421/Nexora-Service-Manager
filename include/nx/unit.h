@@ -95,6 +95,12 @@ typedef struct {
     int binds_to_count;
     /* A .target has no process. Its [Target] section groups member units. */
     bool is_target;
+    /* Append-only ABI extension: declarative membership into targets. The
+     * member owns the edge; the loader flips it into target Wants/Requires. */
+    char join_want[NX_UNIT_DEPS_MAX][NX_UNIT_NAME_MAX];
+    char join_require[NX_UNIT_DEPS_MAX][NX_UNIT_NAME_MAX];
+    int join_want_count;
+    int join_require_count;
 } nx_unit_definition;
 
 typedef struct {

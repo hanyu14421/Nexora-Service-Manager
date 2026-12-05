@@ -8,7 +8,7 @@
 #include <nx/unit.h>
 #include <nx/version.h>
 
-static_assert(NX_ABI_VERSION == 5, "bump NX_ABI_VERSION when public layout changes");
+static_assert(NX_ABI_VERSION == 6, "bump NX_ABI_VERSION when public layout changes");
 static_assert(offsetof(nx_manager_control, activations) > offsetof(nx_manager_control, shutdown_unresolved),
               "manager scheduler fields must follow the registry");
 static_assert(offsetof(nx_manager_control, operations) > offsetof(nx_manager_control, activations),
@@ -29,11 +29,15 @@ static_assert(offsetof(nx_unit_definition, part_of) > offsetof(nx_unit_definitio
 static_assert(offsetof(nx_unit_definition, binds_to) > offsetof(nx_unit_definition, part_of_count),
               "BindsTo fields must follow PartOf");
 static_assert(offsetof(nx_unit_definition, is_target) > offsetof(nx_unit_definition, binds_to_count),
-              "target marker must be appended last");
+              "target marker must follow BindsTo");
+static_assert(offsetof(nx_unit_definition, join_want) > offsetof(nx_unit_definition, is_target),
+              "Join fields must be appended after the target marker");
+static_assert(offsetof(nx_unit_definition, join_want_count) > offsetof(nx_unit_definition, join_require),
+              "Join counts must follow Join lists");
 
 int main()
 {
-    if (strcmp(nx_abi_version_string(), "5") != 0) {
+    if (strcmp(nx_abi_version_string(), "6") != 0) {
         return 1;
     }
     nx_service service{};

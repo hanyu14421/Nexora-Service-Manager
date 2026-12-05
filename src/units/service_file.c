@@ -18,6 +18,7 @@ typedef enum {
     NX_SECTION_UNIT,
     NX_SECTION_SERVICE,
     NX_SECTION_TARGET,
+    NX_SECTION_JOIN,
 } nx_service_file_section;
 
 nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *path,
@@ -93,6 +94,8 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
                     break;
                 }
                 section = NX_SECTION_SERVICE;
+            } else if (strcmp(header, "Join") == 0) {
+                section = NX_SECTION_JOIN;
             } else if (strcmp(header, "Target") == 0) {
                 if (!definition.is_target) {
                     (void)snprintf(error, error_cap, "%s:%u: [Target] is only valid in .target",
@@ -170,6 +173,27 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
                 }
             } else {
                 (void)snprintf(detail, sizeof detail, "unsupported [Unit] key: %s", line);
+                status = NX_ERR_INVALID_ARGUMENT;
+            }
+            if (status != NX_STATUS_OK) {
+                (void)snprintf(error, error_cap, "%s:%u: %s", path, line_number,
+                               detail[0] != '\0' ? detail : "invalid setting");
+                break;
+            }
+            continue;
+        }
+
+        if (section == NX_SECTION_JOIN) {
+            if (strcmp(line, "Want") == 0) {
+                status = nx_service_file_add_dep(definition.join_want,
+                                                 &definition.join_want_count, value, detail,
+                                                 sizeof detail);
+            } else if (strcmp(line, "Require") == 0) {
+                status = nx_service_file_add_dep(definition.join_require,
+                                                 &definition.join_require_count, value, detail,
+                                                 sizeof detail);
+            } else {
+                (void)snprintf(detail, sizeof detail, "unsupported [Join] key: %s", line);
                 status = NX_ERR_INVALID_ARGUMENT;
             }
             if (status != NX_STATUS_OK) {
