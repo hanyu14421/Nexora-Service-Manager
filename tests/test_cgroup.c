@@ -161,13 +161,30 @@ static void test_kill_once_enumerates_more_than_sixty_four_members(void)
 {
     enum { MEMBER_COUNT = 70 };
     char root[] = "/tmp/nx-cgroup-many-XXXXXX";
-    NX_CHECK(mkdtemp(root) != nullptr);
-    NX_CHECK(setenv("NX_CGROUP_ROOT", root, 1) == 0);
+    if (mkdtemp(root) == nullptr) {
+        NX_CHECK(false);
+        return;
+    }
+    if (setenv("NX_CGROUP_ROOT", root, 1) != 0) {
+        NX_CHECK(false);
+        (void)rmdir(root);
+        return;
+    }
 
     char path[256] = {0};
-    NX_CHECK(nx_cgroup_create("many", path, sizeof path) == NX_STATUS_OK);
+    if (nx_cgroup_create("many", path, sizeof path) != NX_STATUS_OK) {
+        NX_CHECK(false);
+        char failed_base[256];
+        (void)snprintf(failed_base, sizeof failed_base, "%s/nexora", root);
+        (void)rmdir(failed_base);
+        (void)rmdir(root);
+        return;
+    }
     char procs[320];
+    char kill_file[320];
     (void)snprintf(procs, sizeof procs, "%s/cgroup.procs", path);
+    (void)snprintf(kill_file, sizeof kill_file, "%s/cgroup.kill", path);
+    NX_CHECK(access(kill_file, F_OK) != 0);
 
     pid_t children[MEMBER_COUNT] = {0};
     size_t started = 0;
@@ -242,8 +259,8 @@ static void test_kill_once_enumerates_more_than_sixty_four_members(void)
             reaped[i] = waited == children[i];
         }
         if (reaped[i] && sweep_ok) {
-            NX_CHECK(WIFSIGNALED(statuses[i]));
-            NX_CHECK(WTERMSIG(statuses[i]) == SIGKILL);
+            NX_CHECK(WIFSIGNALED(statuses[i]) &&
+                     WTERMSIG(statuses[i]) == SIGKILL);
         }
     }
 
