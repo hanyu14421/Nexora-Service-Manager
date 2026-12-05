@@ -51,6 +51,7 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
     nx_service_file_section section = NX_SECTION_NONE;
     int ready_ms = 0;
     int stop_ms = 2000;
+    int reload_ms = 30000;
     int restart_ms = 1000;
     nx_restart_policy restart = NX_RESTART_NONE;
     bool type_set = false;
@@ -280,6 +281,9 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
         } else if (strcmp(line, "TimeoutStartSec") == 0) {
             status = nx_service_file_parse_seconds_ms(value, 0, 60 * 1000, &ready_ms, detail,
                                          sizeof detail);
+        } else if (strcmp(line, "TimeoutReloadSec") == 0) {
+            status = nx_service_file_parse_seconds_ms(value, 0, 60 * 1000, &reload_ms, detail,
+                                         sizeof detail);
         } else if (strcmp(line, "TimeoutStopSec") == 0) {
             /* The registry validator caps stop timeouts at 60s; reject larger
              * values at parse time instead of accepting them and failing the
@@ -433,6 +437,7 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
 
     definition.ready_timeout_ms = ready_ms;
     definition.stop_timeout_ms = stop_ms;
+    definition.reload_timeout_ms = reload_ms;
     definition.restart_policy = restart;
     definition.restart_delay_ms = restart_ms;
     return nx_unit_registry_add(registry, &definition, error, error_cap);

@@ -7,6 +7,7 @@
 #include <time.h>
 
 #include <nx/instance.h>
+#include <nx/phase_policy.h>
 #include <nx/operation.h>
 #include <nx/runtime.h>
 
@@ -90,9 +91,11 @@ static nx_status nx_launch_start(nx_service_instance *instance)
         return nx_driver_operation_finish(instance, status, 0);
     }
 
-    const int ready_ms = instance->start_params.ready_timeout_ms > 0
-                             ? instance->start_params.ready_timeout_ms
-                             : NX_DRIVER_DEFAULT_EXEC_TIMEOUT_MS;
+    const uint32_t ready_ms = nx_phase_timeout_ms(
+        NX_PHASE_WAIT_READY,
+        instance->start_params.ready_timeout_ms > 0
+            ? (uint32_t)instance->start_params.ready_timeout_ms
+            : 0u);
     instance->job_deadline_ms = (uint64_t)nx_driver_now_ms() + (uint64_t)ready_ms;
     switch (type) {
     case NX_SVC_TYPE_NOTIFY:
@@ -420,9 +423,11 @@ bool nx_service_instance_start_step(nx_service_instance *instance)
         }
         instance->job_deadline_ms =
             (uint64_t)nx_driver_now_ms() +
-            (uint64_t)(instance->start_params.ready_timeout_ms > 0
-                           ? instance->start_params.ready_timeout_ms
-                           : NX_DRIVER_DEFAULT_EXEC_TIMEOUT_MS);
+            (uint64_t)nx_phase_timeout_ms(
+                NX_PHASE_WAIT_READY,
+                instance->start_params.ready_timeout_ms > 0
+                    ? (uint32_t)instance->start_params.ready_timeout_ms
+                    : 0u);
         instance->job_stage = NX_JS_FORK_PIDFILE;
         return false;
     }

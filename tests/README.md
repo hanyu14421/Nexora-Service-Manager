@@ -17,7 +17,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-graph-adversarial` | Maximum ready-queue occupancy, dense maximum-size DAG edge insertion, registry capacity rejection, and invalid dependency-count bounds with output atomicity |
 | `test-graph-contracts` | Zero-capacity validation diagnostics, malformed external Root dependency counts, cycle-failure output atomicity, and deduplication of equivalent Requires/Wants/Before/After ordering edges |
 | `test-public-abi` | C++ inclusion and linking against the public C API headers |
-| `test-unit-parser` | Service-file parsing, CRLF/blank lines, service types, EnvironmentFile precedence, command bounds, malformed/empty files, and atomic directory loading |
+| `test-unit-parser` | Service-file parsing, CRLF/blank lines, service types, EnvironmentFile precedence, `TimeoutStartSec`/`TimeoutStopSec`/`TimeoutReloadSec`, command bounds, malformed/empty files, and atomic directory loading |
 | `test-registry` | Definition validation, owned-pointer rebinding, duplicate rejection, dependency validation, and atomic merge |
 | `test-registry-contracts` | Duplicate definitions inside a merge source must be rejected before destination mutation; exact-capacity merge must preserve every Unit |
 | `test-registry-shape-contracts` | Reject oversized command argument counts, unterminated fixed-size dependency names, malformed dependency counts before traversal, and malformed merge destinations without mutation |
@@ -34,6 +34,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-service-driver-contracts` | Reload argument rejection and atomicity; a null Service pointer must be rejected without dereference, operation mutation, or process creation; a forking-start readiness timeout must retain process ownership through termination and reap |
 | `test-manager-arbitration` | Manager request arbitration, reconnect-generation gates, multi-dependent coordination, dependency-failure convergence, and startup contract self-check; intentionally white-box and complemented by the real-Manager black-box arbitration scenario |
 | `test-ctl-clock` | Fault-injected `clock_gettime()` failure proves `nx_ctl_now_ms()` reports failure, leaves the output untouched, and still computes milliseconds on success. |
+| `test-phase-policy` | Phase-timeout policy table defaults, configured overrides, clamping, fixed reap grace, unknown-phase handling, and structural table validation. |
 | `test-manager-clock` | Fault-injected `clock_gettime()` failure proves `nx_orch_now_ms()` returns a defined fallback instead of reading an uninitialized `timespec`. |
 | `test-manager-wants-receipt` | A failed `Wants` dependency is reported once in `wants_failed` without blocking the consumer; a healthy optional dependency leaves the receipt empty |
 | `test-manager-generation-budget` | Atomic rejection when the root or a required dependent lacks the STOP/START generation budget; optional Wants exhaustion remains best-effort, and FAILED required dependencies converge through dependency-failure handling |

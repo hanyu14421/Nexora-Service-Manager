@@ -6,6 +6,7 @@
 #include <nx/capability.h>
 #include <nx/control.h>
 #include <nx/ipc.h>
+#include <nx/phase_policy.h>
 #include <nx/service.h>
 #include <nx/operation.h>
 #include <nx/unit.h>
@@ -22,7 +23,7 @@ void nx_manager_control_init(nx_manager_control *control)
 
 bool nx_manager_self_check(void)
 {
-    return nx_service_transition_table_valid();
+    return nx_service_transition_table_valid() && nx_phase_policy_table_valid();
 }
 
 nx_status nx_manager_load_units(nx_manager_control *control, const char *path,

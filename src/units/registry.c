@@ -186,6 +186,10 @@ static nx_status nx_validate_definition(const nx_unit_definition *definition,
         (void)snprintf(error, error_cap, "stop timeout must be 1..60000 ms");
         return NX_ERR_INVALID_ARGUMENT;
     }
+    if (definition->reload_timeout_ms < 0 || definition->reload_timeout_ms > 60000) {
+        (void)snprintf(error, error_cap, "reload timeout must be 0..60000 ms");
+        return NX_ERR_INVALID_ARGUMENT;
+    }
     if (definition->start_limit_burst < 1 || definition->start_limit_burst > 50) {
         (void)snprintf(error, error_cap, "StartLimitBurst must be 1..50");
         return NX_ERR_INVALID_ARGUMENT;
@@ -464,6 +468,7 @@ nx_status nx_unit_registry_add_line(nx_unit_registry *registry, const char *line
     memset(&definition, 0, sizeof definition);
     memcpy(definition.name, buffer, strlen(buffer) + 1);
     definition.stop_timeout_ms = 2000;
+    definition.reload_timeout_ms = 30000;
     definition.start_limit_burst = NX_UNIT_DEFAULT_START_LIMIT_BURST;
     definition.start_limit_interval_ms = NX_UNIT_DEFAULT_START_LIMIT_INTERVAL_MS;
 

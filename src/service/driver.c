@@ -142,7 +142,8 @@ nx_status nx_driver_hook_begin(nx_service_instance *instance, const nx_spawn_con
     }
     instance->hook_active = true;
     nx_driver_job_bind(instance);
-    const int limit = timeout_ms > 0 ? timeout_ms : NX_DRIVER_DEFAULT_EXEC_TIMEOUT_MS;
+    const uint32_t limit = nx_phase_timeout_ms(nx_hook_timeout_phase(stage),
+                                              timeout_ms > 0 ? (uint32_t)timeout_ms : 0u);
     instance->job_deadline_ms = (uint64_t)nx_driver_now_ms() + (uint64_t)limit;
     instance->job_stage = stage;
     return NX_STATUS_OK;
@@ -576,9 +577,11 @@ bool nx_service_instance_stop_step(nx_service_instance *instance)
                                       ? instance->stop_params.kill_signal
                                       : SIGTERM;
         nx_stop_signal(instance, signal_number);
-        const int timeout = instance->stop_params.stop_timeout_ms > 0
-                                ? instance->stop_params.stop_timeout_ms
-                                : NX_DRIVER_DEFAULT_EXEC_TIMEOUT_MS;
+        const uint32_t timeout = nx_phase_timeout_ms(
+            NX_PHASE_WAIT_EXIT,
+            instance->stop_params.stop_timeout_ms > 0
+                ? (uint32_t)instance->stop_params.stop_timeout_ms
+                : 0u);
         instance->job_deadline_ms = (uint64_t)nx_driver_now_ms() + (uint64_t)timeout;
         instance->job_stage = NX_JS_STOP_WAIT;
     }
@@ -604,7 +607,7 @@ bool nx_service_instance_stop_step(nx_service_instance *instance)
             return nx_stop_fail(instance, NX_ERR_ILLEGAL_TRANSITION);
         }
         if (nx_stop_kill(instance)) {
-            instance->job_deadline_ms = (uint64_t)nx_driver_now_ms() + NX_DRIVER_KILL_GRACE_MS;
+            instance->job_deadline_ms = (uint64_t)nx_driver_now_ms() + nx_phase_timeout_ms(NX_PHASE_REAP, 0u);
         }
         if (nx_driver_step(instance, NX_PHASE_REAP) != NX_STATUS_OK) {
             return nx_stop_fail(instance, NX_ERR_ILLEGAL_TRANSITION);

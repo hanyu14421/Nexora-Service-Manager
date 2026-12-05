@@ -101,6 +101,12 @@ test_service_driver_deterministic = executable(
   dependencies: [nx_service_dep],
 )
 
+test_phase_policy = executable(
+  'test-phase-policy',
+  'test_phase_policy.c',
+  dependencies: [nx_service_dep],
+)
+
 test_job_identity = executable(
   'test-job-identity',
   ['test_job_identity.c', 'support/fake_runtime.c'],
@@ -233,6 +239,7 @@ test('ipc-lifecycle', test_ipc_lifecycle, timeout: 10)
 test('service-driver', test_service_driver, timeout: 15)
 test('service-driver-deterministic', test_service_driver_deterministic, timeout: 10)
 test('job-identity', test_job_identity, timeout: 10)
+test('phase-policy', test_phase_policy, timeout: 10)
 test('service-stale-recovery', test_service_stale_recovery, timeout: 10)
 test('transition-actions', test_transition_actions, timeout: 10)
 test('hook-ownership', test_hook_ownership, timeout: 10)

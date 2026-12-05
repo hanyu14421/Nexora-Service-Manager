@@ -85,6 +85,7 @@ static void test_rejects(void)
         "[Service]\nType=simple\nType=exec\nExecStart=/bin/true\n",
         "[Service]\nExecStart=/bin/true\nExecStart=/bin/false\n",
         "[Service]\nExecStart=/bin/true\nTimeoutStartSec=999999999999999999999999999999999999999999s\n",
+        "[Service]\nExecStart=/bin/true\nTimeoutReloadSec=61s\n",
     };
     for (size_t i = 0; i < sizeof(bad_cases) / sizeof(bad_cases[0]); ++i) {
         char path[192];
@@ -196,7 +197,8 @@ static void test_service_options_and_environment_file(void)
         "ExecStop=/bin/true\nExecStopPost=/bin/true\nExecReload=/bin/true\n"
         "WorkingDirectory=/tmp\nEnvironment=A=inline C=3\nEnvironmentFile=%s\n"
         "User=root\nGroup=root\nKillMode=process\nKillSignal=SIGUSR1\n"
-        "TimeoutStartSec=3s\nTimeoutStopSec=4s\nRestart=always\nRestartSec=5s\n"
+        "TimeoutStartSec=3s\nTimeoutStopSec=4s\nTimeoutReloadSec=5s\n"
+        "Restart=always\nRestartSec=5s\n"
         "StartLimitBurst=7\nStartLimitIntervalSec=0s\n",
         environment_path);
 
@@ -223,6 +225,7 @@ static void test_service_options_and_environment_file(void)
     NX_CHECK(definition->kill_signal == SIGUSR1);
     NX_CHECK(definition->ready_timeout_ms == 3000);
     NX_CHECK(definition->stop_timeout_ms == 4000);
+    NX_CHECK(definition->reload_timeout_ms == 5000);
     NX_CHECK(definition->restart_policy == NX_RESTART_ALWAYS);
     NX_CHECK(definition->restart_delay_ms == 5000);
     NX_CHECK(definition->start_limit_burst == 7);

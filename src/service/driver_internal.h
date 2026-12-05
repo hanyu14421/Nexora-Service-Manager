@@ -5,10 +5,10 @@
 #include <stdint.h>
 
 #include <nx/instance.h>
+#include <nx/phase_policy.h>
 #include <nx/runtime.h>
 
-#define NX_DRIVER_DEFAULT_EXEC_TIMEOUT_MS 60000
-#define NX_DRIVER_KILL_GRACE_MS 500
+#define NX_DRIVER_KILL_GRACE_MS nx_phase_timeout_ms(NX_PHASE_REAP, 0u)
 #define NX_DRIVER_TERM_GRACE_MS 100
 /* Readiness for Type=simple without TimeoutStartSec: a child that has not yet
  * had a chance to run is not evidence of a successful start. One probe window
@@ -37,6 +37,22 @@ enum {
 
 
 int64_t nx_driver_now_ms(void);
+static inline nx_operation_phase nx_hook_timeout_phase(int stage)
+{
+    switch (stage) {
+    case NX_JS_PRE_HOOK:
+    case NX_JS_POST_HOOK:
+        return NX_PHASE_WAIT_READY;
+    case NX_JS_STOP_HOOK:
+    case NX_JS_STOP_POST:
+        return NX_PHASE_EXEC_STOP;
+    case NX_JS_RELOAD:
+        return NX_PHASE_RELOAD_EXEC;
+    default:
+        return NX_PHASE_EXEC_START;
+    }
+}
+
 nx_status nx_driver_step(nx_service_instance *instance, nx_operation_phase phase);
 nx_status nx_driver_raise(nx_service_instance *instance, nx_service_event event, int32_t code);
 bool nx_driver_group_gone(const nx_service_instance *instance);

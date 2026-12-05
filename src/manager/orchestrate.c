@@ -15,13 +15,12 @@
 #include <nx/control.h>
 #include <nx/graph.h>
 #include <nx/instance.h>
+#include <nx/phase_policy.h>
 #include <nx/runtime.h>
 #include <nx/service.h>
 #include <nx/unit.h>
 
 #include "orchestrate_internal.h"
-
-#define NX_RELOAD_TIMEOUT_MS 30000
 
 uint64_t nx_orch_now_ms(void)
 {
@@ -639,7 +638,10 @@ nx_status nx_manager_reload_unit(nx_manager_control *control, nx_unit *unit)
     }
     nx_spawn_config cfg;
     nx_fill_config(&unit->definition.exec_reload, &unit->definition, &cfg);
-    nx_reload_params params = {&cfg, NX_RELOAD_TIMEOUT_MS};
+    const int configured = unit->definition.reload_timeout_ms;
+    const uint32_t timeout = nx_phase_timeout_ms(
+        NX_PHASE_RELOAD_EXEC, configured > 0 ? (uint32_t)configured : 0u);
+    nx_reload_params params = {&cfg, (int)timeout};
     const nx_status status = nx_service_instance_reload_begin(&unit->instance, &params);
     if (status == NX_STATUS_OK) {
         nx_orch_run_jobs(control);

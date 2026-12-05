@@ -53,6 +53,7 @@ typedef struct {
     char pid_file[NX_UNIT_ARG_MAX];
     int ready_timeout_ms;
     int stop_timeout_ms;
+    int reload_timeout_ms;
     int kill_signal;
     nx_kill_mode kill_mode;
     nx_restart_policy restart_policy;

@@ -50,7 +50,7 @@ Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，
 - **restart 连接语义**：对运行中的被依赖单元发起重启时，依赖它的单元按反向依赖一起停止，并等到该单元进入新一代后才重新启动。
   若该单元已经在一次独立 STOP 中处于 `STOPPING`，迟到的 RESTART 只排该单元自己，先前 STOP 已经停下的依赖者不会自动复活。
 - **环境**：`Environment=KEY=VALUE ...`（最多 32 条）与 `EnvironmentFile=`（最多 4 个，按出现顺序加载、后者覆盖同名键），仅对服务主进程生效。
-- **时长语义**：`TimeoutStartSec` / `TimeoutStopSec` / `RestartSec` / `StartLimitIntervalSec`
+- **时长语义**：`TimeoutStartSec` / `TimeoutStopSec` / `TimeoutReloadSec` / `RestartSec` / `StartLimitIntervalSec`
   接受小数与 `s` 后缀（`0.5`、`2.25s`），`0` 表示"不额外等待/用默认"，内部按毫秒保存。
 - **身份**：`User=` / `Group=` 支持用户名与数字 UID/GID。
 - **原子加载**：目录内任一 `*.service` 非法则整批拒绝，不留下半加载注册表。
@@ -194,6 +194,7 @@ RestartSec=1s
 | | `User` / `Group` | 名称；加载期解析，未知账号拒绝；root 下 `initgroups`+`setgid`+`setuid`，非 root 只能切到自身身份 |
 | | `TimeoutStartSec` | `0..60s`；`0` 表示 simple/exec 不等待就绪，非 0 时等待该窗口确认没有立即退出（超窗仍存活即启动成功） |
 | | `TimeoutStopSec` | `1..60s`，默认 `2s` |
+| | `TimeoutReloadSec` | `0..60s`，默认 `30s`；`0` 采用相位策略表默认值 |
 | | `KillMode` | `control-group`（默认，整组 TERM→KILL）/ `mixed`（主进程 TERM，主进程退出即整组 KILL，组消失才算停止）/ `process`（只处理主进程）/ `none`（不发信号，等进程自行退出） |
 | | `KillSignal` | `TERM`（默认）/ `INT` / `QUIT` / `HUP` / `KILL` / `USR1` / `USR2`，可带 `SIG` 前缀 |
 | | `Restart` | `none` / `on-failure` / `always` |

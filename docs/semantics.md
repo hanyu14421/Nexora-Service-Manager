@@ -143,6 +143,12 @@ Stop：`QUIESCE → EXEC_STOP → SEND_TERM → WAIT_EXIT → SEND_KILL → REAP
 而是先回收仍由该 Unit 持有的句柄；因此这次停止可能跳过 `ExecStop`，但不会覆盖或泄漏
 未回收的子进程。任一钩子启动都必须先确认没有仍活跃的旧句柄。
 
+相位等待由编译期策略表统一解析：`WAIT_READY`、`EXEC_STOP`、`WAIT_EXIT` 默认 60s，
+`RELOAD_EXEC` 默认 30s，均可由 Unit 配置覆盖并受 60s 上限约束；`REAP` 固定 500ms，
+不接受配置。配置为 0 表示采用表内默认值，超过上限会被钳制到上限。新增
+`TimeoutReloadSec` 专门约束 `ExecReload`，不再借用启动或停止超时。该表由 Manager
+启动自检和 `test-phase-policy` 同时校验。
+
 不适用阶段按 Type 跳过，但进入/退出条件固定：
 
 - `simple/exec`：进程创建成功即候选就绪；只做最多 100ms（且不超过 `TimeoutStartSec`）的
