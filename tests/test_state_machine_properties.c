@@ -27,7 +27,7 @@ static void test_generated_event_sequences_preserve_contracts(void)
             const uint64_t bits = next_random(&random);
             const nx_service_event event =
                 (nx_service_event)(bits % (NX_EVENT_COUNT + 4));
-            const int32_t error_code = (int32_t)((bits >> 32) & INT32_MAX) + 1;
+            const int32_t error_code = (int32_t)(((bits >> 32) % INT32_MAX) + 1);
             const nx_service before = service;
             nx_service probe = before;
             nx_service replay = before;
