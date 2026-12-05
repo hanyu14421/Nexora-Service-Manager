@@ -5,6 +5,8 @@
 
 #include <nx/instance.h>
 
+#include "../src/service/driver_internal.h"
+
 #include "support/fake_runtime.h"
 #include "test_util.h"
 
@@ -92,5 +94,11 @@ int main(void)
     NX_CHECK(nx_service_instance_stop_begin(&instance, &stop) == NX_STATUS_OK);
     NX_CHECK(drive_stop(&instance));
     NX_CHECK(instance.job_id > reload_job);
+
+    instance.job_counter = UINT64_MAX - 1;
+    NX_CHECK(nx_driver_job_bind(&instance));
+    NX_CHECK(instance.job_id == UINT64_MAX);
+    NX_CHECK(!nx_driver_job_bind(&instance));
+    NX_CHECK(instance.job_id == UINT64_MAX);
     return nx_test_result();
 }

@@ -10,6 +10,7 @@
 #include <nx/version.h>
 
 #include "clock.h"
+#include "request_id.h"
 
 #define NX_CTL_EXIT_OK 0
 #define NX_CTL_EXIT_FAILURE 1
@@ -120,17 +121,7 @@ static bool nx_parse_op(const char *command, nx_ipc_op *op)
     return true;
 }
 
-static uint64_t nx_request_sequence;
-
-static uint64_t nx_next_request_id(void)
-{
-    nx_request_sequence++;
-    if (nx_request_sequence == 0) {
-        nx_request_sequence = 1;
-    }
-    const uint64_t id = ((uint64_t)(uint32_t)getpid() << 32u) | nx_request_sequence;
-    return id != 0 ? id : 1;
-}
+static uint32_t nx_request_sequence;
 
 static int nx_clock_failure(void)
 {
@@ -239,8 +230,10 @@ static int nx_call(const char *socket_path, const nx_ipc_request *request, int t
 {
     memset(response, 0, sizeof *response);
     nx_ipc_request tagged = *request;
-    if (tagged.request_id == 0) {
-        tagged.request_id = nx_next_request_id();
+    if (tagged.request_id == 0 &&
+        !nx_ctl_request_id_next(&nx_request_sequence, &tagged.request_id)) {
+        fputs("nx-ctl: request id space exhausted\n", stderr);
+        return NX_CTL_EXIT_FAILURE;
     }
     const nx_ipc_code status = nx_ipc_client_call(socket_path, &tagged, response, timeout_ms);
     if (status != NX_IPC_OK) {
@@ -300,7 +293,8 @@ int main(int argc, char **argv)
     while (index < argc && argv[index][0] == '-') {
         const char *arg = argv[index];
         if (strcmp(arg, "--version") == 0) {
-            printf("nx-ctl %s (%s)\n", nx_version_string(), nx_build_type_string());
+            printf("nx-ctl %s (%s, abi=%s)\n", nx_version_string(), nx_build_type_string(),
+               nx_abi_version_string());
             return NX_CTL_EXIT_OK;
         }
         if (strcmp(arg, "--help") == 0) {

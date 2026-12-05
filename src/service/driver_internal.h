@@ -58,7 +58,7 @@ nx_status nx_driver_raise(nx_service_instance *instance, nx_service_event event,
 bool nx_driver_group_gone(const nx_service_instance *instance);
 bool nx_driver_alive(const nx_service_instance *instance);
 bool nx_driver_generation_current(nx_service_instance *instance, uint64_t generation);
-void nx_driver_job_bind(nx_service_instance *instance);
+[[nodiscard]] bool nx_driver_job_bind(nx_service_instance *instance);
 bool nx_driver_job_drop_if_stale(nx_service_instance *instance);
 void nx_driver_poll_main(nx_service_instance *instance);
 nx_status nx_driver_hook_begin(nx_service_instance *instance, const nx_spawn_config *hook,

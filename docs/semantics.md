@@ -82,7 +82,9 @@ STOP_COMPLETED 清失败信息与 `cleanup_pending`；失败事件写
   当前 START/RELOAD 的完成证据，而是以 `NX_ERR_STALE_GENERATION` 失败并交给清理回收。计数值到达
   `UINT64_MAX` 时拒绝开启新 START/STOP 操作（不会回绕到 0 让旧代次重新匹配）。
 - 每个 job 边同时记录自己的 `job_generation` 与单调 `job_id`。`job_generation` 是代次栅栏，
-  `job_id` 是可观测的作业标识；RELOAD 故意复用代次时，`job_id` 仍能区分前后两次作业。START/STOP/RELOAD 的每一步在发布任何事件前都先核对
+  `job_id` 是可观测的作业标识；RELOAD 故意复用代次时，`job_id` 仍能区分前后两次作业。
+  `job_counter` 到 `UINT64_MAX` 时不再递增或复用旧 ID；新的 START/STOP/RELOAD 在产生副作用前
+  拒绝，已启动操作内的后续绑定失败也不得发布重复 ID。START/STOP/RELOAD 的每一步在发布任何事件前都先核对
   它是否等于当前 operation 代次；不相等说明这是旧操作遗留的异步完成，直接丢弃该 job 边（不改变
   service、不推进新 operation），因此迟到的退出/钩子/job 完成不会把新代次误推成 `RUNNING` 或
   `STOPPED`。
@@ -339,8 +341,9 @@ notify socket 会在 reset 成功后关闭。`reset-failed` 同时清空排队�
 - 客户端断开或请求超时只影响该次等待，不取消已在 Manager 内运行的转换；操作结果以最终
   状态为准。`nx-ctl` 读取单调时钟失败时以退出码 1 明确报错，不会把失败读成 0 然后伪造
   一个已到期的 deadline。
-- IPC 请求可选携带 `id=<uint64>`；Manager 在响应中原样回显，设置 `NX_IPC_TRACE=1` 时
-  记录 `id/op/unit/code`。请求 ID 只用于关联一次交互，不进入状态机，也不改变任何转换；
+- IPC 请求可选携带 `id=<uint64>`；Manager 在响应中原样回显，设置 **精确值**
+  `NX_IPC_TRACE=1` 时才记录 `id/op/unit/code`（`0`、`yes` 等不开启）。CLI 的 ID 由高
+  32 位 PID 与低 32 位进程内序列组成；序列耗尽后拒绝生成新 ID，不会让序列侵入 PID 位。请求 ID 只用于关联一次交互，不进入状态机，也不改变任何转换；
   旧的四字段帧仍然接受。尚无转换历史与持久化操作审计。正式测试套件维护在仓库的 `tests/`
   目录；Fuzzing 在当前功能与确定性测试契约继续完善后再推进。
 - 开机启动清单由 Manager 在启动时逐个登记启动意图，事件循环随后推进。

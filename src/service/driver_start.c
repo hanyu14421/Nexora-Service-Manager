@@ -13,17 +13,21 @@
 
 #include "driver_internal.h"
 
-void nx_driver_job_bind(nx_service_instance *instance)
+bool nx_driver_job_bind(nx_service_instance *instance)
 {
-    if (instance->job_counter != UINT64_MAX) {
-        instance->job_counter++;
+    if (instance->job_counter == UINT64_MAX) {
+        /* Do not publish a duplicate ID: exhaustion must surface as a refusal,
+         * not as a silently reused correlation token. */
+        return false;
     }
+    instance->job_counter++;
     instance->job_id = instance->job_counter;
     instance->job_generation = instance->operation.generation;
     /* A new job edge starts with a clean result. In particular this clears a
      * stale-generation marker left by the previous operation's fence. */
     instance->job_status = NX_STATUS_OK;
     instance->job_code = 0;
+    return true;
 }
 
 bool nx_driver_job_drop_if_stale(nx_service_instance *instance)
@@ -68,7 +72,11 @@ static nx_status nx_launch_start(nx_service_instance *instance)
     }
 
     int32_t child_errno = 0;
-    nx_driver_job_bind(instance);
+    if (!nx_driver_job_bind(instance)) {
+        (void)nx_operation_fail(&instance->operation);
+        (void)nx_service_apply(instance->service, NX_EVENT_START_FAILED, 0);
+        return nx_driver_operation_finish(instance, NX_ERR_ILLEGAL_TRANSITION, 0);
+    }
     status = nx_runtime_spawn(instance->start_params.exec_start,
                               instance->operation.generation, &instance->process, &child_errno);
     if (status != NX_STATUS_OK) {
@@ -142,7 +150,7 @@ static bool nx_start_fail(nx_service_instance *instance, nx_service_event event,
         } else {
             (void)nx_runtime_signal(&instance->process, SIGTERM);
         }
-        nx_driver_job_bind(instance);
+        (void)nx_driver_job_bind(instance);
         instance->job_deadline_ms = (uint64_t)nx_driver_now_ms() + NX_DRIVER_TERM_GRACE_MS;
         instance->job_stage = NX_JS_CLEANUP;
         instance->job_status = status;
@@ -159,11 +167,15 @@ static bool nx_start_complete_ok(nx_service_instance *instance)
 {
     if (instance->start_params.type == NX_SVC_TYPE_ONESHOT &&
         !instance->start_params.remain_after_exit) {
-        nx_status begin = nx_operation_begin(&instance->operation, NX_OP_KIND_STOP,
-                                             &instance->generation_counter);
-        if (begin == NX_STATUS_OK) {
-            nx_driver_job_bind(instance);
+        nx_status begin = NX_ERR_ILLEGAL_TRANSITION;
+        if (instance->job_counter != UINT64_MAX) {
+            begin = nx_operation_begin(&instance->operation, NX_OP_KIND_STOP,
+                                       &instance->generation_counter);
+        }
+        if (begin == NX_STATUS_OK && nx_driver_job_bind(instance)) {
             begin = nx_driver_raise(instance, NX_EVENT_STOP_REQUESTED, 0);
+        } else if (begin == NX_STATUS_OK) {
+            begin = NX_ERR_ILLEGAL_TRANSITION;
         }
         if (begin == NX_STATUS_OK) {
             begin = nx_driver_step(instance, NX_PHASE_EXEC_STOP);
@@ -250,6 +262,9 @@ nx_status nx_service_instance_start_begin(nx_service_instance *instance,
         params->exec_start_pre_count > NX_UNIT_EXEC_PRE_MAX ||
         (params->exec_start_pre_count > 0 && params->exec_start_pre == nullptr)) {
         return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (instance->job_counter == UINT64_MAX) {
+        return NX_ERR_ILLEGAL_TRANSITION;
     }
 
     nx_status status = nx_operation_begin(&instance->operation, NX_OP_KIND_START,
@@ -532,7 +547,8 @@ nx_status nx_service_instance_reload_begin(nx_service_instance *instance,
     }
     if (instance->hook_active ||
         nx_service_instance_job_pending(instance) ||
-        !nx_operation_is_terminal(&instance->operation)) {
+        !nx_operation_is_terminal(&instance->operation) ||
+        instance->job_counter == UINT64_MAX) {
         return NX_ERR_ILLEGAL_TRANSITION;
     }
     const nx_status begin = nx_operation_begin(&instance->operation, NX_OP_KIND_RELOAD,

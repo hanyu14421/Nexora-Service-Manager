@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <nx/ipc.h>
@@ -166,6 +167,12 @@ static bool nx_field_framing_ok(const char *value, size_t cap)
         }
     }
     return true;
+}
+
+bool nx_ipc_trace_enabled(void)
+{
+    const char *value = getenv("NX_IPC_TRACE");
+    return value != nullptr && strcmp(value, "1") == 0;
 }
 
 int nx_ipc_format_request(const nx_ipc_request *req, char *out, size_t cap)

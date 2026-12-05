@@ -43,7 +43,8 @@ static void print_usage(FILE *out)
 
 static void print_version(void)
 {
-    printf("nx-manager %s (%s)\n", nx_version_string(), nx_build_type_string());
+    printf("nx-manager %s (%s, abi=%s)\n", nx_version_string(), nx_build_type_string(),
+               nx_abi_version_string());
 }
 
 static int nx_run_server(nx_manager_control *control)

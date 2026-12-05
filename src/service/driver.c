@@ -133,6 +133,7 @@ nx_status nx_driver_hook_begin(nx_service_instance *instance, const nx_spawn_con
         instance->job_code = 0;
         return NX_ERR_ILLEGAL_TRANSITION;
     }
+    if (instance->job_counter == UINT64_MAX) return NX_ERR_ILLEGAL_TRANSITION;
     int32_t child_errno = 0;
     const nx_status status = nx_runtime_spawn(hook, instance->operation.generation, &instance->hook,
                                              &child_errno);
@@ -141,9 +142,8 @@ nx_status nx_driver_hook_begin(nx_service_instance *instance, const nx_spawn_con
         return status;
     }
     instance->hook_active = true;
-    nx_driver_job_bind(instance);
-    const uint32_t limit = nx_phase_timeout_ms(nx_hook_timeout_phase(stage),
-                                              timeout_ms > 0 ? (uint32_t)timeout_ms : 0u);
+    (void)nx_driver_job_bind(instance);
+    const uint32_t limit = nx_phase_timeout_ms(nx_hook_timeout_phase(stage), timeout_ms > 0 ? (uint32_t)timeout_ms : 0u);
     instance->job_deadline_ms = (uint64_t)nx_driver_now_ms() + (uint64_t)limit;
     instance->job_stage = stage;
     return NX_STATUS_OK;
@@ -459,7 +459,7 @@ nx_status nx_service_instance_stop_begin(nx_service_instance *instance,
         return NX_ERR_ILLEGAL_TRANSITION;
     }
     const bool request_recorded = state == NX_SERVICE_STOPPING;
-
+    if (instance->job_counter == UINT64_MAX) return NX_ERR_ILLEGAL_TRANSITION;
     /* Allocate the operation before touching the cancel path: a rejected
      * generation must leave the existing hook and operation untouched. */
     nx_status status = nx_operation_begin(&instance->operation, NX_OP_KIND_STOP,
@@ -467,7 +467,7 @@ nx_status nx_service_instance_stop_begin(nx_service_instance *instance,
     if (status != NX_STATUS_OK) {
         return status;
     }
-    nx_driver_job_bind(instance);
+    (void)nx_driver_job_bind(instance);
     nx_hook_cancel(instance, true);
     if (instance->hook_active) {
         /* The old START hook did not confirm its reap in the short stop

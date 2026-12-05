@@ -6,7 +6,7 @@
 设计基线见 [Issue #1](https://github.com/hanyu14421/Nexora-Service-Manager/issues/1)：
 Service 语义对齐 systemd，五态生命周期取自 Dinit-inspired 方案，控制面为 `nx-ctl`。
 实现与缺陷记录见 [Issue #2](https://github.com/hanyu14421/Nexora-Service-Manager/issues/2)。
-当前实现的完整生命周期契约见 [`docs/semantics.md`](docs/semantics.md)。
+当前实现的完整生命周期契约见 [`docs/semantics.md`](docs/semantics.md)，公共结构 ABI 策略见 [`docs/abi.md`](docs/abi.md)。
 
 > 当前是可运行的实现，不是生产级 PID 1。已实现能力与未实现清单都写在下面。
 > 仓库带有确定性单元测试与 IPC 集成测试，PR CI 覆盖 Ubuntu 24.04 双架构，以及 Ubuntu / Alpine / Chimera / Arch 多发行版矩阵；合并到 `main` 不重复触发。

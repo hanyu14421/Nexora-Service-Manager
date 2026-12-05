@@ -10,6 +10,12 @@ test_state_machine_properties = executable(
   dependencies: [nx_service_dep],
 )
 
+test_ctl_request_id = executable(
+  'test-ctl-request-id',
+  ['test_ctl_request_id.c', '../src/ctl/request_id.c'],
+  dependencies: [],
+)
+
 test_ctl_clock = executable(
   'test-ctl-clock',
   ['test_ctl_clock.c', '../src/ctl/clock.c'],
@@ -50,7 +56,7 @@ test_graph_contracts = executable(
 test_public_abi = executable(
   'test-public-abi',
   'test_public_abi.cpp',
-  dependencies: [nx_service_dep, nx_units_dep, nx_runtime_dep, nx_ipc_dep],
+  dependencies: [nx_common_dep, nx_service_dep, nx_units_dep, nx_runtime_dep, nx_ipc_dep],
 )
 
 test_runtime_process = executable(
@@ -218,6 +224,7 @@ test_registry_shape_contracts = executable(
 
 test('state-machine', test_state_machine)
 test('ctl-clock', test_ctl_clock)
+test('ctl-request-id', test_ctl_request_id)
 test('state-machine-properties', test_state_machine_properties, timeout: 15)
 test('ipc-protocol', test_ipc_protocol)
 test('unit-parser', test_unit_parser)

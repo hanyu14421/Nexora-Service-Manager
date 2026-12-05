@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <nx/ipc.h>
@@ -178,6 +179,19 @@ static void test_request_response_correlation_ids(void)
     NX_CHECK_STR(parsed_response.payload, "state=RUNNING");
 }
 
+static void test_trace_flag_requires_exact_one(void)
+{
+    NX_CHECK(!nx_ipc_trace_enabled());
+    NX_CHECK(setenv("NX_IPC_TRACE", "0", 1) == 0);
+    NX_CHECK(!nx_ipc_trace_enabled());
+    NX_CHECK(setenv("NX_IPC_TRACE", "yes", 1) == 0);
+    NX_CHECK(!nx_ipc_trace_enabled());
+    NX_CHECK(setenv("NX_IPC_TRACE", "1", 1) == 0);
+    NX_CHECK(nx_ipc_trace_enabled());
+    NX_CHECK(unsetenv("NX_IPC_TRACE") == 0);
+    NX_CHECK(!nx_ipc_trace_enabled());
+}
+
 static void test_response_rejects(void)
 {
     nx_ipc_response parsed;
@@ -253,6 +267,7 @@ int main(void)
     test_request_failure_is_atomic();
     test_response_roundtrip();
     test_request_response_correlation_ids();
+    test_trace_flag_requires_exact_one();
     test_response_rejects();
     test_response_rejects_truncation_and_trailing_frames();
     test_names();

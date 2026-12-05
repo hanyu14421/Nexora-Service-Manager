@@ -223,7 +223,7 @@ static void nx_handle_frame(int fd, const char *line, size_t length, nx_ipc_hand
 
     nx_ipc_response response = handler(&request, context);
     response.request_id = request.request_id;
-    if (request.request_id != 0 && getenv("NX_IPC_TRACE") != nullptr) {
+    if (request.request_id != 0 && nx_ipc_trace_enabled()) {
         (void)fprintf(stderr, "nx-manager: ipc id=%llu op=%s unit=%s code=%d\n",
                       (unsigned long long)request.request_id,
                       nx_ipc_op_name(request.op),

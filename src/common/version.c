@@ -24,3 +24,8 @@ const char *nx_build_type_string(void)
 {
     return nx_build_type;
 }
+
+const char *nx_abi_version_string(void)
+{
+    return "1";
+}

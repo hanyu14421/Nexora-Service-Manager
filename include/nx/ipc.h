@@ -67,6 +67,9 @@ typedef struct {
     uint64_t request_id;
 } nx_ipc_response;
 
+/* Strict opt-in: only the exact value "1" enables trace logging. */
+[[nodiscard]] bool nx_ipc_trace_enabled(void);
+
 int nx_ipc_format_request(const nx_ipc_request *req, char *out, size_t cap);
 nx_ipc_code nx_ipc_parse_request(const char *line, size_t length, nx_ipc_request *out);
 
