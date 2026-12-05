@@ -168,7 +168,7 @@ static void test_before_dependency_count_is_bounded(void)
 
 static void test_dependency_validation_rejects_unknown_and_self(void)
 {
-    static const char *const keys[] = {"Requires", "Wants", "Before", "After"};
+    static const char *const keys[] = {"Requires", "Wants", "Before", "After", "PartOf"};
     for (size_t i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
         nx_unit_registry registry;
         nx_unit_registry_init(&registry);
@@ -184,6 +184,9 @@ static void test_dependency_validation_rejects_unknown_and_self(void)
         } else if (strcmp(keys[i], "Wants") == 0) {
             (void)snprintf(unit->definition.wants[0], NX_UNIT_NAME_MAX, "missing");
             unit->definition.wants_count = 1;
+        } else if (strcmp(keys[i], "PartOf") == 0) {
+            (void)snprintf(unit->definition.part_of[0], NX_UNIT_NAME_MAX, "missing");
+            unit->definition.part_of_count = 1;
         } else if (strcmp(keys[i], "Before") == 0) {
             (void)snprintf(unit->definition.before[0], NX_UNIT_NAME_MAX, "missing");
             unit->definition.before_count = 1;

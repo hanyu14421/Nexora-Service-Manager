@@ -85,6 +85,9 @@ typedef struct {
 
     /* Append-only ABI extension: reload budget for ExecReload. */
     int reload_timeout_ms;
+    /* PartOf: stop/restart propagation only; it never starts this unit. */
+    char part_of[NX_UNIT_DEPS_MAX][NX_UNIT_NAME_MAX];
+    int part_of_count;
 } nx_unit_definition;
 
 typedef struct {

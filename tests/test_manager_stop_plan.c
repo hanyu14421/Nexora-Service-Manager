@@ -32,12 +32,50 @@ static void add_unit(nx_manager_control *control, const char *name)
     NX_CHECK(status == NX_STATUS_OK);
 }
 
+static void part_of_unit(nx_unit *dependent, const char *parent)
+{
+    NX_CHECK(dependent->definition.part_of_count < NX_UNIT_DEPS_MAX);
+    (void)snprintf(dependent->definition.part_of[0],
+                   sizeof dependent->definition.part_of[0], "%s", parent);
+    dependent->definition.part_of_count = 1;
+}
+
 static void require_unit(nx_unit *dependent, const char *dependency)
 {
     NX_CHECK(dependent->definition.requires_count < NX_UNIT_DEPS_MAX);
     (void)snprintf(dependent->definition.requires_names[0],
                    sizeof dependent->definition.requires_names[0], "%s", dependency);
     dependent->definition.requires_count = 1;
+}
+
+static void test_part_of_propagates_stop_and_restart(void)
+{
+    nx_manager_control control;
+    nx_manager_control_init(&control);
+    add_unit(&control, "part-parent");
+    add_unit(&control, "part-child");
+    nx_unit *parent = nx_unit_find(&control.registry, "part-parent");
+    nx_unit *child = nx_unit_find(&control.registry, "part-child");
+    NX_CHECK(parent != nullptr);
+    NX_CHECK(child != nullptr);
+    part_of_unit(child, "part-parent");
+    parent->service.current = NX_SERVICE_RUNNING;
+    parent->service.desired = NX_DESIRED_RUNNING;
+    child->service.current = NX_SERVICE_RUNNING;
+    child->service.desired = NX_DESIRED_RUNNING;
+
+    NX_CHECK(nx_manager_stop_unit(&control, parent) == NX_STATUS_OK);
+    NX_CHECK(child->service.current == NX_SERVICE_STOPPING ||
+             child->instance.operation.kind == NX_OP_KIND_STOP);
+    NX_CHECK(!child->restart_intent);
+
+    /* Reset intents and prove a restart reaches the PartOf dependent too. */
+    child->stop_intent = false;
+    child->service.current = NX_SERVICE_RUNNING;
+    parent->stop_intent = false;
+    parent->service.current = NX_SERVICE_RUNNING;
+    NX_CHECK(nx_manager_restart_unit(&control, parent) == NX_STATUS_OK);
+    NX_CHECK(child->restart_intent);
 }
 
 /* A graph-valid chain can exceed the stop planner's depth bound. Planning must
@@ -127,6 +165,7 @@ static void test_over_depth_closure_is_rejected_atomically(void)
 
 int main(void)
 {
+    test_part_of_propagates_stop_and_restart();
     test_over_depth_closure_is_rejected_atomically();
     return nx_test_result();
 }

@@ -2,7 +2,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-
 #include <nx/activation.h>
 #include <nx/capability.h>
 #include <nx/control.h>
@@ -110,7 +109,6 @@ void nx_manager_activation_drain(nx_manager_control *control)
         }
     }
 }
-
 
 nx_status nx_manager_load_units(nx_manager_control *control, const char *path,
                                 char *error, size_t error_cap)
@@ -401,8 +399,10 @@ static nx_status nx_dependency_payload(nx_unit *unit, char *payload, size_t cap,
     nx_unit_definition *definition = &unit->definition;
     if (nx_dependency_group(definition->requires_names, definition->requires_count, "requires",
                             payload, cap, used) != NX_STATUS_OK ||
-        nx_dependency_group(definition->wants, definition->wants_count, "wants", payload, cap,
-                            used) != NX_STATUS_OK ||
+        nx_dependency_group(definition->wants, definition->wants_count, "wants", payload, cap, used) !=
+            NX_STATUS_OK ||
+        nx_dependency_group(definition->part_of, definition->part_of_count, "part-of", payload,
+                            cap, used) != NX_STATUS_OK ||
         nx_dependency_group(definition->after, definition->after_count, "after", payload, cap,
                             used) != NX_STATUS_OK ||
         nx_dependency_group(definition->before, definition->before_count, "before", payload,

@@ -134,6 +134,9 @@ nx_status nx_unit_parse_service_file(nx_unit_registry *registry, const char *pat
             } else if (strcmp(line, "Wants") == 0) {
                 status = nx_service_file_add_dep(definition.wants, &definition.wants_count, value,
                                     detail, sizeof detail);
+            } else if (strcmp(line, "PartOf") == 0) {
+                status = nx_service_file_add_dep(definition.part_of, &definition.part_of_count,
+                                    value, detail, sizeof detail);
             } else {
                 (void)snprintf(detail, sizeof detail, "unsupported [Unit] key: %s", line);
                 status = NX_ERR_INVALID_ARGUMENT;

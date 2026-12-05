@@ -17,8 +17,8 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-graph-adversarial` | Maximum ready-queue occupancy, dense maximum-size DAG edge insertion, registry capacity rejection, and invalid dependency-count bounds with output atomicity |
 | `test-graph-contracts` | Zero-capacity validation diagnostics, malformed external Root dependency counts, cycle-failure output atomicity, and deduplication of equivalent Requires/Wants/Before/After ordering edges |
 | `test-public-abi` | C++ inclusion and linking against the public C API headers; explicit `NX_ABI_VERSION`, append-only field offsets, and ABI version string |
-| `test-unit-parser` | Service-file parsing, CRLF/blank lines, service types, EnvironmentFile precedence, `TimeoutStartSec`/`TimeoutStopSec`/`TimeoutReloadSec`, command bounds, malformed/empty files, and atomic directory loading |
-| `test-registry` | Definition validation, owned-pointer rebinding, duplicate rejection, dependency validation, and atomic merge |
+| `test-unit-parser` | Service-file parsing, CRLF/blank lines, service types, `PartOf`, EnvironmentFile precedence, `TimeoutStartSec`/`TimeoutStopSec`/`TimeoutReloadSec`, command bounds, malformed/empty files, and atomic directory loading |
+| `test-registry` | Definition validation, owned-pointer rebinding, duplicate rejection, dependency/PartOf validation, and atomic merge |
 | `test-registry-contracts` | Duplicate definitions inside a merge source must be rejected before destination mutation; exact-capacity merge must preserve every Unit |
 | `test-registry-shape-contracts` | Reject oversized command argument counts, unterminated fixed-size dependency names, malformed dependency counts before traversal, and malformed merge destinations without mutation |
 | `test-ipc-protocol` | Request/response framing, optional request-ID roundtrip and echo, embedded-NUL rejection, numeric overflow, token validation, length bounds, unit-required operation validation (including reload), malformed frames, request-parser failure atomicity, response payload/message truncation rejection, and single-frame tail validation |

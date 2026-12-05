@@ -8,7 +8,7 @@
 #include <nx/unit.h>
 #include <nx/version.h>
 
-static_assert(NX_ABI_VERSION == 3, "bump NX_ABI_VERSION when public layout changes");
+static_assert(NX_ABI_VERSION == 4, "bump NX_ABI_VERSION when public layout changes");
 static_assert(offsetof(nx_manager_control, activations) > offsetof(nx_manager_control, shutdown_unresolved),
               "manager scheduler fields must follow the registry");
 static_assert(offsetof(nx_manager_control, operations) > offsetof(nx_manager_control, activations),
@@ -24,10 +24,12 @@ static_assert(offsetof(nx_service_instance, job_id) > offsetof(nx_service_instan
               "new instance fields must be appended");
 static_assert(offsetof(nx_unit_definition, reload_timeout_ms) > offsetof(nx_unit_definition, wants_count),
               "new unit fields must be appended");
+static_assert(offsetof(nx_unit_definition, part_of) > offsetof(nx_unit_definition, reload_timeout_ms),
+              "PartOf fields must be appended after the reload budget");
 
 int main()
 {
-    if (strcmp(nx_abi_version_string(), "3") != 0) {
+    if (strcmp(nx_abi_version_string(), "4") != 0) {
         return 1;
     }
     nx_service service{};

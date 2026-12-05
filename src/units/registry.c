@@ -424,6 +424,18 @@ nx_status nx_unit_registry_validate_deps(nx_unit_registry *registry,
                 return NX_ERR_INVALID_ARGUMENT;
             }
         }
+        for (int d = 0; d < definition->part_of_count; ++d) {
+            const char *dep = definition->part_of[d];
+            if (strcmp(dep, definition->name) == 0) {
+                (void)snprintf(error, error_cap, "%s: PartOf self-reference", definition->name);
+                return NX_ERR_INVALID_ARGUMENT;
+            }
+            if (nx_unit_find(registry, dep) == nullptr) {
+                (void)snprintf(error, error_cap, "%s: PartOf unknown unit: %s",
+                               definition->name, dep);
+                return NX_ERR_INVALID_ARGUMENT;
+            }
+        }
         for (int d = 0; d < definition->before_count; ++d) {
             if (nx_unit_find(registry, definition->before[d]) == nullptr) {
                 (void)snprintf(error, error_cap, "%s: Before unknown unit: %s",

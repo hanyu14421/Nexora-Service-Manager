@@ -160,14 +160,18 @@ static nx_status nx_build_stop_plan_node(nx_manager_control *control, nx_unit *u
         if (!nx_orch_dep_active(other) && (plan->reconnect || !pending)) {
             continue;
         }
-        for (int r = 0; r < other->definition.requires_count; ++r) {
-            if (strcmp(other->definition.requires_names[r], unit->definition.name) == 0) {
-                const nx_status status =
-                    nx_build_stop_plan_node(control, other, depth + 1, unit, plan);
-                if (status != NX_STATUS_OK) {
-                    return status;
-                }
-                break;
+        bool depends = false;
+        for (int r = 0; r < other->definition.requires_count && !depends; ++r) {
+            depends = strcmp(other->definition.requires_names[r], unit->definition.name) == 0;
+        }
+        for (int p = 0; p < other->definition.part_of_count && !depends; ++p) {
+            depends = strcmp(other->definition.part_of[p], unit->definition.name) == 0;
+        }
+        if (depends) {
+            const nx_status status =
+                nx_build_stop_plan_node(control, other, depth + 1, unit, plan);
+            if (status != NX_STATUS_OK) {
+                return status;
             }
         }
     }

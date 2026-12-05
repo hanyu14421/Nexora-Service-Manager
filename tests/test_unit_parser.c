@@ -34,6 +34,7 @@ static void test_valid_service(void)
         "Description=Worker\n"
         "Requires=base\n"
         "Wants=metrics\n"
+        "PartOf=base\n"
         "After=base\n"
         "Before=guard\n"
         "\n"
@@ -64,6 +65,8 @@ static void test_valid_service(void)
     NX_CHECK(def->requires_count == 1);
     NX_CHECK_STR(def->requires_names[0], "base");
     NX_CHECK(def->wants_count == 1);
+    NX_CHECK(def->part_of_count == 1);
+    NX_CHECK_STR(def->part_of[0], "base");
     NX_CHECK(def->after_count == 1);
     NX_CHECK(def->before_count == 1);
     NX_CHECK(def->kill_mode == NX_KILL_MIXED);
