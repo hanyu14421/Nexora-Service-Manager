@@ -273,7 +273,9 @@ This suite borrows testing *techniques*, not implementation assumptions:
   externally observable lifecycle contracts; make each asynchronous race depend on explicit
   marker barriers and bounded polling, never a guessed sleep.
 
-The `stale-pre-generation` scenario adds the matching pre-hook boundary: it keeps a real `ExecStartPre` child blocked, cancels it through STOP, queues a fresh START behind a real `ExecStopPost` barrier, and verifies that the old Hook is gone before the new generation executes its own pre-hook and main process. This is black-box evidence for the pre-hook ownership handoff; it does not inject an arbitrary completion after a newer generation has already begun.\n\nThe expanded `start-post-cancel` scenario exercises a real blocked `ExecStartPost`,
+The `stale-pre-generation` scenario adds the matching pre-hook boundary: it keeps a real `ExecStartPre` child blocked, cancels it through STOP, queues a fresh START behind a real `ExecStopPost` barrier, and verifies that the old Hook is gone before the new generation executes its own pre-hook and main process. This is black-box evidence for the pre-hook ownership handoff; it does not inject an arbitrary completion after a newer generation has already begun.
+
+The expanded `start-post-cancel` scenario exercises a real blocked `ExecStartPost`,
 a STOP operation parked in a real `ExecStopPost`, and a new START accepted while STOPPING.
 It verifies that the old START Hook is reaped, the stop Hook remains owned while blocked, IPC
 remains responsive, the queued START runs only after cleanup, and its generation advances

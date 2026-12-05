@@ -11,8 +11,9 @@
 - **期望状态（Desired State）**：`STOPPED / RUNNING`，表达调度意图，不等于事实。
 - **操作（Operation）与相位（Phase）**：控制面请求是 `START / STOP / RESTART / RELOAD`，
   内部实际执行的 operation kind 只有 `START / STOP / RELOAD`（`RESTART` 拆成 STOP 子操作后
-  再执行 START 子操作，`NX_OP_KIND_RESTART` 不会被 `nx_operation_begin` 接受）；相位从
-  `VALIDATE … STOP_COMPLETE`，只描述当前操作进度，不参与主状态判定。
+  再执行 START 子操作，`NX_OP_KIND_RESTART` 不会被 `nx_operation_begin` 接受）；START/STOP
+  相位从 `VALIDATE … STOP_COMPLETE`，RELOAD 使用独立的 `VALIDATE → RELOAD_EXEC →
+  RELOAD_COMPLETE`，不复用启动相位。相位只描述当前操作进度，不参与主状态判定。
 
 对外展示的 `active= / sub= / result=` 是派生视图，不是第二套状态。派生规则见第 6 节。
 
@@ -286,7 +287,9 @@ Unit 状态行的 `degraded=` 记录具体原因：`cgroup-off`（无 v2 或根�
 ## 9. ExecReload 与配置重载
 
 `reload` 是异步作业：为 RUNNING 的 Unit 启动 `ExecReload`，不新建代次、不改变
-`STOPPED/STARTING/RUNNING/STOPPING/FAILED` 状态，失败也留在 `RUNNING`。状态行给出
+`STOPPED/STARTING/RUNNING/STOPPING/FAILED` 状态，失败也留在 `RUNNING`。它使用
+`VALIDATE → RELOAD_EXEC → RELOAD_COMPLETE` 的独立 operation 相位，成功后以
+`RELOAD_COMPLETE` 终结，避免把一次配置重载展示成 `START_COMPLETE`。状态行给出
 `pending=reload`、`reload=running|ok|failed|none`，`nx-ctl reload` 轮询到作业结束并据此返回
 0/1。作业期间拒绝同一 Unit 的 START/STOP/RESTART，避免和主进程变更交错。
 

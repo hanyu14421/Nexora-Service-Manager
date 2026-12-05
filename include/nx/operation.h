@@ -36,6 +36,8 @@ typedef enum {
     NX_PHASE_REAP,
     NX_PHASE_RELEASE,
     NX_PHASE_STOP_COMPLETE,
+    NX_PHASE_RELOAD_EXEC,
+    NX_PHASE_RELOAD_COMPLETE,
     NX_PHASE_FAILED
 } nx_operation_phase;
 

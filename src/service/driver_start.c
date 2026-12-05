@@ -533,7 +533,7 @@ nx_status nx_service_instance_reload_begin(nx_service_instance *instance,
     }
     instance->reload_params = *params;
     instance->reload_result = 1;
-    if (nx_driver_step(instance, NX_PHASE_EXEC_START) != NX_STATUS_OK) {
+    if (nx_driver_step(instance, NX_PHASE_RELOAD_EXEC) != NX_STATUS_OK) {
         instance->reload_result = 3;
         return NX_ERR_ILLEGAL_TRANSITION;
     }
@@ -616,7 +616,7 @@ bool nx_service_instance_reload_step(nx_service_instance *instance)
         instance->reload_result = 3;
         return true;
     }
-    const nx_status advanced = nx_driver_step(instance, NX_PHASE_START_COMPLETE);
+    const nx_status advanced = nx_driver_step(instance, NX_PHASE_RELOAD_COMPLETE);
     instance->reload_result = advanced == NX_STATUS_OK ? 2 : 3;
     return true;
 }

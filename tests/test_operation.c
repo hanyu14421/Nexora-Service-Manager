@@ -64,8 +64,8 @@ static void test_reload_sequence_does_not_advance_generation(void)
 {
     static const nx_operation_phase phases[] = {
         NX_PHASE_VALIDATE,
-        NX_PHASE_EXEC_START,
-        NX_PHASE_START_COMPLETE,
+        NX_PHASE_RELOAD_EXEC,
+        NX_PHASE_RELOAD_COMPLETE,
     };
     uint64_t generation = 9;
     expect_sequence(NX_OP_KIND_RELOAD, phases,

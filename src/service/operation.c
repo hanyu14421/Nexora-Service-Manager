@@ -15,8 +15,8 @@ static const nx_operation_phase start_sequence[] = {
 
 static const nx_operation_phase reload_sequence[] = {
     NX_PHASE_VALIDATE,
-    NX_PHASE_EXEC_START,
-    NX_PHASE_START_COMPLETE,
+    NX_PHASE_RELOAD_EXEC,
+    NX_PHASE_RELOAD_COMPLETE,
 };
 
 static const nx_operation_phase stop_sequence[] = {
@@ -172,6 +172,7 @@ bool nx_operation_is_terminal(const nx_operation *op)
     }
     return op->phase == NX_PHASE_START_COMPLETE ||
            op->phase == NX_PHASE_STOP_COMPLETE ||
+           op->phase == NX_PHASE_RELOAD_COMPLETE ||
            op->phase == NX_PHASE_FAILED ||
            op->phase == NX_PHASE_NONE;
 }
@@ -183,7 +184,8 @@ static const char *const nx_kind_names[] = {
 static const char *const nx_phase_names[] = {
     "NONE", "VALIDATE", "WAIT_DEPS", "PREPARE", "EXEC_START", "WAIT_READY",
     "START_COMPLETE", "QUIESCE", "EXEC_STOP", "SEND_TERM", "WAIT_EXIT",
-    "SEND_KILL", "REAP", "RELEASE", "STOP_COMPLETE", "FAILED",
+    "SEND_KILL", "REAP", "RELEASE", "STOP_COMPLETE", "RELOAD_EXEC",
+    "RELOAD_COMPLETE", "FAILED",
 };
 
 const char *nx_operation_kind_name(nx_operation_kind kind)
