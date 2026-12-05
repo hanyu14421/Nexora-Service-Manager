@@ -245,7 +245,7 @@ The existing stale-generation tests remain in place as first-edge fencing tests.
 
 1. **Fixed:** `nx_orch_now_ms()` now initializes its `timespec` and returns an explicit zero fallback when `clock_gettime()` fails. `manager-clock` wraps `clock_gettime` to fail every call and asserts the fallback.
 2. **Fixed:** `nx_cgroup_destroy()` now returns a status instead of discarding `rmdir()`; `nx_orch_cgroup_release()` only clears `cgroup_path` after a successful kill and destroy, and records `cgroup-release` degradation otherwise. `test-cgroup` covers retained-directory failure; `manager-resource-ownership` covers Manager path retention.
-3. **Fixed:** fallback cgroup signaling now reads the complete `cgroup.procs` membership snapshot into a dynamically growing array before signaling. Allocation, read, and PID-range failures are reported; `nx_cgroup_kill_once()` no longer silently stops at 64 members. `test-cgroup` starts 70 real child processes and verifies every listed PID receives SIGKILL.
+3. **Fixed:** fallback cgroup signaling now reads the complete `cgroup.procs` membership listing into a dynamically growing array before signaling. Allocation, read, and PID-range failures are reported; `nx_cgroup_kill_once()` no longer silently stops at 64 members. `test-cgroup` starts 70 real child processes and verifies every listed PID receives SIGKILL.
 
 The original test-only branch did not change production source. Later clock and cgroup
 ownership corrections did. At that earlier checkpoint, Debug and ASan/UBSan passed 32/32
