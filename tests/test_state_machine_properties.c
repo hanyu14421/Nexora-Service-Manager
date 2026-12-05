@@ -18,16 +18,16 @@ static uint64_t next_random(uint64_t *state)
 static void test_generated_event_sequences_preserve_contracts(void)
 {
     enum { SEEDS = 64, STEPS_PER_SEED = 8192 };
-    for (uint64_t seed = 1; seed <= SEEDS; ++seed) {
+    for (uint64_t seed = 1; seed <= (uint64_t)SEEDS; ++seed) {
         uint64_t random = UINT64_C(0x9e3779b97f4a7c15) ^ seed;
         nx_service service;
         nx_service_init(&service);
 
-        for (unsigned step = 0; step < STEPS_PER_SEED; ++step) {
+        for (unsigned step = 0; step < (unsigned)STEPS_PER_SEED; ++step) {
             const uint64_t bits = next_random(&random);
             const nx_service_event event =
-                (nx_service_event)(bits % (NX_EVENT_COUNT + 4));
-            const int32_t error_code = (int32_t)(((bits >> 32) % INT32_MAX) + 1);
+                (nx_service_event)(bits % (uint64_t)(NX_EVENT_COUNT + 4));
+            const int32_t error_code = (int32_t)(((bits >> 32) % (uint64_t)INT32_MAX) + 1u);
             const nx_service before = service;
             nx_service probe = before;
             nx_service replay = before;
