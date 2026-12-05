@@ -10,7 +10,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 
 | Executable | Contract under test |
 |---|---|
-| `test-state-machine` | Complete documented state/event legality matrix, transition atomicity, cleanup guards, invalid enum/state/desired/failure values, queued-restart ownership while STOPPING, and explicit side-effect contract cases |
+| `test-state-machine` | Complete documented state/event legality matrix, transition atomicity, cleanup guards, invalid enum/state/desired/failure values, queued-restart ownership while STOPPING, and explicit side-effect contract cases |\n| `test-state-machine-properties` | 524,288 deterministic generated event applications; compares pure preflight with apply/replay, checks invariant preservation, transition-count accounting, and byte-for-byte rejection atomicity |
 | `test-operation` | Operation phase sequences, terminal-state immutability, rejection atomicity, stale-generation checks, generation exhaustion, and cross-operation generation accounting |
 | `test-graph` | Multi-level and shared Requires/Wants closure and requiredness promotion, exact/over-capacity dependency closure, maximum-depth chains and cycles, deterministic ready-queue ordering, Before/After ordering, registration-order-independent tie-breaking, API null/zero diagnostic-buffer boundaries, output atomicity, and truncated diagnostic termination |
 | `test-graph-adversarial` | Maximum ready-queue occupancy, dense maximum-size DAG edge insertion, registry capacity rejection, and invalid dependency-count bounds with output atomicity |
@@ -24,7 +24,7 @@ path; this directory is not a separate Meson project and has no parallel Makefil
 | `test-ipc-server` | Real Unix stream socket, peer credentials, multiple clients per poll, slow-client isolation, live-socket preservation, stale-socket inode recovery, malformed and concatenated frames, partial disconnects, and listener plus accepted-client O_NONBLOCK/FD_CLOEXEC postconditions, plus injected fcntl/chmod setup failures |
 | `test-ipc-lifecycle` | Unix socket path length boundaries, cleanup after open, client connection errors, and response framing boundaries |
 | `test-runtime-process` | Real spawn/exec failure, process identity, adopt, signal/reap lifecycle, stale/invalid handle rejection without consuming another child, process groups, PID files, and both pidfd plus forced `starttime` + `kill(pid)` fallback signal paths |
-| `test-cgroup` | cgroup create/attach/empty/kill behavior, attach failures, and strict pre-existing-directory ownership preservation and path-traversal rejection |
+| `test-cgroup` | cgroup create/attach/empty/kill behavior, attach failures, strict pre-existing-directory ownership, path-traversal rejection, and complete fallback signaling of 70 listed members (beyond the former 64-PID cap) |
 | `test-notify` | Real Unix datagram socket, sender identity, exact READY field boundaries, multiline readiness, permissions, and cleanup |
 | `test-service-driver` | Real-process start/stop, TERM-to-KILL process-group escalation, hooks, oneshot, reload, and cancellation |
 | `test-service-driver-deterministic` | Driver state progression using a controllable fake Runtime, immediate child exit, duplicate start rejection, cancellation, start-post success/failure commit ordering, notify timeout failure plus cleanup, stop-post hook failure isolation, hook-timeout reap ownership, and stale START/STOP/RELOAD job-generation fencing |
@@ -63,7 +63,7 @@ root. Scenario fixtures and assertions live together:
 | `start-post-commit` | Real `ExecStartPost` barrier: the Unit remains STARTING until the hook succeeds; a failing post hook must never be reported as a successful start and must eventually leave the Unit FAILED |
 | `manager-exit-responsiveness` | A real service leaves a TERM-handling process-group descendant after its main process exits; an independent ping must remain serviceable during group cleanup |
 | `lifecycle-adversarial` | Real ExecStartPre/ExecStartPost barriers exercise timed-out START cancellation, Hook ownership across operation boundaries, generation settlement before a fresh START, and concurrent IPC progress while a Hook is blocked |
-| `start-post-cancel` | A real blocked ExecStartPost is cancelled by STOP; the Manager must reap the old Hook, advance the STOP generation, and accept a strictly newer START without retaining the stale job generation |
+| `start-post-cancel` | A real blocked ExecStartPost is cancelled by STOP; ExecStopPost then holds STOPPING while a new START is queued. The test checks old-Hook reap, retained stop-hook ownership, IPC responsiveness, last-request-wins settlement, and a strictly newer START generation |
 
 The original `integration.sh` remains as a broad end-to-end regression test while the scenario
 suite grows. The scenario runner continues after an individual scenario fails and reports the
@@ -244,7 +244,7 @@ The existing stale-generation tests remain in place as first-edge fencing tests.
 
 1. **Fixed:** `nx_orch_now_ms()` now initializes its `timespec` and returns an explicit zero fallback when `clock_gettime()` fails. `manager-clock` wraps `clock_gettime` to fail every call and asserts the fallback.
 2. **Fixed:** `nx_cgroup_destroy()` now returns a status instead of discarding `rmdir()`; `nx_orch_cgroup_release()` only clears `cgroup_path` after a successful kill and destroy, and records `cgroup-release` degradation otherwise. `test-cgroup` covers retained-directory failure; `manager-resource-ownership` covers Manager path retention.
-3. **Open:** `nx_read_pids()` stops at the caller's fixed capacity without reporting truncation. The 64-entry fallback in `nx_cgroup_kill_once()` can therefore miss additional members when `cgroup.kill` is unavailable. A regression should be added together with a complete enumeration or explicit overflow contract; merely asserting that the first 64 signals were attempted would bless incomplete cleanup.
+3. **Fixed:** fallback cgroup signaling now reads the complete `cgroup.procs` membership snapshot into a dynamically growing array before signaling. Allocation, read, and PID-range failures are reported; `nx_cgroup_kill_once()` no longer silently stops at 64 members. `test-cgroup` starts 70 real child processes and verifies every listed PID receives SIGKILL.
 
 The original test branch did not change production source. The follow-up clock and cgroup
 ownership corrections do; Debug and ASan/UBSan both pass 32/32 locally. CI evidence is still
@@ -280,3 +280,24 @@ inject an arbitrary delayed completion after a newer generation has already been
 The cgroup PID enumeration limit remains intentionally **OPEN**. Do not add a test that
 blesses the current 64-PID partial sweep. First define whether the production contract is
 complete enumeration or an explicit overflow/continuation result, then test that contract.
+
+
+## Property and lifecycle stress coverage
+
+`test-state-machine-properties` runs 64 deterministic seeds with 8,192 events per seed.
+For every generated event it compares the read-only transition preflight with both a real
+apply and a replay, verifies rejected operations leave the complete Service object unchanged,
+and checks the invariant and transition counter after every accepted event. The generator
+includes out-of-range event values; the fixed seed schedule makes failures reproducible.
+
+The real-Manager `start-post-cancel` scenario now composes three lifecycle generations:
+a START blocked in ExecStartPost, a STOP blocked in ExecStopPost, and a START queued behind
+that STOP. Marker files establish the exact barriers. The scenario also probes IPC while both
+Hooks are held, checks Hook process ownership, verifies last-request-wins settlement, and
+checks that the queued START receives a strictly newer generation.
+
+The cgroup fallback no longer uses a fixed PID array. It allocates a complete membership
+snapshot before signaling; inability to read or allocate the complete snapshot is an explicit
+error rather than a successful partial sweep. The 70-child test uses real child processes and
+a synthetic cgroup.procs file, so it validates the fallback enumerator and signal behavior,
+not kernel cgroup-v2 delegation or kernel-maintained membership updates.
