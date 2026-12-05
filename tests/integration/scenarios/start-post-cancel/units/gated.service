@@ -4,5 +4,6 @@ Description=Cancelled post-hook generation barrier
 Type=simple
 ExecStart=/bin/sleep 300
 ExecStartPost=/bin/sh @NX_TEST_ROOT@/units/post-gate.sh
+ExecStopPost=/bin/sh @NX_TEST_ROOT@/units/stop-post-gate.sh
 TimeoutStartSec=5s
 TimeoutStopSec=5s
