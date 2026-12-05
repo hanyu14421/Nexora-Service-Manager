@@ -281,7 +281,7 @@ beyond both prior operations. It narrows (but does not eliminate) the Manager/OS
 generation-interleaving gap: it does not inject an arbitrary delayed completion after a newer
 generation has already been accepted.
 
-The cgroup fallback now reads a complete membership snapshot before signaling rather than
+The cgroup fallback now reads a complete membership listing before signaling rather than
 silently truncating at 64 PIDs. The 70-child regression exercises this fallback with no
 `cgroup.kill` file.
 
