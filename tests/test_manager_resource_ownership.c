@@ -98,6 +98,11 @@ static void test_cgroup_release_keeps_path_on_destroy_failure(void)
     (void)snprintf(procs, sizeof procs, "%s/cgroup.procs", path);
     FILE *file = fopen(procs, "w");
     NX_CHECK(file != nullptr);
+    if (file == nullptr) {
+        (void)rmdir(path);
+        (void)rmdir(root);
+        return;
+    }
     NX_CHECK(fclose(file) == 0);
     char child[160];
     (void)snprintf(child, sizeof child, "%s/child", path);
